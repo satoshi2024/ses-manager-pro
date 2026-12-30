@@ -856,6 +856,14 @@ CREATE TABLE IF NOT EXISTS t_fixed_asset (
     disposal_entry_id      BIGINT        NULL,
     disposal_note          VARCHAR(500)  NULL,
     note                   VARCHAR(500)  NULL,
+    elt_depreciable_type       INT          NULL,
+    elt_submission_group_code  VARCHAR(5)   NULL,
+    elt_submission_office_code VARCHAR(3)   NULL,
+    elt_submission_name        VARCHAR(100) NULL,
+    elt_report_flag            TINYINT      NULL,
+    elt_report_reason          VARCHAR(200) NULL,
+    elt_quantity               INT          NOT NULL DEFAULT 1,
+    elt_owner_code             VARCHAR(20)  NULL,
     created_by             BIGINT        NULL,
     created_at             DATETIME(3)   NOT NULL DEFAULT CURRENT_TIMESTAMP(3),
     updated_by             BIGINT        NULL,
@@ -1105,3 +1113,41 @@ SELECT t.tenant_id, 'GL_ETAX_FORM_ROW', 'DB_COLUMN', 't_gl_etax_form_row', NULL,
 FROM (SELECT DISTINCT tenant_id FROM sys_user WHERE tenant_id IS NOT NULL AND tenant_id <> '') t
 WHERE NOT EXISTS (SELECT 1 FROM m_pii_data_element e
                   WHERE e.tenant_id = t.tenant_id AND e.data_element_id = 'GL_ETAX_FORM_ROW');
+
+-- V300（#1580）: 償却資産の種類別明細書CSVを出した記録と増減行の写し（追記専用）
+CREATE TABLE IF NOT EXISTS t_eltax_asset_export (
+    id                     BIGINT        AUTO_INCREMENT PRIMARY KEY,
+    tenant_id              VARCHAR(100)  NOT NULL,
+    legal_entity_id        BIGINT        NOT NULL,
+    report_year            INT           NOT NULL,
+    submission_group_code  VARCHAR(5)    NOT NULL,
+    submission_office_code VARCHAR(3)    NOT NULL,
+    submission_name        VARCHAR(100)  NULL,
+    owner_code             VARCHAR(20)   NULL,
+    file_name              VARCHAR(125)  NOT NULL,
+    sha256                 CHAR(64)      NOT NULL,
+    file_size              BIGINT        NOT NULL,
+    line_count             INT           NOT NULL,
+    exported_by            BIGINT        NULL,
+    exported_by_name       VARCHAR(100)  NULL,
+    exported_at            DATETIME(3)   NOT NULL DEFAULT CURRENT_TIMESTAMP(3),
+    created_at             DATETIME(3)   NOT NULL DEFAULT CURRENT_TIMESTAMP(3)
+);
+CREATE TABLE IF NOT EXISTS t_eltax_asset_export_line (
+    id                BIGINT        AUTO_INCREMENT PRIMARY KEY,
+    export_id         BIGINT        NOT NULL,
+    tenant_id         VARCHAR(100)  NOT NULL,
+    legal_entity_id   BIGINT        NOT NULL,
+    asset_id          BIGINT        NOT NULL,
+    asset_code        VARCHAR(40)   NOT NULL,
+    change_type       TINYINT       NOT NULL,
+    change_reason     TINYINT       NULL,
+    asset_name        VARCHAR(200)  NOT NULL,
+    depreciable_type  INT           NULL,
+    quantity          INT           NOT NULL,
+    acquisition_date  DATE          NULL,
+    acquisition_cost  DECIMAL(18,0) NULL,
+    useful_life_years INT           NULL,
+    reason            VARCHAR(500)  NULL,
+    created_at        DATETIME(3)   NOT NULL DEFAULT CURRENT_TIMESTAMP(3)
+);

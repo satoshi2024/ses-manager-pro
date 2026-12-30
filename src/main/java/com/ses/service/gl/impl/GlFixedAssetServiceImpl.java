@@ -303,6 +303,14 @@ public class GlFixedAssetServiceImpl implements GlFixedAssetService, GlDraftLife
                 .set("m_asset_id", target.getMAssetId())
                 .set("acquisition_entry_id", target.getAcquisitionEntryId())
                 .set("note", target.getNote())
+                .set("elt_depreciable_type", target.getEltDepreciableType())
+                .set("elt_submission_group_code", target.getEltSubmissionGroupCode())
+                .set("elt_submission_office_code", target.getEltSubmissionOfficeCode())
+                .set("elt_submission_name", target.getEltSubmissionName())
+                .set("elt_report_flag", target.getEltReportFlag())
+                .set("elt_report_reason", target.getEltReportReason())
+                .set("elt_quantity", target.getEltQuantity())
+                .set("elt_owner_code", target.getEltOwnerCode())
                 .set("updated_by", target.getUpdatedBy())
                 .setSql("version = version + 1"));
         if (updated != 1) {
@@ -381,6 +389,10 @@ public class GlFixedAssetServiceImpl implements GlFixedAssetService, GlDraftLife
                 && req.getAcquisitionCost().compareTo(GlDepreciationCalculator.LIMIT_100K) >= 0) {
             throw BusinessException.of(400, "error.gl.fixedAsset.expenseOverLimit");
         }
+        if (req.isEltFieldsPresent()) {
+            com.ses.service.gl.eltax.GlEltaxAssetService.validateSubmission(
+                    req.getEltSubmissionGroupCode(), req.getEltSubmissionOfficeCode(), req.getEltOwnerCode());
+        }
         if (req.getMAssetId() != null) {
             Asset m = mAssetMapper.selectById(req.getMAssetId());
             if (m == null || (m.getOwnerCompanyId() != null && !Objects.equals(entityId, m.getOwnerCompanyId()))) {
@@ -412,6 +424,22 @@ public class GlFixedAssetServiceImpl implements GlFixedAssetService, GlDraftLife
         e.setMAssetId(req.getMAssetId());
         e.setAcquisitionEntryId(req.getAcquisitionEntryId());
         e.setNote(blankToNull(req.getNote()));
+        // 償却資産申告（#1580）: フォームは全量送信で null は消す。ただし elt* を1つも
+        // 送らない旧クライアントの更新では既存値を残す（登録時は数量だけ既定1）。
+        // 数量は null でも消さず、既存値（無ければ1）を残す。
+        if (req.isEltFieldsPresent()) {
+            e.setEltDepreciableType(req.getEltDepreciableType());
+            e.setEltSubmissionGroupCode(blankToNull(req.getEltSubmissionGroupCode()));
+            e.setEltSubmissionOfficeCode(blankToNull(req.getEltSubmissionOfficeCode()));
+            e.setEltSubmissionName(blankToNull(req.getEltSubmissionName()));
+            e.setEltReportFlag(req.getEltReportFlag());
+            e.setEltReportReason(blankToNull(req.getEltReportReason()));
+            e.setEltQuantity(req.getEltQuantity() != null ? req.getEltQuantity()
+                    : e.getEltQuantity() != null ? e.getEltQuantity() : 1);
+            e.setEltOwnerCode(blankToNull(req.getEltOwnerCode()));
+        } else if (e.getEltQuantity() == null) {
+            e.setEltQuantity(1);
+        }
     }
 
     @Override
@@ -1939,6 +1967,14 @@ public class GlFixedAssetServiceImpl implements GlFixedAssetService, GlDraftLife
             v.setDisposalEntryId(a.getDisposalEntryId());
             v.setDisposalNote(a.getDisposalNote());
             v.setNote(a.getNote());
+            v.setEltDepreciableType(a.getEltDepreciableType());
+            v.setEltSubmissionGroupCode(a.getEltSubmissionGroupCode());
+            v.setEltSubmissionOfficeCode(a.getEltSubmissionOfficeCode());
+            v.setEltSubmissionName(a.getEltSubmissionName());
+            v.setEltReportFlag(a.getEltReportFlag());
+            v.setEltReportReason(a.getEltReportReason());
+            v.setEltQuantity(a.getEltQuantity() == null ? 1 : a.getEltQuantity());
+            v.setEltOwnerCode(a.getEltOwnerCode());
             v.setHasPostedDepreciation(hasPostedSet.contains(a.getId()));
             v.setVersion(a.getVersion());
             return v;

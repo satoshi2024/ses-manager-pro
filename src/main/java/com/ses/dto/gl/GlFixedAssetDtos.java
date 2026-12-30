@@ -1,7 +1,10 @@
 package com.ses.dto.gl;
 
+import com.fasterxml.jackson.annotation.JsonIgnore;
 import com.ses.service.gl.GlDepreciationCalculator;
 import jakarta.validation.constraints.DecimalMin;
+import jakarta.validation.constraints.Max;
+import jakarta.validation.constraints.Min;
 import jakarta.validation.constraints.NotBlank;
 import jakarta.validation.constraints.NotNull;
 import jakarta.validation.constraints.Size;
@@ -60,6 +63,43 @@ public final class GlFixedAssetDtos {
         @Size(max = 500, message = "error.gl.validation.reasonTooLong")
         private String note;
         private Integer version;
+
+        // ---- 償却資産申告（eLTAX、AC-16 #1580）。項目名・検証は GlEltaxAssetDtos.AssetUpdateRequest と同じ。
+        // 保存フォームは全量送信で null は消すが、elt* を1つも送らない旧クライアントの更新では
+        // 既存値を消さない（eltFieldsPresent で「送っていない」と「nullで消す」を区別する）。
+        // eltQuantity だけは null でも消さず、既存値（無ければ1）を残す。
+        @Min(value = 1, message = "error.gl.eltax.assetTypeInvalid")
+        @Max(value = 6, message = "error.gl.eltax.assetTypeInvalid")
+        private Integer eltDepreciableType;
+        @Size(max = 5, message = "error.gl.eltax.assetSubmissionInvalid")
+        private String eltSubmissionGroupCode;
+        @Size(max = 3, message = "error.gl.eltax.assetSubmissionInvalid")
+        private String eltSubmissionOfficeCode;
+        @Size(max = 100, message = "error.gl.eltax.assetSubmissionInvalid")
+        private String eltSubmissionName;
+        @Min(value = 0, message = "error.gl.eltax.assetReportFlagInvalid")
+        @Max(value = 1, message = "error.gl.eltax.assetReportFlagInvalid")
+        private Integer eltReportFlag;
+        @Size(max = 200, message = "error.gl.eltax.assetReportFlagInvalid")
+        private String eltReportReason;
+        @Min(value = 1, message = "error.gl.eltax.assetQuantityInvalid")
+        @Max(value = 999, message = "error.gl.eltax.assetQuantityInvalid")
+        private Integer eltQuantity;
+        @Size(max = 20, message = "error.gl.eltax.assetOwnerInvalid")
+        private String eltOwnerCode;
+
+        /** elt* のどれかが送られたか（JSONに無い項目は setter が呼ばれない）。 */
+        @JsonIgnore
+        private boolean eltFieldsPresent;
+
+        public void setEltDepreciableType(Integer v) { this.eltDepreciableType = v; this.eltFieldsPresent = true; }
+        public void setEltSubmissionGroupCode(String v) { this.eltSubmissionGroupCode = v; this.eltFieldsPresent = true; }
+        public void setEltSubmissionOfficeCode(String v) { this.eltSubmissionOfficeCode = v; this.eltFieldsPresent = true; }
+        public void setEltSubmissionName(String v) { this.eltSubmissionName = v; this.eltFieldsPresent = true; }
+        public void setEltReportFlag(Integer v) { this.eltReportFlag = v; this.eltFieldsPresent = true; }
+        public void setEltReportReason(String v) { this.eltReportReason = v; this.eltFieldsPresent = true; }
+        public void setEltQuantity(Integer v) { this.eltQuantity = v; this.eltFieldsPresent = true; }
+        public void setEltOwnerCode(String v) { this.eltOwnerCode = v; this.eltFieldsPresent = true; }
     }
 
     @Data
@@ -102,6 +142,15 @@ public final class GlFixedAssetDtos {
         private Long disposalEntryId;
         private String disposalNote;
         private String note;
+        // 償却資産申告（eLTAX、#1580）。保存APIと同じ項目名で返す。
+        private Integer eltDepreciableType;
+        private String eltSubmissionGroupCode;
+        private String eltSubmissionOfficeCode;
+        private String eltSubmissionName;
+        private Integer eltReportFlag;
+        private String eltReportReason;
+        private Integer eltQuantity;
+        private String eltOwnerCode;
         private boolean hasPostedDepreciation;
         private Integer version;
     }

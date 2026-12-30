@@ -406,6 +406,10 @@ class ComposedMessageKeyCoverageTest {
         // #823: 発行法人プロフィールの帳票種別ごとの既定備考ラベル（ISSUER_FORM_TYPES）
         registry.put("gl-etax.js|gl.etax.detail.", Entry.domain(
                 com.ses.service.gl.etax.GlEtaxStatementService.DETAIL_TYPES, "GlEtaxStatementService.DETAIL_TYPES（#1577）"));
+        registry.put("gl-eltax.js|gl.eltax.type.", Entry.domain(
+                Set.of("1", "2", "3", "4", "5", "6"), "償却資産の種類1〜6（#1580）"));
+        registry.put("gl-fixed-assets.js|gl.eltax.declaration.", Entry.domain(
+                Set.of("DEFAULT", "INCLUDE", "EXCLUDE"), "償却資産申告の初期値・出す・出さない（#1580）"));
         registry.put("gl-etax-details.js|gl.etax.rowStatus.", Entry.domain(
                 Arrays.stream(com.ses.service.gl.etax.HoiBuilder.Status.values()).map(Enum::name)
                         .collect(java.util.stream.Collectors.toSet()), "HoiBuilder.Status（#1578）"));

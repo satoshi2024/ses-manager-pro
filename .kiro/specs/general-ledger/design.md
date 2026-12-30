@@ -170,3 +170,11 @@
 | `GET /api/general-ledger/etax/statements/{id}/check`・`/download` | 同 → 財務諸表 |
 | `GET /api/general-ledger/etax/details/{periodId}`、`POST /rows`、`DELETE /rows/{id}`、`POST /copy-previous` | 同 → 勘定科目内訳明細書 |
 | `GET /api/general-ledger/etax/details/{periodId}/download`・`/checklist/download` | 同 → CSV・ZIP・確認表 |
+
+## 12. 段 7 設計追記（`#1580`、migrationなし）
+
+- **部品**: `service/gl/eltax/`。`GlEltaxLocalTaxService`（一覧の組み立て）・`GlEltaxLocalTaxPdf`（既存 `PdfFontUtils` 流用）・`GlDepreciableAssetEligibility`（償却資産の初期判定。DB非依存の共通部品で、台帳拡張列が統合されたら整合者がここへ寄せる）・`GlEltaxAssetNotificationService`（12月通知）。
+- **API**: `GET /api/general-ledger/eltax/local-tax?legalEntityId=&periodId=` と `GET /api/general-ledger/eltax/local-tax/pdf`（画面との合同）。既存の `/api/general-ledger` 配下のため権限は `general-ledger.*` 共用、スイッチOFF時は既存filterで404。新しい `/api` 根は作らない。
+- **資本金等の額**: `GlBookMapper.aggregateTrialBalance`（決算整理含む）で期末残高を取る。科目はコード3110/3120または名称で引く。仕訳の無い科目は集計行が無いため null（0円と区別）。
+- **12月通知**: `GlEltaxAssetNotificationScheduler` が毎年12月1日09:00 JSTに1回、`@SchedulerLock`（戻り値void）で動く。テナントごとに `AccountingTenantContextHolder.runWithTenant` で文脈を張り、翌年1月1日時点の対象資産があれば管理者・マネージャー（有効な利用者）へ個別に `publishToUser`（menuKey `general-ledger`、遷移先 `/general-ledger/etax`）。dedupeキーは `GL_ELTAX_ASSET:{tenant}:{年}` で、受信者ごとの接尾辞は通知基盤が付ける。対象なし・宛先なしでは通知しない（宛先なしは警告ログ）。
+- **外へは送らない**: eLTAXへの送信・外部ツール確認は人が行う。

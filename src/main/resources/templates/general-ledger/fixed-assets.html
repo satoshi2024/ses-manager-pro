@@ -52,6 +52,7 @@
                             <th class="text-end" th:text="#{gl.fa.accum}">累計償却額</th>
                             <th class="text-end" th:text="#{gl.fa.bookValue}">現在簿価</th>
                             <th th:text="#{gl.fa.treatment}">扱い・方法</th>
+                            <th th:text="#{gl.eltax.column}">償却資産申告</th>
                             <th th:text="#{gl.fa.status}">状態</th>
                             <th th:text="#{common.actions}">操作</th>
                         </tr></thead>
@@ -297,6 +298,53 @@
                         <div class="col-12">
                             <label for="faNote" class="form-label small" th:text="#{gl.fa.note}">備考</label>
                             <input type="text" class="form-control form-control-sm" id="faNote" maxlength="500">
+                        </div>
+                        <div class="col-12 mt-2">
+                            <div class="fw-bold small border-top pt-2" th:text="#{gl.eltax.formSection}">償却資産申告の項目</div>
+                        </div>
+                        <div class="col-md-6">
+                            <label for="faEltAssetType" class="form-label small" th:text="#{gl.eltax.type}">資産の種類</label>
+                            <select class="form-select form-select-sm" id="faEltAssetType">
+                                <option value="" th:text="#{gl.eltax.typeNone}">未選択</option>
+                                <option value="1" th:text="#{gl.eltax.type.1}">1 構築物</option>
+                                <option value="2" th:text="#{gl.eltax.type.2}">2 機械及び装置</option>
+                                <option value="3" th:text="#{gl.eltax.type.3}">3 船舶</option>
+                                <option value="4" th:text="#{gl.eltax.type.4}">4 航空機</option>
+                                <option value="5" th:text="#{gl.eltax.type.5}">5 車両及び運搬具</option>
+                                <option value="6" th:text="#{gl.eltax.type.6}">6 工具、器具及び備品</option>
+                            </select>
+                        </div>
+                        <div class="col-md-6">
+                            <label for="faEltDeclarationMode" class="form-label small" th:text="#{gl.eltax.declaration}">申告に出すか</label>
+                            <select class="form-select form-select-sm" id="faEltDeclarationMode">
+                                <option value="DEFAULT" th:text="#{gl.eltax.declaration.DEFAULT}">初期値のとおり</option>
+                                <option value="INCLUDE" th:text="#{gl.eltax.declaration.INCLUDE}">出す</option>
+                                <option value="EXCLUDE" th:text="#{gl.eltax.declaration.EXCLUDE}">出さない</option>
+                            </select>
+                        </div>
+                        <div class="col-md-4">
+                            <label for="faEltGroupCode" class="form-label small" th:text="#{gl.eltax.groupCode}">提出先団体コード（5桁）</label>
+                            <input type="text" class="form-control form-control-sm font-monospace" id="faEltGroupCode" maxlength="5" inputmode="numeric" autocomplete="off">
+                        </div>
+                        <div class="col-md-4">
+                            <label for="faEltOfficeCode" class="form-label small" th:text="#{gl.eltax.officeCode}">区事務所コード（3桁）</label>
+                            <input type="text" class="form-control form-control-sm font-monospace" id="faEltOfficeCode" maxlength="3" inputmode="numeric" autocomplete="off">
+                        </div>
+                        <div class="col-md-4">
+                            <label for="faEltOwnerCode" class="form-label small" th:text="#{gl.eltax.ownerCode}">所有者コード</label>
+                            <input type="text" class="form-control form-control-sm font-monospace" id="faEltOwnerCode" maxlength="20" autocomplete="off">
+                        </div>
+                        <div class="col-md-8">
+                            <label for="faEltSubmissionName" class="form-label small" th:text="#{gl.eltax.submissionName}">提出先</label>
+                            <input type="text" class="form-control form-control-sm" id="faEltSubmissionName" maxlength="100">
+                        </div>
+                        <div class="col-md-4">
+                            <label for="faEltQuantity" class="form-label small" th:text="#{gl.eltax.quantity}">数量</label>
+                            <input type="number" class="form-control form-control-sm" id="faEltQuantity" min="1" step="1">
+                        </div>
+                        <div class="col-12">
+                            <label for="faEltDeclarationReason" class="form-label small" th:text="#{gl.eltax.declarationReason}">出さない理由など</label>
+                            <input type="text" class="form-control form-control-sm" id="faEltDeclarationReason" maxlength="200">
                         </div>
                     </div>
                 </div>

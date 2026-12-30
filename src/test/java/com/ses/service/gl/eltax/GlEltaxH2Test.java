@@ -1,0 +1,302 @@
+package com.ses.service.gl.eltax;
+
+import com.ses.config.LoginUser;
+import com.ses.config.gl.GeneralLedgerProperties;
+import com.ses.config.gl.GeneralLedgerSwitchFilter;
+import com.ses.dto.gl.GlEtaxDtos.LocalTaxView;
+import com.ses.dto.gl.GlFoundationDtos.AccountView;
+import com.ses.dto.gl.GlFoundationDtos.PeriodSaveRequest;
+import com.ses.dto.gl.GlFoundationDtos.SettingSaveRequest;
+import com.ses.dto.gl.GlJournalDtos.DraftSaveRequest;
+import com.ses.dto.gl.GlJournalDtos.LineRequest;
+import com.ses.entity.SysUser;
+import com.ses.entity.gl.GlFixedAsset;
+import com.ses.entity.gl.GlPeriod;
+import com.ses.service.accounting.AccountingTenantContextHolder;
+import com.ses.service.gl.GlEntryService;
+import com.ses.service.gl.GlFoundationService;
+import org.junit.jupiter.api.AfterEach;
+import org.junit.jupiter.api.BeforeEach;
+import org.junit.jupiter.api.Test;
+import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.boot.test.context.SpringBootTest;
+import org.springframework.jdbc.core.JdbcTemplate;
+import org.springframework.mock.web.MockFilterChain;
+import org.springframework.mock.web.MockHttpServletRequest;
+import org.springframework.mock.web.MockHttpServletResponse;
+import org.springframework.security.authentication.UsernamePasswordAuthenticationToken;
+import org.springframework.security.core.authority.SimpleGrantedAuthority;
+import org.springframework.security.core.context.SecurityContextHolder;
+import org.springframework.test.context.ActiveProfiles;
+import org.springframework.test.context.TestPropertySource;
+import org.springframework.test.context.jdbc.Sql;
+import org.springframework.transaction.annotation.Transactional;
+
+import java.math.BigDecimal;
+import java.time.LocalDate;
+import java.util.List;
+import java.util.Map;
+import java.util.stream.Collectors;
+
+import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
+
+/** 法人住民税・事業税の入力用一覧と償却資産申告の12月通知（AC-16 #1580）。会社・金額は全て架空。 */
+@SpringBootTest
+@ActiveProfiles("test")
+@TestPropertySource(properties = "app.general-ledger.enabled=true")
+@Sql(scripts = "/sql/permission-group-seed-h2.sql")
+@Transactional
+class GlEltaxH2Test {
+
+    private static final Long ENTITY = 9601L;
+
+    @Autowired private GlFoundationService foundationService;
+    @Autowired private GlEntryService entryService;
+    @Autowired private GlEltaxLocalTaxService localTaxService;
+    @Autowired private GlEltaxAssetNotificationService notificationService;
+    @Autowired private JdbcTemplate jdbcTemplate;
+
+    private GlPeriod period;
+    private Map<String, AccountView> accounts;
+
+    @BeforeEach
+    void setup() {
+        loginAs("管理者", "default");
+        jdbcTemplate.update("INSERT INTO m_organization_unit (legal_entity_id, code, name, type, valid_from, status, deleted_flag) "
+                + "VALUES (?, ?, ?, '事業部', '2020-01-01', '有効', 0)", ENTITY, "GL-" + ENTITY, "架空地方税");
+        jdbcTemplate.update("INSERT INTO m_organization_unit (legal_entity_id, code, name, type, valid_from, valid_to, status, deleted_flag) "
+                + "VALUES (?, ?, ?, '支店', '2026-10-01', NULL, '有効', 0)", ENTITY, "GL-" + ENTITY + "-B", "架空支店");
+        SettingSaveRequest s = new SettingSaveRequest();
+        s.setLegalEntityId(ENTITY);
+        s.setEffectiveFrom(LocalDate.of(2026, 4, 1));
+        s.setBookkeepingStartDate(LocalDate.of(2026, 4, 1));
+        s.setTaxPayerType("TAXABLE");
+        s.setTaxAccountingMethod("EXCLUSIVE");
+        s.setTaxCalculationMethod("GENERAL");
+        s.setTaxRoundingMode("DOWN");
+        s.setOutsourcingDisplaySection("COST_OF_SALES");
+        s.setNormalBusinessCycleMonths(2);
+        foundationService.saveSetting(s);
+        foundationService.initializeDefaultAccounts(ENTITY);
+        accounts = foundationService.listAccounts(ENTITY, true).stream()
+                .collect(Collectors.toMap(AccountView::getCode, a -> a));
+        PeriodSaveRequest r = new PeriodSaveRequest();
+        r.setLegalEntityId(ENTITY);
+        r.setPeriodNumber(1);
+        r.setName("第1期");
+        r.setStartDate(LocalDate.of(2026, 4, 1));
+        r.setEndDate(LocalDate.of(2027, 3, 31));
+        period = foundationService.createPeriod(r);
+    }
+
+    @AfterEach
+    void clear() {
+        SecurityContextHolder.clearContext();
+    }
+
+    @Test
+    void 一覧の期間と資本金と従業者数が台帳と一致し所得と税額は空欄() {
+        post("OPENING", "2026-04-01", ln("DEBIT", "1120", "1500000"), ln("CREDIT", "3110", "1000000"),
+                ln("CREDIT", "3120", "500000"));
+        jdbcTemplate.update("INSERT INTO t_issuer_profile (legal_entity_id, legal_name, postal_code, address_line1, "
+                        + "registration_number) VALUES (?, ?, ?, ?, ?)",
+                ENTITY, "架空地方税株式会社", "100-0001", "架空都架空区1-2-3", "T1234567890123");
+        engineer(960101L, "正社員", "2026-04-01", null);
+        engineer(960102L, "契約社員", "2026-04-01", "2027-06-30");
+        engineer(960103L, "正社員", "2026-04-01", "2027-03-31");
+        engineer(960104L, "BP", "2026-04-01", null);
+        engineer(960105L, "正社員", "2027-04-01", null);
+
+        LocalTaxView v = localTaxService.localTax(ENTITY, period.getId());
+        assertThat(v.companyName()).isEqualTo("架空地方税株式会社");
+        assertThat(v.corporateNumber()).isEqualTo("1234567890123");
+        assertThat(v.periodStart()).isEqualTo(LocalDate.of(2026, 4, 1));
+        assertThat(v.periodEnd()).isEqualTo(LocalDate.of(2027, 3, 31));
+        assertThat(v.months()).isEqualTo(12);
+        assertThat(v.capitalAmount()).isEqualByComparingTo("1000000");
+        assertThat(v.capitalEtcAmount()).isEqualByComparingTo("1500000");
+        // 期末日（2027-03-31）在籍の自社雇用者は2人（退社日=期末日・BP・期末後登録を除く）
+        assertThat(v.employeeCountAtPeriodEnd()).isEqualTo(2);
+        assertThat(v.incomeAmount()).isNull();
+        assertThat(v.taxAmount()).isNull();
+        assertThat(v.offices()).hasSize(2);
+        assertThat(v.offices().get(0).address()).contains("架空都架空区1-2-3");
+        assertThat(v.offices().get(0).months()).isEqualTo(12);
+        assertThat(v.offices().get(1).name()).isEqualTo("架空支店");
+        assertThat(v.offices().get(1).address()).isNull();
+        assertThat(v.offices().get(1).months()).isEqualTo(6);
+        assertThat(v.notes()).isNotEmpty();
+
+        var pdf = localTaxService.localTaxPdf(ENTITY, period.getId());
+        assertThat(pdf.fileName()).endsWith(".pdf");
+        assertThat(new String(pdf.content(), 0, 4, java.nio.charset.StandardCharsets.US_ASCII)).isEqualTo("%PDF");
+    }
+
+    @Test
+    void 資本金の仕訳と登録番号が無ければ空欄と注記で返し他法人は断る() {
+        LocalTaxView v = localTaxService.localTax(ENTITY, period.getId());
+        assertThat(v.capitalAmount()).isNull();
+        assertThat(v.capitalEtcAmount()).isNull();
+        assertThat(v.corporateNumber()).isNull();
+        assertThat(v.notes().size()).isGreaterThanOrEqualTo(3);
+        assertThatThrownBy(() -> localTaxService.localTax(ENTITY + 1, period.getId()))
+                .hasMessageContaining("LEGAL_ENTITY_MISMATCH");
+        assertThatThrownBy(() -> localTaxService.localTax(ENTITY, null))
+                .hasMessageContaining("error.gl.eltax.periodRequired");
+    }
+
+    @Test
+    void 償却資産の判定表どおりに対象を分ける() {
+        LocalDate asOf = LocalDate.of(2027, 1, 1);
+        assertThat(GlDepreciableAssetEligibility.isReportable(asset("TANGIBLE", "NORMAL", "ACTIVE", null), asOf)).isTrue();
+        assertThat(GlDepreciableAssetEligibility.isReportable(asset("TANGIBLE", "SME_IMMEDIATE", "FULLY_DEPRECIATED", null), asOf)).isTrue();
+        assertThat(GlDepreciableAssetEligibility.isReportable(asset("TANGIBLE", "LUMP_SUM_3Y", "ACTIVE", null), asOf)).isFalse();
+        assertThat(GlDepreciableAssetEligibility.isReportable(asset("TANGIBLE", "EXPENSE", "ACTIVE", null), asOf)).isFalse();
+        assertThat(GlDepreciableAssetEligibility.isReportable(asset("INTANGIBLE", "NORMAL", "ACTIVE", null), asOf)).isFalse();
+        assertThat(GlDepreciableAssetEligibility.isReportable(asset("DEFERRED", "DEFERRED_ARBITRARY", "ACTIVE", null), asOf)).isFalse();
+        assertThat(GlDepreciableAssetEligibility.isReportable(asset("TANGIBLE", "NORMAL", "RETIRED", "2026-12-31"), asOf)).isFalse();
+        assertThat(GlDepreciableAssetEligibility.isReportable(asset("TANGIBLE", "NORMAL", "SOLD", "2027-02-01"), asOf)).isTrue();
+        GlFixedAsset future = asset("TANGIBLE", "NORMAL", "ACTIVE", null);
+        future.setInServiceDate(LocalDate.of(2027, 1, 2));
+        assertThat(GlDepreciableAssetEligibility.isReportable(future, asOf)).isFalse();
+
+        // 一覧・CSVと同じ判定（GlEltaxAssetService.decision）: 上書きが最優先で、
+        // 車両（種類5）は初期値対象外、少額特例は10万円未満が対象外。
+        GlFixedAsset vehicle = asset("TANGIBLE", "NORMAL", "ACTIVE", null);
+        vehicle.setEltDepreciableType(5);
+        assertThat(GlDepreciableAssetEligibility.isReportable(vehicle, asOf)).isFalse();
+        vehicle.setEltReportFlag(1);
+        assertThat(GlDepreciableAssetEligibility.isReportable(vehicle, asOf)).isTrue();
+
+        GlFixedAsset excludedByOverride = asset("TANGIBLE", "NORMAL", "ACTIVE", null);
+        excludedByOverride.setEltReportFlag(0);
+        assertThat(GlDepreciableAssetEligibility.isReportable(excludedByOverride, asOf)).isFalse();
+
+        GlFixedAsset lumpByOverride = asset("TANGIBLE", "LUMP_SUM_3Y", "ACTIVE", null);
+        lumpByOverride.setEltReportFlag(1);
+        assertThat(GlDepreciableAssetEligibility.isReportable(lumpByOverride, asOf)).isTrue();
+
+        GlFixedAsset smeUnder = asset("TANGIBLE", "SME_IMMEDIATE", "ACTIVE", null);
+        smeUnder.setAcquisitionCost(new java.math.BigDecimal("99999"));
+        assertThat(GlDepreciableAssetEligibility.isReportable(smeUnder, asOf)).isFalse();
+        smeUnder.setAcquisitionCost(new java.math.BigDecimal("100000"));
+        assertThat(GlDepreciableAssetEligibility.isReportable(smeUnder, asOf)).isTrue();
+
+        // 上書きで対象でも、1月1日に持っていなければ対象外
+        GlFixedAsset overrideFuture = asset("TANGIBLE", "NORMAL", "ACTIVE", null);
+        overrideFuture.setEltReportFlag(1);
+        overrideFuture.setInServiceDate(LocalDate.of(2027, 1, 2));
+        assertThat(GlDepreciableAssetEligibility.isReportable(overrideFuture, asOf)).isFalse();
+        assertThat(GlDepreciableAssetEligibility.isReportable(
+                asset("TANGIBLE", "NORMAL", "RETIRED", "2027-01-01"), asOf)).isFalse();
+    }
+
+    @Test
+    void 十二月通知は対象があるときだけ会計権限の人へ1回だけ送る() {
+        user(960201L, "管理者");
+        user(960202L, "マネージャー");
+        user(960203L, "営業");
+        // 対象なし（一括償却だけ）では通知しない
+        fixedAsset("FA-1", "LUMP_SUM_3Y");
+        assertThat(notify(2026)).isZero();
+        assertThat(notificationCount()).isZero();
+
+        fixedAsset("FA-2", "NORMAL");
+        int recipients = notify(2026);
+        // 宛先は管理者・マネージャーだけ（既存seedの管理者を含む）。営業には送らない
+        assertThat(recipients).isGreaterThanOrEqualTo(2);
+        assertThat(notificationCount()).isEqualTo(recipients);
+        assertThat(jdbcTemplate.queryForObject("SELECT COUNT(*) FROM t_notification "
+                + "WHERE type = 'GL_ELTAX_ASSET_FILING' AND recipient_user_id = 960203", Integer.class)).isZero();
+        String message = jdbcTemplate.queryForObject(
+                "SELECT message FROM t_notification WHERE type = 'GL_ELTAX_ASSET_FILING' LIMIT 1", String.class);
+        assertThat(message).contains("2027-01-31");
+        // 同じ年の再実行は dedupe で増えない
+        assertThat(notify(2026)).isEqualTo(recipients);
+        assertThat(notificationCount()).isEqualTo(recipients);
+    }
+
+    @Test
+    void スイッチOFFでは一覧APIの経路が404になる() throws Exception {
+        GeneralLedgerProperties off = new GeneralLedgerProperties();
+        off.setEnabled(false);
+        MockHttpServletRequest request = new MockHttpServletRequest("GET", "/api/general-ledger/eltax/local-tax");
+        MockHttpServletResponse response = new MockHttpServletResponse();
+        new GeneralLedgerSwitchFilter(off).doFilter(request, response, new MockFilterChain());
+        assertThat(response.getStatus()).isEqualTo(404);
+    }
+
+    private int notify(int year) {
+        return AccountingTenantContextHolder.runWithTenant("default",
+                () -> notificationService.notifyForTenant("default", year));
+    }
+
+    private int notificationCount() {
+        return jdbcTemplate.queryForObject(
+                "SELECT COUNT(*) FROM t_notification WHERE type = 'GL_ELTAX_ASSET_FILING'", Integer.class);
+    }
+
+    private void user(Long id, String role) {
+        jdbcTemplate.update("INSERT INTO sys_user (id, username, password, real_name, role, status, tenant_id, deleted_flag) "
+                + "VALUES (?, ?, 'dummy', ?, ?, 1, 'default', 0)", id, "eltax" + id, "架空" + id, role);
+    }
+
+    private void fixedAsset(String code, String treatment) {
+        jdbcTemplate.update("INSERT INTO t_fixed_asset (tenant_id, legal_entity_id, asset_code, name, asset_kind, "
+                        + "asset_category, acquisition_date, in_service_date, acquisition_cost, account_id, "
+                        + "expense_account_id, depreciation_treatment, depreciation_method, status, deleted_flag) "
+                        + "VALUES ('default', ?, ?, '架空資産', 'TANGIBLE', 'TOOLS_EQUIPMENT', '2026-04-01', '2026-04-01', "
+                        + "500000, ?, ?, ?, 'STRAIGHT_LINE', 'ACTIVE', 0)",
+                ENTITY, code, accounts.get("1120").getId(), accounts.get("6120").getId(), treatment);
+    }
+
+    private static GlFixedAsset asset(String kind, String treatment, String status, String disposalDate) {
+        GlFixedAsset a = new GlFixedAsset();
+        a.setAssetKind(kind);
+        a.setDepreciationTreatment(treatment);
+        a.setStatus(status);
+        a.setInServiceDate(LocalDate.of(2026, 4, 1));
+        a.setAcquisitionCost(new java.math.BigDecimal("300000"));
+        a.setDisposalDate(disposalDate == null ? null : LocalDate.parse(disposalDate));
+        return a;
+    }
+
+    private void engineer(Long id, String employmentType, String createdAt, String resignedAt) {
+        jdbcTemplate.update("INSERT INTO t_engineer (id, tenant_id, legal_entity_id, full_name, employment_type, "
+                        + "created_at, resigned_at, deleted_flag) VALUES (?, 'default', ?, ?, ?, ?, ?, 0)",
+                id, ENTITY, "架空要員" + id, employmentType,
+                java.sql.Timestamp.valueOf(createdAt + " 00:00:00"),
+                resignedAt == null ? null : java.sql.Date.valueOf(resignedAt));
+    }
+
+    private void post(String type, String date, LineRequest... lines) {
+        DraftSaveRequest r = new DraftSaveRequest();
+        r.setLegalEntityId(ENTITY);
+        r.setTransactionDate(LocalDate.parse(date));
+        r.setEntryType(type);
+        r.setSummary("架空の取引");
+        r.setLines(List.of(lines));
+        entryService.postDirect(r);
+    }
+
+    private LineRequest ln(String side, String code, String amount) {
+        LineRequest l = new LineRequest();
+        l.setSide(side);
+        l.setAccountId(accounts.get(code).getId());
+        l.setAmount(new BigDecimal(amount));
+        return l;
+    }
+
+    private static void loginAs(String role, String tenant) {
+        SysUser u = new SysUser();
+        u.setId(1L);
+        u.setUsername("user1");
+        u.setPassword("dummy");
+        u.setRole(role);
+        u.setStatus(1);
+        LoginUser login = new LoginUser(u, List.of(new SimpleGrantedAuthority("ROLE_" + role)), tenant);
+        SecurityContextHolder.getContext().setAuthentication(
+                new UsernamePasswordAuthenticationToken(login, null, login.getAuthorities()));
+    }
+}

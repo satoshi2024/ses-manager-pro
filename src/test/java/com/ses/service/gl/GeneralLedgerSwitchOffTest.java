@@ -55,5 +55,8 @@ class GeneralLedgerSwitchOffTest {
         mockMvc.perform(get("/api/general-ledger/year-end/checklist?legalEntityId=1&periodId=1")
                         .with(SecurityMockMvcRequestPostProcessors.user(principal)))
                 .andExpect(status().isNotFound());
+        mockMvc.perform(get("/api/general-ledger/etax/assets?legalEntityId=1&year=2027")
+                        .with(SecurityMockMvcRequestPostProcessors.user(principal)))
+                .andExpect(status().isNotFound());
     }
 }

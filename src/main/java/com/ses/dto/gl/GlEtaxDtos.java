@@ -6,6 +6,7 @@ import jakarta.validation.constraints.NotNull;
 import jakarta.validation.constraints.Size;
 import lombok.Data;
 
+import java.math.BigDecimal;
 import java.time.LocalDate;
 import java.util.List;
 import java.util.Map;
@@ -94,6 +95,23 @@ public final class GlEtaxDtos {
      */
     public record DetailView(Long periodId, Long statementId, Integer versionNo, boolean exportable,
                              List<IssueView> notices, List<DetailFormView> forms) {
+    }
+
+    // ---- 法人住民税・事業税の入力用一覧（AC-16 #1580） ----
+
+    /** 事業所。address が null のときは組織マスタに住所が無い。months は期間内に保有した月数。 */
+    public record LocalTaxOffice(String name, String address, int months) {
+    }
+
+    /**
+     * 法人住民税・事業税の申告書へ写すための一覧。取れない項目は null で、理由は notes に入る。
+     * incomeAmount（所得金額）と taxAmount（税額）は別表から人が写すため常に null。
+     */
+    public record LocalTaxView(Long legalEntityId, String companyName, String corporateNumber,
+                               LocalDate periodStart, LocalDate periodEnd, int months,
+                               BigDecimal capitalAmount, BigDecimal capitalEtcAmount,
+                               long employeeCountAtPeriodEnd, List<LocalTaxOffice> offices,
+                               BigDecimal incomeAmount, BigDecimal taxAmount, List<String> notes) {
     }
 
     @Data

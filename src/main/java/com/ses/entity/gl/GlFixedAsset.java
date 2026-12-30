@@ -57,6 +57,22 @@ public class GlFixedAsset {
     private Long disposalEntryId;
     private String disposalNote;
     private String note;
+    /** 償却資産の種類（1=構築物 2=機械 3=船舶 4=航空機 5=車両 6=工具・器具・備品、AC-16 #1580） */
+    private Integer eltDepreciableType;
+    /** 提出先の団体コード（5桁） */
+    private String eltSubmissionGroupCode;
+    /** 提出先の区・事務所コード（3桁） */
+    private String eltSubmissionOfficeCode;
+    /** 提出先の名前（表示用） */
+    private String eltSubmissionName;
+    /** 申告に出すかどうかの上書き（1=出す 0=出さない null=初期値判定） */
+    private Integer eltReportFlag;
+    /** 上書きした理由 */
+    private String eltReportReason;
+    /** 数量（既定1） */
+    private Integer eltQuantity;
+    /** 所有者コード（自治体から通知されたもの。初めての年は空） */
+    private String eltOwnerCode;
     private Long createdBy;
     private LocalDateTime createdAt;
     private Long updatedBy;

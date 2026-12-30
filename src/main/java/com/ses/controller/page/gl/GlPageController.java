@@ -54,6 +54,11 @@ public class GlPageController {
         return "general-ledger/etax";
     }
 
+    @GetMapping("/eltax")
+    public String eltax() {
+        return "general-ledger/eltax";
+    }
+
     @GetMapping("/closing")
     public String closing() {
         return "general-ledger/closing";

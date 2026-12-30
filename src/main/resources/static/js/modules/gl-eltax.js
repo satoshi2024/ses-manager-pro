@@ -1,0 +1,477 @@
+/* 会計帳簿: eLTAX・地方税の申告（償却資産一覧/CSV・法人住民税/事業税の入力用一覧）（#1580） */
+(function (root) {
+    'use strict';
+
+    function t(key, args) {
+        if (!root.SES || !SES.i18n || typeof SES.i18n.t !== 'function') {
+            return typeof args === 'string' ? args : key;
+        }
+        return args === undefined ? SES.i18n.t(key) : SES.i18n.t(key, args);
+    }
+
+    function esc(s) {
+        if (s === null || s === undefined) return '';
+        return String(s)
+            .replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;')
+            .replace(/"/g, '&quot;').replace(/'/g, '&#39;');
+    }
+
+    /* 12月は翌年1月1日現在の申告の準備に入るため、翌年を初期値にする。 */
+    function defaultYear(date) {
+        const d = date || new Date();
+        return d.getMonth() === 11 ? d.getFullYear() + 1 : d.getFullYear();
+    }
+
+    function issueText(issue) {
+        if (issue === null || issue === undefined) return '';
+        if (typeof issue === 'string') return issue;
+        const body = issue.message || '';
+        const who = issue.assetCode || '';
+        return who && body && String(body).indexOf(who) < 0 ? who + ': ' + body : String(body || who);
+    }
+
+    function issuesOf(holder) {
+        return holder && Array.isArray(holder.issues) ? holder.issues : [];
+    }
+
+    /* CSV可否は GlEltaxAssetDtos.Group.exportable（直す所が無く提出先コードがそろっているか）に合わせる。
+       全体の直す所（車両の確認など）は、ほかの提出先のCSVを止めない（サーバー側も提出先の直す所だけを見る）。
+       増減の行が無い提出先は、出すものが無いので止める。 */
+    function canExport(group) {
+        if (!group || group.exportable === false || issuesOf(group).length > 0) {
+            return { ok: false, reasonKey: 'gl.eltax.csvDisabledIssues' };
+        }
+        if (!Array.isArray(group.rows) || group.rows.length === 0) {
+            return { ok: false, reasonKey: 'gl.eltax.csvDisabledNoRows' };
+        }
+        return { ok: true, reasonKey: null };
+    }
+
+    /* 編集の検証。項目名は GlEltaxAssetDtos.AssetUpdateRequest と同じ。
+       団体コード（5桁）と区・事務所コード（3桁）は両方そろえるか両方空、数量は1〜999の整数。 */
+    function validateElt(values) {
+        if (values.eltSubmissionGroupCode && !/^\d{5}$/.test(values.eltSubmissionGroupCode)) {
+            return 'gl.eltax.validation.groupCode';
+        }
+        if (values.eltSubmissionOfficeCode && !/^\d{3}$/.test(values.eltSubmissionOfficeCode)) {
+            return 'gl.eltax.validation.officeCode';
+        }
+        if (!values.eltSubmissionGroupCode !== !values.eltSubmissionOfficeCode) {
+            return values.eltSubmissionGroupCode ? 'gl.eltax.validation.officeCode' : 'gl.eltax.validation.groupCode';
+        }
+        if (!Number.isInteger(Number(values.eltQuantity))
+                || Number(values.eltQuantity) < 1 || Number(values.eltQuantity) > 999) {
+            return 'gl.eltax.validation.quantity';
+        }
+        return null;
+    }
+
+    /* eltReportFlag（null=初期値判定、1=出す、0=出さない）を選択肢の値にする。 */
+    function declarationModeOf(row) {
+        if (!row || row.eltReportFlag === null || row.eltReportFlag === undefined) return 'DEFAULT';
+        return row.eltReportFlag === 1 ? 'INCLUDE' : 'EXCLUDE';
+    }
+
+    /* 一覧の資産（GlEltaxAssetDtos.AssetView）から、編集モーダルの初期値を作る。
+       提出先・所有者コードが資産に無ければ、提出先（Group）の値で補う。 */
+    function eltFieldsOf(row, group) {
+        const r = row || {};
+        const g = group || {};
+        return {
+            eltDepreciableType: r.depreciableType != null ? r.depreciableType : '',
+            eltSubmissionGroupCode: r.submissionGroupCode || g.groupCode || '',
+            eltSubmissionOfficeCode: r.submissionOfficeCode || g.officeCode || '',
+            eltSubmissionName: r.submissionName || g.submissionName || '',
+            eltDeclarationMode: declarationModeOf(r),
+            eltReportReason: r.eltReportReason || '',
+            eltQuantity: r.quantity != null ? r.quantity : 1,
+            eltOwnerCode: r.ownerCode || g.ownerCode || ''
+        };
+    }
+
+    /* 増減区分は数字（1=増加・全資産、2=減少）。 */
+    function changeLabel(changeType) {
+        if (changeType === 1) return t('gl.eltax.change.INCREASE', '増加');
+        if (changeType === 2) return t('gl.eltax.change.DECREASE', '減少');
+        return changeType == null ? '' : String(changeType);
+    }
+
+    function typeLabel(type) {
+        if (type === null || type === undefined || type === '') return '';
+        return t('gl.eltax.type.' + type, String(type));
+    }
+
+    root.GLEltax = {
+        defaultYear: defaultYear,
+        issueText: issueText,
+        canExport: canExport,
+        validateElt: validateElt,
+        declarationModeOf: declarationModeOf,
+        eltFieldsOf: eltFieldsOf,
+        changeLabel: changeLabel,
+        typeLabel: typeLabel
+    };
+
+    if (typeof $ === 'undefined') return;
+
+    $(function () {
+        let entityId = null;
+        let periods = [];
+        let data = { groups: [], excludedAssets: [], issues: [] };
+        let editing = null;
+        let assetsSeq = 0;
+        let localTaxSeq = 0;
+
+        function year() {
+            return Number($('#eltaxYear').val());
+        }
+
+        function periodId() {
+            const v = $('#eltaxPeriod').val();
+            return v ? Number(v) : null;
+        }
+
+        function csrfHeaders() {
+            const h = { 'X-Requested-With': 'XMLHttpRequest' };
+            if (root.SES && SES.csrf && typeof SES.csrf.header === 'function') {
+                const csrf = SES.csrf.header();
+                if (csrf && csrf.headerName && csrf.token) h[csrf.headerName] = csrf.token;
+            }
+            return h;
+        }
+
+        /* 失敗したときにJSONの画面へ移らないよう、fetchで受けてから保存する（gl-etax.jsと同じ）。 */
+        function downloadBlob(request, fallbackName, $button) {
+            $button.prop('disabled', true);
+            return fetch(request.url, request.options).then(function (res) {
+                const disposition = res.headers.get('Content-Disposition') || '';
+                if (!res.ok || !disposition) {
+                    return res.json().catch(function () { return {}; }).then(function (body) {
+                        throw new Error(body.message || t('gl.audit.failed'));
+                    });
+                }
+                const star = /filename\*=UTF-8''([^;]+)/i.exec(disposition);
+                const plain = /filename="?([^";]+)"?/i.exec(disposition);
+                return res.blob().then(function (blob) {
+                    const link = document.createElement('a');
+                    link.href = URL.createObjectURL(blob);
+                    link.download = star ? decodeURIComponent(star[1]) : (plain ? plain[1] : fallbackName);
+                    document.body.appendChild(link);
+                    link.click();
+                    link.remove();
+                    setTimeout(function () { URL.revokeObjectURL(link.href); }, 60000);
+                    GL.notifyOk(t('gl.eltax.exported'));
+                });
+            }).catch(GL.notifyError).finally(function () {
+                $button.prop('disabled', false);
+                renderGroups();
+            });
+        }
+
+        function issueListHtml(issues) {
+            if (!issues.length) return '';
+            return '<ul class="list-group list-group-flush mb-2">' + issues.map(function (i) {
+                return '<li class="list-group-item px-0 text-danger"><i class="bi bi-exclamation-triangle me-1"></i>'
+                    + esc(issueText(i)) + '</li>';
+            }).join('') + '</ul>';
+        }
+
+        function assetRowsHtml(assets, kind, groupIndex) {
+            return assets.map(function (a, ai) {
+                return '<tr><td><code>' + esc(a.assetCode || '') + '</code></td><td>' + esc(a.name || '') + '</td>'
+                    + '<td>' + esc(typeLabel(a.depreciableType)) + '</td>'
+                    + '<td class="text-end">' + esc(a.quantity != null ? a.quantity : '') + '</td>'
+                    + '<td class="text-end">' + (a.acquisitionCost != null ? '¥' + GL.yen(a.acquisitionCost) : '') + '</td>'
+                    + '<td>' + esc(a.reason || '') + '</td>'
+                    + '<td><button type="button" class="btn btn-sm btn-outline-secondary btn-eltax-edit" data-kind="' + kind
+                    + '" data-group="' + groupIndex + '" data-index="' + ai + '">' + esc(t('common.edit')) + '</button></td></tr>';
+            }).join('');
+        }
+
+        function assetTableHtml(assets, kind, groupIndex) {
+            if (!assets.length) return '';
+            return '<div class="table-responsive"><table class="table table-sm table-hover align-middle mb-2"><thead><tr>'
+                + '<th>' + esc(t('gl.eltax.assetCode')) + '</th><th>' + esc(t('gl.eltax.assetName')) + '</th>'
+                + '<th>' + esc(t('gl.eltax.type')) + '</th>'
+                + '<th class="text-end">' + esc(t('gl.eltax.quantity')) + '</th>'
+                + '<th class="text-end">' + esc(t('gl.eltax.acquisitionCost')) + '</th>'
+                + '<th>' + esc(t('gl.eltax.reason')) + '</th><th>' + esc(t('common.actions')) + '</th></tr></thead><tbody>'
+                + assetRowsHtml(assets, kind, groupIndex) + '</tbody></table></div>';
+        }
+
+        /* 提出先ごと: 申告に出す資産（assets、編集できる）と、前回からの増減（rows、CSVの中身）。
+           申告に出さない資産（excludedAssets）は最後にまとめて出し、上書きで出せるよう編集できる。 */
+        function renderGroups() {
+            const globalIssues = issuesOf(data);
+            $('#eltaxGlobalIssues').html(globalIssues.length
+                ? '<div class="alert alert-danger py-2"><span class="badge bg-danger">'
+                    + esc(t('gl.eltax.issueCount', [globalIssues.length])) + '</span>'
+                    + issueListHtml(globalIssues) + '</div>'
+                : '');
+            const groups = Array.isArray(data.groups) ? data.groups : [];
+            const excluded = Array.isArray(data.excludedAssets) ? data.excludedAssets : [];
+            if (!groups.length && !excluded.length) {
+                $('#eltaxGroups').html('<div class="text-center text-muted py-3">' + esc(t('gl.eltax.noGroups')) + '</div>');
+                return;
+            }
+            let html = groups.map(function (g, gi) {
+                const assets = Array.isArray(g.assets) ? g.assets : [];
+                const rows = Array.isArray(g.rows) ? g.rows : [];
+                const issues = issuesOf(g);
+                const gate = canExport(g);
+                const title = g.submissionName || g.groupCode || t('gl.eltax.submissionName');
+                const codes = [g.groupCode, g.officeCode].filter(Boolean).join(' / ');
+                const meta = [];
+                if (g.ownerCode) meta.push(t('gl.eltax.ownerCode') + ': ' + g.ownerCode);
+                meta.push(g.previousYear != null
+                    ? t('gl.eltax.previousYear', [g.previousYear]) : t('gl.eltax.firstYear'));
+                if (g.lastExportedAt) {
+                    meta.push(t('gl.eltax.lastExportedAt') + ': '
+                        + String(g.lastExportedAt).replace('T', ' ').slice(0, 19));
+                }
+                let out = '<div class="border rounded p-2 mb-3">'
+                    + '<div class="d-flex flex-wrap justify-content-between align-items-center gap-2 mb-2">'
+                    + '<div><strong>' + esc(title) + '</strong>'
+                    + (codes ? ' <span class="text-muted small font-monospace">' + esc(codes) + '</span>' : '')
+                    + ' <span class="text-muted small">' + esc(meta.join(' / ')) + '</span>'
+                    + ' ' + (issues.length
+                        ? '<span class="badge bg-danger">' + esc(t('gl.eltax.issueCount', [issues.length])) + '</span>'
+                        : '<span class="badge bg-success">' + esc(t('gl.eltax.noIssues')) + '</span>')
+                    + '</div>'
+                    + '<div class="d-flex flex-wrap align-items-center gap-2">'
+                    + (gate.ok ? '' : '<span class="small text-danger">' + esc(t(gate.reasonKey)) + '</span>')
+                    + '<button type="button" class="btn btn-sm btn-primary btn-eltax-csv" data-group="' + gi + '"'
+                    + (gate.ok ? '' : ' disabled') + '><i class="bi bi-download me-1"></i>' + esc(t('gl.eltax.downloadCsv')) + '</button>'
+                    + '</div></div>'
+                    + issueListHtml(issues);
+                if (assets.length) {
+                    out += '<div class="fw-bold small mb-1">' + esc(t('gl.eltax.heldAssets')) + '</div>'
+                        + assetTableHtml(assets, 'asset', gi);
+                }
+                out += '<div class="fw-bold small mb-1">' + esc(t('gl.eltax.changeRows')) + '</div>'
+                    + '<div class="table-responsive"><table class="table table-sm table-hover align-middle mb-0"><thead><tr>'
+                    + '<th>' + esc(t('gl.eltax.assetCode')) + '</th><th>' + esc(t('gl.eltax.assetName')) + '</th>'
+                    + '<th>' + esc(t('gl.eltax.type')) + '</th>'
+                    + '<th>' + esc(t('gl.eltax.changeType')) + '</th><th>' + esc(t('gl.eltax.reason')) + '</th>'
+                    + '<th class="text-end">' + esc(t('gl.eltax.quantity')) + '</th>'
+                    + '<th class="text-end">' + esc(t('gl.eltax.acquisitionCost')) + '</th></tr></thead><tbody>'
+                    + (rows.map(function (r) {
+                        const rowIssues = issuesOf(r);
+                        return '<tr><td><code>' + esc(r.assetCode || '') + '</code></td><td>' + esc(r.name || '') + '</td>'
+                            + '<td>' + esc(typeLabel(r.depreciableType)) + '</td>'
+                            + '<td>' + esc(changeLabel(r.changeType)) + '</td>'
+                            + '<td>' + esc(r.reason || '')
+                            + (rowIssues.length ? '<div class="text-danger small">'
+                                + rowIssues.map(function (i) { return esc(issueText(i)); }).join('<br>') + '</div>' : '')
+                            + '</td>'
+                            + '<td class="text-end">' + esc(r.quantity != null ? r.quantity : '') + '</td>'
+                            + '<td class="text-end">' + (r.acquisitionCost != null ? '¥' + GL.yen(r.acquisitionCost) : '') + '</td></tr>';
+                    }).join('')
+                        || '<tr><td colspan="7" class="text-center text-muted py-3">' + esc(t('gl.audit.none')) + '</td></tr>')
+                    + '</tbody></table></div></div>';
+                return out;
+            }).join('');
+            if (excluded.length) {
+                html += '<div class="border rounded p-2 mb-3">'
+                    + '<div class="fw-bold small mb-1">' + esc(t('gl.eltax.excludedAssets')) + '</div>'
+                    + assetTableHtml(excluded, 'excluded', -1) + '</div>';
+            }
+            $('#eltaxGroups').html(html);
+        }
+
+        function loadAssets() {
+            if (!entityId || !year()) return;
+            const seq = ++assetsSeq;
+            const requested = entityId;
+            GL.api('/api/general-ledger/etax/assets?legalEntityId=' + requested + '&year=' + year()).then(function (res) {
+                if (seq !== assetsSeq || requested !== entityId) return;
+                data = res || { groups: [], excludedAssets: [], issues: [] };
+                renderGroups();
+            }).fail(GL.notifyError);
+        }
+
+        /* 会計期間は、電子申告画面（gl-etax.js）と同じ取得方法に合わせる。 */
+        function loadPeriods() {
+            if (!entityId) return;
+            const requested = entityId;
+            GL.api('/api/general-ledger/etax?legalEntityId=' + requested).then(function (overview) {
+                if (requested !== entityId) return;
+                periods = (overview && overview.periods) || [];
+                $('#eltaxPeriod').html(periods.map(function (p) {
+                    return '<option value="' + p.periodId + '">' + esc(p.name) + '（' + esc(p.startDate) + ' 〜 ' + esc(p.endDate) + '）</option>';
+                }).join(''));
+                const finalized = periods.find(function (p) { return p.finalizedStatementId; });
+                if (finalized) $('#eltaxPeriod').val(String(finalized.periodId));
+                else if (periods.length) $('#eltaxPeriod').val(String(periods[periods.length - 1].periodId));
+                loadLocalTax();
+            }).fail(GL.notifyError);
+        }
+
+        /* 法人住民税・事業税の入力用一覧（GlEtaxDtos.LocalTaxView）。
+           所得金額・税額は別表から写すため空欄のまま出し、注記（notes）も出す。 */
+        function localTaxHtml(res) {
+            if (!res) {
+                return '<div class="text-center text-muted py-3">' + esc(t('gl.eltax.localTaxEmpty')) + '</div>';
+            }
+            function yenOrBlank(v) {
+                return v === null || v === undefined ? '' : '¥' + GL.yen(v);
+            }
+            const period = [res.periodStart, res.periodEnd].filter(Boolean).join(' 〜 ');
+            const rows = [
+                ['gl.eltax.localTax.field.companyName', res.companyName || ''],
+                ['gl.eltax.localTax.field.corporateNumber', res.corporateNumber || ''],
+                ['gl.eltax.localTax.period', period],
+                ['gl.eltax.localTax.field.months', res.months != null ? String(res.months) : ''],
+                ['gl.eltax.localTax.field.capitalAmount', yenOrBlank(res.capitalAmount)],
+                ['gl.eltax.localTax.field.capitalEtcAmount', yenOrBlank(res.capitalEtcAmount)],
+                ['gl.eltax.localTax.field.employeeCountAtPeriodEnd',
+                    res.employeeCountAtPeriodEnd != null ? String(res.employeeCountAtPeriodEnd) : ''],
+                ['gl.eltax.localTax.field.incomeAmount', yenOrBlank(res.incomeAmount)],
+                ['gl.eltax.localTax.field.taxAmount', yenOrBlank(res.taxAmount)]
+            ];
+            let html = '<div class="table-responsive mb-2"><table class="table table-sm table-bordered mb-0"><tbody>'
+                + rows.map(function (pair) {
+                    return '<tr><th style="width: 260px;">' + esc(t(pair[0])) + '</th><td>' + esc(pair[1]) + '</td></tr>';
+                }).join('') + '</tbody></table></div>';
+            const offices = Array.isArray(res.offices) ? res.offices : [];
+            if (offices.length) {
+                html += '<div class="fw-bold small mt-2 mb-1">' + esc(t('gl.eltax.localTax.field.offices')) + '</div>'
+                    + '<div class="table-responsive mb-2"><table class="table table-sm table-bordered mb-0"><thead><tr>'
+                    + '<th>' + esc(t('gl.eltax.localTax.field.name')) + '</th>'
+                    + '<th>' + esc(t('gl.eltax.localTax.field.address')) + '</th>'
+                    + '<th class="text-end">' + esc(t('gl.eltax.localTax.field.months')) + '</th></tr></thead><tbody>'
+                    + offices.map(function (o) {
+                        return '<tr><td>' + esc(o.name || '') + '</td><td>' + esc(o.address || '') + '</td>'
+                            + '<td class="text-end">' + esc(o.months != null ? o.months : '') + '</td></tr>';
+                    }).join('') + '</tbody></table></div>';
+            }
+            const notes = Array.isArray(res.notes) ? res.notes : [];
+            if (notes.length) {
+                html += '<div class="fw-bold small mt-2 mb-1">' + esc(t('gl.eltax.localTax.field.notes')) + '</div>'
+                    + '<ul class="small text-muted mb-0">' + notes.map(function (n) {
+                        return '<li>' + esc(n) + '</li>';
+                    }).join('') + '</ul>';
+            }
+            return html;
+        }
+
+        function loadLocalTax() {
+            const pid = periodId();
+            $('#btnEltaxLocalTaxPdf').prop('disabled', !pid);
+            if (!entityId || !pid) {
+                $('#eltaxLocalTax').html('<div class="text-center text-muted py-3">'
+                    + esc(t(periods.length ? 'gl.eltax.localTaxEmpty' : 'gl.eltax.localTaxNoPeriod')) + '</div>');
+                return;
+            }
+            const seq = ++localTaxSeq;
+            const requested = entityId;
+            GL.api('/api/general-ledger/eltax/local-tax?legalEntityId=' + requested + '&periodId=' + pid).then(function (res) {
+                if (seq !== localTaxSeq || requested !== entityId || pid !== periodId()) return;
+                $('#eltaxLocalTax').html(localTaxHtml(res));
+            }).fail(GL.notifyError);
+        }
+
+        const initialYear = defaultYear();
+        let yearOptions = '';
+        for (let y = initialYear - 3; y <= initialYear + 1; y++) {
+            yearOptions += '<option value="' + y + '"' + (y === initialYear ? ' selected' : '') + '>' + y + '</option>';
+        }
+        $('#eltaxYear').html(yearOptions);
+
+        $('#eltaxYear').on('change', loadAssets);
+        $('#eltaxPeriod').on('change', loadLocalTax);
+        $('#btnEltaxReload').on('click', function () {
+            loadAssets();
+            loadPeriods();
+        });
+
+        $('#eltaxGroups').on('click', '.btn-eltax-csv', function () {
+            const group = (data.groups || [])[Number($(this).data('group'))];
+            if (!group || !canExport(group).ok) return;
+            const $button = $(this);
+            downloadBlob({
+                url: '/api/general-ledger/etax/assets/export',
+                options: {
+                    method: 'POST',
+                    credentials: 'same-origin',
+                    headers: Object.assign({ 'Content-Type': 'application/json; charset=UTF-8' }, csrfHeaders()),
+                    body: JSON.stringify({
+                        legalEntityId: entityId,
+                        year: year(),
+                        groupCode: group.groupCode || null,
+                        officeCode: group.officeCode || null
+                    })
+                }
+            }, 'eltax-assets-' + year() + '-' + (group.groupCode || 'group') + '.csv', $button)
+                .then(loadAssets);
+        });
+
+        $('#eltaxGroups').on('click', '.btn-eltax-edit', function () {
+            const kind = $(this).data('kind');
+            const group = kind === 'asset' ? (data.groups || [])[Number($(this).data('group'))] : null;
+            const row = kind === 'asset'
+                ? group && (group.assets || [])[Number($(this).data('index'))]
+                : (data.excludedAssets || [])[Number($(this).data('index'))];
+            if (!row) return;
+            editing = row;
+            const f = eltFieldsOf(row, group);
+            $('#eltaxAssetId').val(row.assetId || '');
+            $('#eltaxAssetTitle').text(t('gl.eltax.editAsset') + ' — ' + (row.assetCode || '') + ' ' + (row.name || ''));
+            $('#eltaxAssetType').val(f.eltDepreciableType === '' ? '' : String(f.eltDepreciableType));
+            $('#eltaxGroupCode').val(f.eltSubmissionGroupCode);
+            $('#eltaxOfficeCode').val(f.eltSubmissionOfficeCode);
+            $('#eltaxSubmissionName').val(f.eltSubmissionName);
+            $('#eltaxDeclarationMode').val(f.eltDeclarationMode);
+            $('#eltaxDeclarationReason').val(f.eltReportReason);
+            $('#eltaxQuantity').val(f.eltQuantity);
+            $('#eltaxOwnerCode').val(f.eltOwnerCode);
+            bootstrap.Modal.getOrCreateInstance(document.getElementById('eltaxAssetModal')).show();
+        });
+
+        $('#btnEltaxAssetSave').on('click', function () {
+            const assetId = $('#eltaxAssetId').val();
+            if (!assetId) return;
+            const mode = $('#eltaxDeclarationMode').val();
+            /* 項目名は GlEltaxAssetDtos.AssetUpdateRequest と同じ。null は消す。
+               数量は必須のため、空欄は1にする。 */
+            const body = {
+                eltDepreciableType: $('#eltaxAssetType').val() ? Number($('#eltaxAssetType').val()) : null,
+                eltSubmissionGroupCode: $('#eltaxGroupCode').val().trim() || null,
+                eltSubmissionOfficeCode: $('#eltaxOfficeCode').val().trim() || null,
+                eltSubmissionName: $('#eltaxSubmissionName').val().trim() || null,
+                eltReportFlag: mode === 'INCLUDE' ? 1 : mode === 'EXCLUDE' ? 0 : null,
+                eltReportReason: $('#eltaxDeclarationReason').val().trim() || null,
+                eltQuantity: $('#eltaxQuantity').val() ? Number($('#eltaxQuantity').val()) : 1,
+                eltOwnerCode: $('#eltaxOwnerCode').val().trim() || null
+            };
+            const errorKey = validateElt(body);
+            if (errorKey) {
+                GL.notifyWarn(t(errorKey));
+                return;
+            }
+            const $button = $(this).prop('disabled', true);
+            GL.api('/api/general-ledger/etax/assets/' + assetId, { method: 'PUT', json: body }).then(function () {
+                bootstrap.Modal.getOrCreateInstance(document.getElementById('eltaxAssetModal')).hide();
+                GL.notifyOk(t('gl.eltax.saved'));
+                loadAssets();
+            }).fail(GL.notifyError).always(function () { $button.prop('disabled', false); });
+        });
+
+        $('#btnEltaxLocalTaxPdf').on('click', function () {
+            const pid = periodId();
+            if (!pid) return;
+            downloadBlob({
+                url: '/api/general-ledger/eltax/local-tax/pdf?legalEntityId=' + entityId + '&periodId=' + pid,
+                options: { method: 'GET', credentials: 'same-origin', headers: csrfHeaders() }
+            }, 'eltax-local-tax-' + pid + '.pdf', $(this));
+        });
+
+        function entityChanged(id) {
+            entityId = id;
+            loadAssets();
+            loadPeriods();
+        }
+
+        GL.loadLegalEntities('#glLegalEntitySelect', entityChanged).then(entityChanged).fail(GL.notifyError);
+    });
+})(typeof window !== 'undefined' ? window : globalThis);
