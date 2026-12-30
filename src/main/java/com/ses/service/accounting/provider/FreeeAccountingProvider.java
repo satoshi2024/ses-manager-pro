@@ -689,7 +689,8 @@ public class FreeeAccountingProvider implements AccountingProvider {
                 path = "/api/1/account_items?company_id=" + companyId;
                 isListSearch = true;
             }
-            case "TAX_SALES_10", "TAX_SALES_8", "TAX_SALES_0", "TAX_PURCHASE_10", "TAX_EXPENSE_10" -> {
+            case "TAX_SALES_10", "TAX_SALES_8", "TAX_SALES_0", "TAX_PURCHASE_10", "TAX_EXPENSE_10",
+                 "TAX_PURCHASE_8", "TAX_PURCHASE_0", "TAX_PURCHASE_10_T80", "TAX_PURCHASE_10_T70", "TAX_PURCHASE_10_T50", "TAX_PURCHASE_10_T30" -> {
                 path = "/api/1/taxes/companies/" + companyId;
                 isListSearch = true;
             }
@@ -736,12 +737,13 @@ public class FreeeAccountingProvider implements AccountingProvider {
                     }
                     return false;
                 }
-                case "TAX_SALES_10", "TAX_SALES_8", "TAX_SALES_0", "TAX_PURCHASE_10", "TAX_EXPENSE_10" -> {
+                case "TAX_SALES_10", "TAX_SALES_8", "TAX_SALES_0", "TAX_PURCHASE_10", "TAX_EXPENSE_10",
+                 "TAX_PURCHASE_8", "TAX_PURCHASE_0", "TAX_PURCHASE_10_T80", "TAX_PURCHASE_10_T70", "TAX_PURCHASE_10_T50", "TAX_PURCHASE_10_T30" -> {
                     JsonNode taxes = root.get("taxes");
                     if (taxes != null && taxes.isArray()) {
                         for (JsonNode t : taxes) {
                             if (t.has("code") && String.valueOf(t.get("code").asInt()).equals(externalId)) {
-                                return true;
+                                return isExpectedTransitionalTax(objectType, t);
                             }
                         }
                     }
@@ -801,7 +803,8 @@ public class FreeeAccountingProvider implements AccountingProvider {
                 arrayKey = "account_items";
                 paged = false;
             }
-            case "TAX_SALES_10", "TAX_SALES_8", "TAX_SALES_0", "TAX_PURCHASE_10", "TAX_EXPENSE_10" -> {
+            case "TAX_SALES_10", "TAX_SALES_8", "TAX_SALES_0", "TAX_PURCHASE_10", "TAX_EXPENSE_10",
+                 "TAX_PURCHASE_8", "TAX_PURCHASE_0", "TAX_PURCHASE_10_T80", "TAX_PURCHASE_10_T70", "TAX_PURCHASE_10_T50", "TAX_PURCHASE_10_T30" -> {
                 basePath = "/api/1/taxes/companies/" + companyId;
                 arrayKey = "taxes";
                 paged = false;
@@ -1708,6 +1711,22 @@ public class FreeeAccountingProvider implements AccountingProvider {
                 .refNumber(expense.getExpenseNo())
                 .details(details)
                 .build();
+    }
+
+    /**
+     * 経過措置の種別（TAX_PURCHASE_10_Tnn）は、選んだfreee税区分の割合と税率まで確かめる（#1610）。
+     * 全額控除の区分や別の割合を選んでも送信は通り、控除額だけが誤るため。名称はfreeeの公開仕様
+     * （name: purchase_with_tax_10_exempt_70、name_ja: 課対仕入（控70） 10%）に合わせる。返品の区分は認めない。
+     */
+    static boolean isExpectedTransitionalTax(String objectType, JsonNode tax) {
+        if (!objectType.startsWith("TAX_PURCHASE_10_T")) {
+            return true;
+        }
+        String ratio = objectType.substring("TAX_PURCHASE_10_T".length());
+        String name = tax.path("name").asText("");
+        String nameJa = tax.path("name_ja").asText("");
+        return name.matches("purchase_with_\\w+_10_exempt_" + ratio)
+                || (nameJa.contains("仕入") && nameJa.contains("控" + ratio) && nameJa.trim().endsWith("10%"));
     }
 
     /** マッピングのfreee ID（取引先・勘定科目）を数値へ変換する。int範囲を超えるIDも扱えるようLongにする。数値でない値は送らない。 */

@@ -36,6 +36,7 @@ class PurchaseExpensePreviewBlockerTest {
     private final BpPaymentMapper bpMapper = mock(BpPaymentMapper.class);
     private final ExpenseRequestMapper expenseMapper = mock(ExpenseRequestMapper.class);
     private final WorkRecordMapper workRecordMapper = mock(WorkRecordMapper.class);
+    private final ExternalMappingService mappings = mock(ExternalMappingService.class);
     private PurchaseExpensePaymentIntegrationServiceImpl service;
 
     @BeforeEach
@@ -46,7 +47,6 @@ class PurchaseExpensePreviewBlockerTest {
         connection.setStatus("CONNECTED");
         IntegrationConnectionService connections = mock(IntegrationConnectionService.class);
         when(connections.getConnection("default", null, "freee", "accounting")).thenReturn(connection);
-        ExternalMappingService mappings = mock(ExternalMappingService.class);
         when(mappings.inspect(any(), any(), any())).thenAnswer(invocation ->
                 new ExternalMappingService.MappingCheck(invocation.getArgument(1),
                         invocation.getArgument(2), "1", "OK"));
@@ -141,17 +141,41 @@ class PurchaseExpensePreviewBlockerTest {
     }
 
     @Test
-    void 税率が10パーセントでないBP支払はプレビューでも送信不可になる() {
-        // 税区分マッピングは課税仕入10%用しか無いため、非課税・8%は金額と税区分が食い違う
-        BpPayment nonTaxable = bp("未払");
-        nonTaxable.setTaxRate(BigDecimal.ZERO);
-        when(bpMapper.selectByIdForTenant(6L, "default")).thenReturn(nonTaxable);
+    void 税率と控除割合で税区分のマッピング種別が決まる() {
+        assertPurchaseTax("0.10", null, null, "TAX_PURCHASE_10", "550000");
+        assertPurchaseTax("0.10", 1, "1.00", "TAX_PURCHASE_10", "550000");
+        assertPurchaseTax("0.10", 0, "0.80", "TAX_PURCHASE_10_T80", "550000");
+        assertPurchaseTax("0.10", 0, "0.7000", "TAX_PURCHASE_10_T70", "550000");
+        assertPurchaseTax("0.10", 0, "0.50", "TAX_PURCHASE_10_T50", "550000");
+        assertPurchaseTax("0.10", 0, "0.30", "TAX_PURCHASE_10_T30", "550000");
+        assertPurchaseTax("0.08", 1, "1.00", "TAX_PURCHASE_8", "540000");
+        assertPurchaseTax("0", 0, "0.70", "TAX_PURCHASE_0", "500000");
+        // 割合を推測しない・公開仕様に確かめた区分の無い組み合わせは止める
+        assertPurchaseTax("0.10", 0, null, null, "550000");
+        assertPurchaseTax("0.10", 0, "0", null, "550000");
+        assertPurchaseTax("0.08", 0, "0.70", null, "540000");
+        assertPurchaseTax("0.05", 1, "1.00", null, "525000");
+    }
+
+    private void assertPurchaseTax(String rate, Integer registered, String ratio, String type, String amount) {
+        BpPayment payment = bp("未払");
+        payment.setTaxRate(new BigDecimal(rate));
+        payment.setInvoiceRegisteredFlag(registered);
+        payment.setDeductibleRatio(ratio == null ? null : new BigDecimal(ratio));
+        when(bpMapper.selectByIdForTenant(6L, "default")).thenReturn(payment);
 
         var preview = service.previewBpPurchaseSync(6L);
 
-        assertThat(preview.blockerMessageKeys())
-                .containsExactly("error.accounting.bpTaxRateUnsupported");
-        assertThat(preview.sendable()).isFalse();
+        assertThat(preview.payload().getAmount()).isEqualByComparingTo(amount);
+        assertThat(preview.sendable()).isEqualTo(type != null);
+        if (type == null) {
+            assertThat(preview.blockerMessageKeys()).containsExactly("error.accounting.bpTaxRateUnsupported");
+        } else {
+            assertThat(preview.blockerMessageKeys()).isEmpty();
+            org.mockito.Mockito.verify(mappings, org.mockito.Mockito.atLeastOnce()).inspect(
+                    org.mockito.ArgumentMatchers.any(), org.mockito.ArgumentMatchers.eq(type), org.mockito.ArgumentMatchers.eq(type));
+            assertThat(preview.payload().getTaxMappingType()).isEqualTo("TAX_PURCHASE_10".equals(type) ? null : type);
+        }
     }
 
     @Test
@@ -234,15 +258,14 @@ class PurchaseExpensePreviewBlockerTest {
         when(bpMapper.selectByIdForTenant(6L, "default")).thenReturn(transitional);
         assertThat(service.previewBpPurchaseSync(6L).blockerMessageKeys()).isEmpty();
 
-        // 非課税（税率0%・税額0円）は矛盾ではなく、従来の税率未対応だけが出る
+        // 非課税（税率0%・税額0円）は矛盾ではない
         BpPayment nonTaxable = bp("未払");
         nonTaxable.setTaxRate(BigDecimal.ZERO);
         nonTaxable.setTaxAmount(BigDecimal.ZERO);
         nonTaxable.setTaxInclusiveAmount(new BigDecimal("500000"));
         nonTaxable.setTaxConfirmedFlag(1);
         when(bpMapper.selectByIdForTenant(6L, "default")).thenReturn(nonTaxable);
-        assertThat(service.previewBpPurchaseSync(6L).blockerMessageKeys())
-                .containsExactly("error.accounting.bpTaxRateUnsupported");
+        assertThat(service.previewBpPurchaseSync(6L).blockerMessageKeys()).isEmpty();
     }
 
     @Test

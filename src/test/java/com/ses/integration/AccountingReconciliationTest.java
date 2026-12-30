@@ -427,6 +427,47 @@ public class AccountingReconciliationTest {
         assertThat(summary.isReadyForClosing()).isTrue();
     }
 
+    @org.junit.jupiter.params.ParameterizedTest(name = "税率{0} 控除割合{1}")
+    @org.junit.jupiter.params.provider.CsvSource({"0, , 1, 500000", "0.08, 1.00, 1, 540000", "0.10, 0.70, 0, 550000"})
+    @DisplayName("#1610: 非課税・8%・未登録のBP取引も月次照合は税込で一致する")
+    void reconcileMonth_nonStandardTaxPurchase_matched(BigDecimal rate, BigDecimal ratio, Integer registered, int amount) {
+        String testMonth = "2027-02";
+        WorkRecord wr = new WorkRecord();
+        wr.setContractId(1L);
+        wr.setWorkMonth(testMonth);
+        wr.setActualHours(new BigDecimal("160.00"));
+        workRecordMapper.insert(wr);
+        BpPayment bp = new BpPayment();
+        bp.setWorkRecordId(wr.getId());
+        bp.setAmount(new BigDecimal("500000"));
+        bp.setTaxRate(rate);
+        bp.setDeductibleRatio(ratio);
+        bp.setInvoiceRegisteredFlag(registered);
+        bp.setPayeeCompanyName("テストBP株式会社");
+        bp.setStatus("未払");
+        bpPaymentMapper.insert(bp);
+        IntegrationJob job = jobService.createJob(connection.getId(), "BP_PURCHASE_SYNC", "BP_PAYMENT",
+                bp.getId(), "BP:TAX1610", "hash-1610");
+        jobService.claimJob(job.getId());
+        jobService.markSucceeded(job.getId(), "20161", "req-1610", "同期成功");
+        mockServer = MockRestServiceServer.bindTo(restTemplate).ignoreExpectOrder(true).build();
+        mockServer.expect(requestTo("https://api.freee.co.jp/api/1/deals?company_id=99001&status=settled&limit=100&offset=0"))
+                .andRespond(withSuccess("{\"deals\": []}", MediaType.APPLICATION_JSON));
+        mockServer.expect(requestTo("https://api.freee.co.jp/api/1/deals?company_id=99001&status=unsettled"
+                        + "&start_issue_date=2027-02-01&end_issue_date=2027-02-28&limit=100&offset=0"))
+                .andRespond(withSuccess("{\"deals\": [{\"id\": 20161, \"amount\": " + amount
+                        + ", \"status\": \"unsettled\", \"payments\": []}]}", MediaType.APPLICATION_JSON));
+
+        AccountingReconciliationSummaryDto summary = reconciliationService.reconcileMonth(testMonth);
+
+        mockServer.verify();
+        ReconciliationItemDto item = summary.getItems().stream()
+                .filter(i -> "PURCHASE".equals(i.getCategory()) && bp.getId().equals(i.getInternalId()))
+                .findFirst().orElseThrow();
+        assertThat(item.getStatus()).isEqualTo("MATCHED");
+        assertThat(item.getInternalAmount()).isEqualByComparingTo(String.valueOf(amount));
+    }
+
     @Test
     @DisplayName("#1565: 税抜で送った古いBP取引は差額と決済状態が分かる形で不一致になる")
     void reconcileMonth_taxExclusiveLegacyPurchase_showsDifference() {

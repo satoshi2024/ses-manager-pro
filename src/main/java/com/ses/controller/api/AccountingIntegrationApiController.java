@@ -435,8 +435,8 @@ public class AccountingIntegrationApiController {
             case "TAX_SALES_0" -> {
                 return ApiResult.success(List.of(new MappingOption("TAX_0", "TAX_0")));
             }
-            case "TAX_PURCHASE_10" -> {
-                return ApiResult.success(List.of(new MappingOption("TAX_PURCHASE_10", "TAX_PURCHASE_10")));
+            case "TAX_PURCHASE_10", "TAX_PURCHASE_8", "TAX_PURCHASE_0", "TAX_PURCHASE_10_T80", "TAX_PURCHASE_10_T70", "TAX_PURCHASE_10_T50", "TAX_PURCHASE_10_T30" -> {
+                return ApiResult.success(List.of(new MappingOption(objectType, objectType)));
             }
             default -> {
                 return ApiResult.success(List.of());
