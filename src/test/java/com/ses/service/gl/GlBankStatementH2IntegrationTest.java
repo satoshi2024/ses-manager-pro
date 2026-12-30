@@ -53,6 +53,7 @@ import static org.assertj.core.api.Assertions.assertThatThrownBy;
 @ActiveProfiles("test")
 @TestPropertySource(properties = "app.general-ledger.enabled=true")
 @Sql(scripts = "/sql/permission-group-seed-h2.sql")
+@Sql(scripts = "/sql/permission-group-seed-cleanup-h2.sql", executionPhase = Sql.ExecutionPhase.AFTER_TEST_CLASS)
 class GlBankStatementH2IntegrationTest {
 
     @Autowired private GlFoundationService foundationService;
