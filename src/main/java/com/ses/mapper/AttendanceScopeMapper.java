@@ -87,4 +87,15 @@ public interface AttendanceScopeMapper {
             ORDER BY legal_entity_id
             """)
     List<Long> selectAllLegalEntityIds();
+
+    /** tenant内の全法人IDの列挙（#1574 段8: 月次締め照合条件の停止判定。他tenantの法人を混ぜない）。 */
+    @Select("""
+            SELECT DISTINCT legal_entity_id
+            FROM m_organization_unit
+            WHERE tenant_id = #{tenantId}
+              AND legal_entity_id IS NOT NULL
+              AND deleted_flag = 0
+            ORDER BY legal_entity_id
+            """)
+    List<Long> selectAllLegalEntityIdsForTenant(@Param("tenantId") String tenantId);
 }

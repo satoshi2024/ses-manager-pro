@@ -190,8 +190,10 @@ public class SystemConfigServiceImpl implements SystemConfigService {
         // S14 (engineer-self-service-portal-v2 / V105): サーベイ匿名閾値と経費の会計連携provider
         SCHEMAS.put("survey.min-answers", ConfigSchema.integer(1, 10000));
         // freee=承認後にfreeeへ自動送信（会計・支払連携のEXPENSE_DEAL_SYNCを使う）、manual=自動送信しない、
-        // mock=開発用（freeeへは送らない。prodではsenderが無いため何もしない）。
-        SCHEMAS.put("expense.accounting.provider", ConfigSchema.enumOf("freee", "manual", "mock"));
+        // mock=開発用（freeeへは送らない。prodではsenderが無いため何もしない）、
+        // ledger=自社帳簿へ計上（#1572 LedgerExpenseAccountingSender。#1574 段8の切り替え後は
+        // この値へ変える。senderは実装済みだったがenumに無く、管理画面から選べなかった）。
+        SCHEMAS.put("expense.accounting.provider", ConfigSchema.enumOf("freee", "manual", "mock", "ledger"));
         // #430: V53 seedのコンプライアンス閾値・ルール有効化キー。未登録だと一覧に表示されるのに
         // 全行一括保存が未知キー400になり、他設定の保存まで道連れで失敗していた。
         // ルール有効化キーは AbstractComplianceRule.enabledKey() の生成規則（codeを小文字化し

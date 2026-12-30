@@ -6558,3 +6558,69 @@ CREATE TABLE IF NOT EXISTS t_eltax_asset_export_line (
     reason            VARCHAR(500)  NULL,
     created_at        DATETIME(3)   NOT NULL DEFAULT CURRENT_TIMESTAMP(3)
 );
+
+-- V301（#1574 切り替え部分）: 正式帳簿の切り替え状態・確認表の手動項目・追記専用履歴
+CREATE TABLE IF NOT EXISTS t_gl_ledger_switch (
+    id               BIGINT       AUTO_INCREMENT PRIMARY KEY,
+    tenant_id        VARCHAR(100) NOT NULL,
+    legal_entity_id  BIGINT       NOT NULL,
+    period_id        BIGINT       NOT NULL,
+    status           VARCHAR(20)  NOT NULL DEFAULT 'PREPARING',
+    switched_at      DATETIME(3)  NULL,
+    switched_by      BIGINT       NULL,
+    reverted_at      DATETIME(3)  NULL,
+    reverted_by      BIGINT       NULL,
+    revert_reason    VARCHAR(1000) NULL,
+    created_at       DATETIME(3)  NOT NULL DEFAULT CURRENT_TIMESTAMP(3),
+    updated_at       DATETIME(3)  NOT NULL DEFAULT CURRENT_TIMESTAMP(3),
+    version          INT          NOT NULL DEFAULT 0,
+    UNIQUE (tenant_id, legal_entity_id, period_id),
+    CONSTRAINT chk_gl_ledger_switch_status CHECK (status IN ('PREPARING', 'SWITCHED', 'REVERTED'))
+);
+CREATE TABLE IF NOT EXISTS t_gl_switch_check (
+    id               BIGINT       AUTO_INCREMENT PRIMARY KEY,
+    switch_id        BIGINT       NOT NULL,
+    tenant_id        VARCHAR(100) NOT NULL,
+    legal_entity_id  BIGINT       NOT NULL,
+    item_key         VARCHAR(50)  NOT NULL,
+    done_flag        TINYINT      NOT NULL DEFAULT 0,
+    done_at          DATETIME(3)  NULL,
+    done_by          BIGINT       NULL,
+    note             VARCHAR(1000) NULL,
+    created_at       DATETIME(3)  NOT NULL DEFAULT CURRENT_TIMESTAMP(3),
+    updated_at       DATETIME(3)  NOT NULL DEFAULT CURRENT_TIMESTAMP(3),
+    version          INT          NOT NULL DEFAULT 0,
+    UNIQUE (switch_id, item_key),
+    CONSTRAINT chk_gl_switch_check_done CHECK (done_flag IN (0, 1))
+);
+CREATE TABLE IF NOT EXISTS t_gl_switch_event (
+    id               BIGINT       AUTO_INCREMENT PRIMARY KEY,
+    switch_id        BIGINT       NOT NULL,
+    tenant_id        VARCHAR(100) NOT NULL,
+    legal_entity_id  BIGINT       NOT NULL,
+    event_type       VARCHAR(20)  NOT NULL,
+    item_key         VARCHAR(50)  NULL,
+    detail           VARCHAR(1000) NULL,
+    actor_id         BIGINT       NULL,
+    created_at       DATETIME(3)  NOT NULL DEFAULT CURRENT_TIMESTAMP(3),
+    CONSTRAINT chk_gl_switch_event_type CHECK (event_type IN ('CHECK', 'SWITCH', 'REVERT'))
+);
+
+INSERT INTO m_pii_data_element (tenant_id, data_element_id, storage_kind, storage_ref, provider_id,
+                                subject_attribution, inventory_ref)
+SELECT t.tenant_id, 'GL_LEDGER_SWITCH', 'DB_COLUMN', 't_gl_ledger_switch', NULL, 'UNKNOWN', 'pii-inventory.md#DB-194'
+FROM (SELECT DISTINCT tenant_id FROM sys_user WHERE tenant_id IS NOT NULL AND tenant_id <> '') t
+WHERE NOT EXISTS (SELECT 1 FROM m_pii_data_element e
+                  WHERE e.tenant_id = t.tenant_id AND e.data_element_id = 'GL_LEDGER_SWITCH');
+INSERT INTO m_pii_data_element (tenant_id, data_element_id, storage_kind, storage_ref, provider_id,
+                                subject_attribution, inventory_ref)
+SELECT t.tenant_id, 'GL_SWITCH_CHECK', 'DB_COLUMN', 't_gl_switch_check', NULL, 'UNKNOWN', 'pii-inventory.md#DB-195'
+FROM (SELECT DISTINCT tenant_id FROM sys_user WHERE tenant_id IS NOT NULL AND tenant_id <> '') t
+WHERE NOT EXISTS (SELECT 1 FROM m_pii_data_element e
+                  WHERE e.tenant_id = t.tenant_id AND e.data_element_id = 'GL_SWITCH_CHECK');
+INSERT INTO m_pii_data_element (tenant_id, data_element_id, storage_kind, storage_ref, provider_id,
+                                subject_attribution, inventory_ref)
+SELECT t.tenant_id, 'GL_SWITCH_EVENT', 'DB_COLUMN', 't_gl_switch_event', NULL, 'UNKNOWN', 'pii-inventory.md#DB-196'
+FROM (SELECT DISTINCT tenant_id FROM sys_user WHERE tenant_id IS NOT NULL AND tenant_id <> '') t
+WHERE NOT EXISTS (SELECT 1 FROM m_pii_data_element e
+                  WHERE e.tenant_id = t.tenant_id AND e.data_element_id = 'GL_SWITCH_EVENT');

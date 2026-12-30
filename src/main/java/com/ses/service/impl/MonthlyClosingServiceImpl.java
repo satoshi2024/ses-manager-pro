@@ -81,6 +81,37 @@ public class MonthlyClosingServiceImpl implements MonthlyClosingService {
     @org.springframework.beans.factory.annotation.Autowired(required = false)
     private com.ses.service.gl.GlPeriodClosingService glPeriodClosingService;
 
+    /** 自社帳簿への切り替え状態（#1574 段8）。既存テストslice互換のため任意注入。 */
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    private com.ses.service.gl.GlLedgerSwitchService glLedgerSwitchService;
+
+    /** 全法人IDの列挙（#1574 段8の照合条件停止判定）。既存テストslice互換のため任意注入。 */
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    private com.ses.mapper.AttendanceScopeMapper attendanceScopeMapper;
+
+    /**
+     * 全法人が自社帳簿へ切り替え済みか（#1574 段8）。
+     *
+     * <p>月次締めと会計照合はどちらも tenant×月 の全社母集団で、法人単位の
+     * 締め・照合は存在しない。そのため freee照合条件を止めてよいのは
+     * 全法人が切り替え済みのときだけである。一部法人だけ切り替え済みの
+     * 混在状態では照合条件を残す（未切り替え法人の照合は引き続き必要で、
+     * 切り替え済み法人の新規データが「内部のみ」として残る問題は法人別
+     * 照合への分割が要るため段8の残課題とする）。法人一覧が空・未配線の
+     * 場合は切り替え済みとは判定せず、従来どおり照合する（fail-safe）。</p>
+     */
+    private boolean allLegalEntitiesSwitched(String tenantId) {
+        if (glLedgerSwitchService == null || attendanceScopeMapper == null) {
+            return false;
+        }
+        List<Long> legalEntityIds = attendanceScopeMapper.selectAllLegalEntityIdsForTenant(tenantId);
+        if (legalEntityIds == null || legalEntityIds.isEmpty()) {
+            return false;
+        }
+        return legalEntityIds.stream()
+                .allMatch(id -> glLedgerSwitchService.isSwitched(tenantId, id));
+    }
+
     /** compliance メニューを閲覧できるロールか（管理者は常に可。MenuPermissionFilter と同じ判定）。 */
     private boolean canViewCompliance() {
         org.springframework.security.core.Authentication auth =
@@ -266,7 +297,10 @@ public class MonthlyClosingServiceImpl implements MonthlyClosingService {
                 : java.util.List.of());
 
         // (h) 会計連携の未解消差異件数（R3.3/B3）
-        if (includeAccounting && accountingReconciliationService != null) {
+        // #1574 段8: 全法人が切り替え済みならfreee照合自体を行わない
+        // （外部取得を止め、差異件数・接続なし表示も出さない）。
+        if (includeAccounting && accountingReconciliationService != null
+                && !allLegalEntitiesSwitched(tenantId)) {
             try {
                 var recon = accountingReconciliationService.reconcileMonth(month);
                 dto.setAccountingDiscrepancyCount(recon.getAmountMismatchCount() + recon.getInternalOnlyCount()
@@ -409,7 +443,11 @@ public class MonthlyClosingServiceImpl implements MonthlyClosingService {
         if (!s.isReadyToClose()) {
             throw BusinessException.of(400, "error.closing.notReady");
         }
-        if (accountingReconciliationService != null) {
+        // #1574 段8: 全法人が自社帳簿へ切り替え済みなら、freee照合を締め条件にしない。
+        // 締め・照合ともtenant全社母集団のため、一部法人のみ切り替え済みの間は条件を残す。
+        if (accountingReconciliationService != null
+                && !allLegalEntitiesSwitched(
+                        AccountingTenantContextHolder.requireTenantContext())) {
             accountingReconciliationService.assertReconciledForClosing(month);
         }
     }

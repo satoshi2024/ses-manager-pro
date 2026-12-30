@@ -36,6 +36,7 @@ class GlMapperImmutabilityTest {
     @Autowired private com.ses.mapper.gl.GlEtaxExportMapper etaxExportMapper;
     @Autowired private com.ses.mapper.gl.EltaxAssetExportMapper eltaxAssetExportMapper;
     @Autowired private com.ses.mapper.gl.EltaxAssetExportLineMapper eltaxAssetExportLineMapper;
+    @Autowired private com.ses.mapper.gl.GlSwitchEventMapper switchEventMapper;
 
     @Test
     void 追記専用mapperはAppendOnlyMapperを継承し更新と削除を拒否する() {
@@ -84,6 +85,12 @@ class GlMapperImmutabilityTest {
         assertThatThrownBy(() -> statementMapper.updateById(new GlStatement()))
                 .isInstanceOf(UnsupportedOperationException.class);
         assertThatThrownBy(() -> statementMapper.deleteById(1L))
+                .isInstanceOf(UnsupportedOperationException.class);
+        // 段8（#1574切り替え部分）: 切り替え履歴も追記専用
+        assertThat(switchEventMapper).isInstanceOf(AppendOnlyMapper.class);
+        assertThatThrownBy(() -> switchEventMapper.updateById(new com.ses.entity.gl.GlSwitchEvent()))
+                .isInstanceOf(UnsupportedOperationException.class);
+        assertThatThrownBy(() -> switchEventMapper.deleteById(1L))
                 .isInstanceOf(UnsupportedOperationException.class);
     }
 }

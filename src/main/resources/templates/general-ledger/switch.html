@@ -1,0 +1,97 @@
+<!DOCTYPE html>
+<html xmlns:th="http://www.thymeleaf.org"
+      xmlns:layout="http://www.ultraq.net.nz/thymeleaf/layout"
+      layout:decorate="~{layout/base}">
+<head>
+    <title th:text="#{gl.switch.title}">正式な帳簿への切り替え</title>
+</head>
+<body>
+<div layout:fragment="content">
+    <div class="d-flex flex-wrap justify-content-between align-items-center mb-3 gap-2">
+        <div>
+            <h4 class="mb-0" th:text="#{gl.switch.title}">正式な帳簿への切り替え</h4>
+            <div class="text-muted small" th:text="#{gl.switch.subtitle}">確認表の項目が全部済んだら、freeeへの送信を止めて、このシステムを正式な帳簿に切り替えます。</div>
+        </div>
+        <div class="d-flex flex-wrap align-items-center gap-2">
+            <label for="glLegalEntitySelect" class="form-label mb-0 small fw-bold text-nowrap" th:text="#{gl.common.legalEntity}">法人</label>
+            <select id="glLegalEntitySelect" class="form-select form-select-sm" style="width: auto; min-width: 200px;"></select>
+            <label for="glSwitchPeriodSelect" class="form-label mb-0 small fw-bold text-nowrap" th:text="#{gl.closing.period}">会計期間</label>
+            <select id="glSwitchPeriodSelect" class="form-select form-select-sm" style="width: auto; min-width: 220px;"></select>
+            <button type="button" class="btn btn-sm btn-outline-secondary" id="btnSwitchReload">
+                <i class="bi bi-arrow-clockwise me-1"></i><span th:text="#{gl.switch.reload}">読み直す</span>
+            </button>
+        </div>
+    </div>
+
+    <div id="switchStatusBanner" class="alert alert-secondary py-2 small mb-3"></div>
+
+    <div class="card mb-3">
+        <div class="card-header d-flex flex-wrap justify-content-between align-items-center gap-2">
+            <span class="fw-bold" th:text="#{gl.switch.checklist}">切り替え確認表</span>
+            <span class="small text-muted" id="switchProgress"></span>
+        </div>
+        <div class="card-body">
+            <p class="small text-muted" th:text="#{gl.switch.checklistHelp}">自動判定の項目はシステムが確かめます。手で確認する項目は、チェックとメモを入れて行ごとに保存してください。全部済むまで切り替えボタンは押せません。</p>
+            <div class="table-responsive">
+                <table class="table table-sm align-middle mb-0">
+                    <thead><tr>
+                        <th th:text="#{gl.switch.col.item}">確認項目</th>
+                        <th class="text-nowrap" th:text="#{gl.switch.col.status}">状態</th>
+                        <th th:text="#{gl.switch.col.detail}">判定の内容・説明</th>
+                        <th style="min-width: 220px;" th:text="#{gl.switch.col.note}">メモ</th>
+                        <th></th>
+                    </tr></thead>
+                    <tbody id="switchItemsBody"></tbody>
+                </table>
+            </div>
+        </div>
+    </div>
+
+    <div class="card mb-3" id="switchExecuteCard">
+        <div class="card-body">
+            <p class="small text-muted mb-2" th:text="#{gl.switch.executeHelp}">切り替えると、このシステムが正式な帳簿になり、freeeへの送信は止まります。切り替えは期首にだけ行ってください（期の途中では切り替えません）。</p>
+            <div class="d-flex flex-wrap align-items-center gap-2">
+                <button type="button" class="btn btn-danger" id="btnSwitchExecute" disabled>
+                    <i class="bi bi-arrow-left-right me-1"></i><span th:text="#{gl.switch.execute}">freeeへの送信を止めて切り替える</span>
+                </button>
+                <span class="small text-muted" id="switchExecuteHint"></span>
+            </div>
+        </div>
+    </div>
+
+    <div class="card mb-3 d-none" id="switchRevertCard">
+        <div class="card-header fw-bold" th:text="#{gl.switch.revert}">切り替えを戻す</div>
+        <div class="card-body">
+            <p class="small text-muted" th:text="#{gl.switch.revertHelp}">戻すと、freeeが正式な帳簿に戻り、freeeへの送信が再開します。戻す理由の入力が必要です。</p>
+            <div class="row g-2 align-items-end">
+                <div class="col-md-8">
+                    <label for="switchRevertReason" class="form-label small" th:text="#{gl.switch.revertReason}">戻す理由</label>
+                    <input type="text" class="form-control form-control-sm" id="switchRevertReason" maxlength="500"
+                           th:placeholder="#{gl.switch.revertReasonPlaceholder}" placeholder="戻す理由を入力してください">
+                </div>
+                <div class="col-md-4">
+                    <button type="button" class="btn btn-sm btn-outline-warning" id="btnSwitchRevert" disabled>
+                        <i class="bi bi-arrow-counterclockwise me-1"></i><span th:text="#{gl.switch.revert}">切り替えを戻す</span>
+                    </button>
+                </div>
+            </div>
+        </div>
+    </div>
+
+    <div class="card mb-3">
+        <div class="card-header fw-bold" th:text="#{gl.switch.notesTitle}">切り替えの注意</div>
+        <div class="card-body small">
+            <ul class="mb-0">
+                <li th:text="#{gl.switch.notePeriodStart}">切り替えは期首にだけ行い、期の途中では切り替えません。</li>
+                <li th:text="#{gl.switch.noteArchiveBeforeCancel}">freeeを解約する前に、帳簿と証憑をfreeeから書き出して保存してください。</li>
+                <li th:text="#{gl.switch.noteRetention}">保存した帳簿と証憑は、法定の保存期間が終わるまで残してください。</li>
+            </ul>
+        </div>
+    </div>
+</div>
+<div layout:fragment="page-js">
+    <script th:src="@{/js/modules/gl-common.js}"></script>
+    <script th:src="@{/js/modules/gl-switch.js}"></script>
+</div>
+</body>
+</html>

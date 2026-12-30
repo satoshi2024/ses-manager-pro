@@ -39,6 +39,11 @@ public class GlPageController {
         return "general-ledger/comparison";
     }
 
+    @GetMapping("/switch")
+    public String switchBooks() {
+        return "general-ledger/switch";
+    }
+
     @GetMapping("/fixed-assets")
     public String fixedAssets() {
         return "general-ledger/fixed-assets";

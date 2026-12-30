@@ -109,7 +109,15 @@
 - 自社側の4数字は `GlBookMapper.aggregateTrialBalance`（対象月、決算整理含む）から算出。期首・期末残高は正常残高側を正とし、freee の表示符号と並べる。複数 freee 科目が1つの自社科目に対応する場合は合算する。
 - 判定: 未取込 `NOT_IMPORTED` / 対応なし科目・BSまたはPL未取込・`up_to_date=false` は `INCOMPLETE`（差なしとせず一致不可）/ 差0は自動で `NO_DIFF` / 理由の無い差0件で一致記録可（`AGREED`）/ 一致記録後の数値変化・未完了化は指紋不一致等で `RECHECK`（「もう一度確認」）。CSV運用で片方の区分に行が無い月は `POST /api/general-ledger/comparison/import-trial-empty`（「0件として記録」）で対象区分を0件として記録する（画面では未取込の区分にだけ出し、対象区分が集計途中 `up_to_date=false` の場合はサーバー側でも拒否する）。指紋は対象月・`up_to_date`・両区分揃い有無・全科目の自社/freee 4数字・対応なし科目・片方のみ仕訳明細の SHA-256。
 - 仕訳1件比較は日付・借貸・科目・金額の多重集合マッチング（同額複数件は件数で対応）。摘要は対応条件に含めない。
-- 切り替え確認表・送信停止・freee データ保存手順・期末残高の引継ぎは段8（未実装）。決算後の BS/PL 比較は #1576。
+- 切り替え確認表・送信停止・freee データ保存手順・期末残高の引継ぎは段8。決算後の BS/PL 比較は #1576。
+
+## 段8 設計追記（#1574 切り替え・送信停止）
+- 切り替え状態の読み取り口は `GlLedgerSwitchService.isSwitched(tenantId, legalEntityId)`。送信停止守衛は3入口に置く: (1) `IntegrationJobServiceImpl.createJob`（既存ジョブへの冪等統合は止めず、新規登録だけを `error.gl.switch.freeeStopped` 409 で拒否）と `resetForManualRetry`、(2) `AccountingIntegrationWorker.dispatchJob`（claim前に `cancelBySystem` で理由 `GL_SWITCHED_FREEE_STOPPED` 付き取消。FAILEDではなくCANCELLEDとするのは、送信失敗ではなく正式な帳簿の移転による意図的な停止のためで、経費自動連携も取消済みを終端として扱う）、(3) `MonthlyClosingServiceImpl` の照合条件（締め・照合とも tenant×月の全社母集団のため、全法人が切り替え済みのときだけ `assertReconciledForClosing` と summary の差異件数取得を止める。法人一覧は `AttendanceScopeMapper.selectAllLegalEntityIdsForTenant`、空・未配線時は従来どおり照合する fail-safe）。
+- 対象種別の分類は `FreeeAccountingJobTypes` が正本。現行種別（SALES_INVOICE_SYNC / SALES_INVOICE_CANCEL / BP_PURCHASE_SYNC / EXPENSE_DEAL_SYNC / PAYMENT_SYNC / DEPOSIT_RECONCILE_SYNC）に旧種別名（PURCHASE_DEAL_SYNC / PURCHASE_PAYMENT_SYNC / EXPENSE_PAYMENT_SYNC）を加える。SALES_INVOICE_CANCEL は freee取引削除という書き込みのため対象に含め、切り替え後の取消は自社帳簿の反対仕訳で表す。給与・勤怠は `t_integration_job` を使わないため分類に現れず、範囲外。
+- 法人IDの無い会計ジョブは作成時に止めない。作成経路は `AccountingJobLegalEntityResolver` が法人を刻むため通常は法人を持ち、法人なしの行は Worker が `SCOPE_MISSING` で fail-closed に失敗させ freee へ送らない。切り替え判定の対象を特定できない行を一律拒否すると、既存の終端（SCOPE_MISSING として一覧に残る）まで変えてしまうため。
+- 守衛の注入は既存テストslice互換のため `@Autowired(required = false)`。未配線の環境では切り替え機能自体が無く、切り替え済み法人も存在しないため守衛を通さない。
+- 経費 `provider=ledger` は sender（#1572）実装済みだったが `SystemConfigServiceImpl` の enum に `ledger` が無く管理画面から選べなかったため、段8で enum に追加した（既定値は変えない）。Trunk Web通帳CSVと口座ごとの `deposit_source=CSV` は #1573 実装済みで、切り替え後はそちらへ寄せる運用とする。
+- 確認表は `GlLedgerSwitchService`（V301）。自動判定は全月一致（期首月〜期末月の比較が全て `AGREED` かつ期 `FINALIZED`）と繰越確定（確定繰越記録の存在、仕訳件数・借方合計を detail 表示）で、手動項目は税理士確認・法定書類（#1579）・freee保存6種（仕訳帳/総勘定元帳/試算表/固定資産台帳/決算書/証憑）・経費 `provider=ledger`・入金CSV。対象は第1期のみ。切り替え後は確認表を凍結し、戻しは理由必須で `t_gl_switch_event` に追記、勾选は保持して再切り替えできる。
 
 
 ## 9. 段 4 設計追記（V293〜V294、#1575 / #1576）
