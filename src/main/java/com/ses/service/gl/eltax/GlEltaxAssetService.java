@@ -517,6 +517,11 @@ public class GlEltaxAssetService {
             throw BusinessException.of(404, "error.gl.fixedAsset.notFound");
         }
         scopeService.assertEntityAccess(asset.getTenantId(), asset.getLegalEntityId());
+        // 画面が持った version と照合する（サーバーで読み直した値同士では、古い画面の
+        // 全項目上書きで他人の変更を消せてしまう）。台帳と同じく未送信は互換で通す。
+        if (request.getVersion() != null && !Objects.equals(asset.getVersion(), request.getVersion())) {
+            throw BusinessException.of(409, "error.common.optimisticLock");
+        }
         String group = blankToNull(request.getEltSubmissionGroupCode());
         String office = blankToNull(request.getEltSubmissionOfficeCode());
         String owner = blankToNull(request.getEltOwnerCode());
@@ -747,7 +752,7 @@ public class GlEltaxAssetService {
                 a.getEltReportFlag(), a.getEltReportReason(),
                 a.getEltQuantity() == null ? 1 : a.getEltQuantity(), blankToNull(a.getEltOwnerCode()),
                 a.getAcquisitionDate(), a.getInServiceDate(), a.getDisposalDate(),
-                a.getAcquisitionCost(), a.getUsefulLifeYears());
+                a.getAcquisitionCost(), a.getUsefulLifeYears(), a.getVersion());
     }
 
     private Issue issue(String code, GlFixedAsset a) {

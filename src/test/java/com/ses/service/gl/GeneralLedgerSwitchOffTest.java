@@ -84,6 +84,12 @@ class GeneralLedgerSwitchOffTest {
                         .contentType(org.springframework.http.MediaType.APPLICATION_JSON)
                         .content("{\"legalEntityId\":1,\"year\":2027,\"groupCode\":\"12345\",\"officeCode\":\"678\"}"))
                 .andExpect(status().isNotFound());
+        mockMvc.perform(put("/api/general-ledger/etax/mapping/1")
+                        .with(SecurityMockMvcRequestPostProcessors.user(principal))
+                        .with(SecurityMockMvcRequestPostProcessors.csrf())
+                        .contentType(org.springframework.http.MediaType.APPLICATION_JSON)
+                        .content("{\"version\":0}"))
+                .andExpect(status().isNotFound());
         mockMvc.perform(put("/api/general-ledger/etax/assets/1")
                         .with(SecurityMockMvcRequestPostProcessors.user(principal))
                         .with(SecurityMockMvcRequestPostProcessors.csrf())

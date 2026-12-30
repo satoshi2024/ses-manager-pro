@@ -99,8 +99,9 @@ public class GlEtaxApiController {
     }
 
     @DeleteMapping("/details/{periodId}/rows/{rowId}")
-    public ApiResult<Void> deleteRow(@PathVariable Long periodId, @PathVariable Long rowId) {
-        detailService.deleteRow(periodId, rowId);
+    public ApiResult<Void> deleteRow(@PathVariable Long periodId, @PathVariable Long rowId,
+                                     @RequestParam(required = false) Integer version) {
+        detailService.deleteRow(periodId, rowId, version);
         return ApiResult.success(null);
     }
 

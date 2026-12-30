@@ -408,6 +408,66 @@ class GlEltaxAssetH2Test {
                 .hasMessageContaining("assetReportReasonRequired");
     }
 
+    @Test
+    void 画面が持ったversionと違う更新は409で何も変えず未送信は互換で通る() {
+        GlFixedAsset a = insert("FA-601", "架空競合棚", "NORMAL", "300000", "13101", "001");
+        // 一覧応答が画面へ version を渡す
+        var listed = group(service.assets(ENTITY, 2027), "13101").assets().get(0);
+        Integer held = listed.version();
+        assertThat(held).isNotNull()
+                .isEqualTo(jdbcTemplate.queryForObject(
+                        "SELECT version FROM t_fixed_asset WHERE id = ?", Integer.class, a.getId()));
+
+        // 一致すれば更新でき、応答の version は進む
+        AssetUpdateRequest ok = new AssetUpdateRequest();
+        ok.setEltSubmissionGroupCode("13101");
+        ok.setEltSubmissionOfficeCode("001");
+        ok.setEltSubmissionName("架空提出先・新");
+        ok.setEltQuantity(2);
+        ok.setVersion(held);
+        var updated = service.updateAsset(a.getId(), ok);
+        assertThat(updated.quantity()).isEqualTo(2);
+        assertThat(updated.version()).isEqualTo(held + 1);
+
+        // 古い画面（更新前の version）からの全項目上書きは409で、DBは変わらない
+        AssetUpdateRequest stale = new AssetUpdateRequest();
+        stale.setEltSubmissionGroupCode("13102");
+        stale.setEltSubmissionOfficeCode("002");
+        stale.setEltSubmissionName("架空提出先・旧画面");
+        stale.setEltQuantity(9);
+        stale.setEltOwnerCode("STALE");
+        stale.setVersion(held);
+        assertThatThrownBy(() -> service.updateAsset(a.getId(), stale))
+                .isInstanceOfSatisfying(BusinessException.class, e -> {
+                    assertThat(e.getCode()).isEqualTo(409);
+                    assertThat(e.getMessage()).contains("error.common.optimisticLock");
+                });
+        assertThat(jdbcTemplate.queryForObject(
+                "SELECT elt_quantity FROM t_fixed_asset WHERE id = ?", Integer.class, a.getId())).isEqualTo(2);
+        assertThat(jdbcTemplate.queryForObject(
+                "SELECT elt_submission_name FROM t_fixed_asset WHERE id = ?", String.class, a.getId()))
+                .isEqualTo("架空提出先・新");
+        assertThat(jdbcTemplate.queryForObject(
+                "SELECT version FROM t_fixed_asset WHERE id = ?", Integer.class, a.getId())).isEqualTo(held + 1);
+
+        // scope が先: 他tenantは正しい version でも触れない（409ではなく403系で断る）
+        jdbcTemplate.update("UPDATE t_fixed_asset SET tenant_id = 'other' WHERE id = ?", a.getId());
+        AssetUpdateRequest scoped = new AssetUpdateRequest();
+        scoped.setEltQuantity(1);
+        scoped.setVersion(held + 1);
+        assertThatThrownBy(() -> service.updateAsset(a.getId(), scoped))
+                .isInstanceOfSatisfying(BusinessException.class,
+                        e -> assertThat(e.getCode()).isNotEqualTo(409));
+        jdbcTemplate.update("UPDATE t_fixed_asset SET tenant_id = 'default' WHERE id = ?", a.getId());
+
+        // version 未送信の旧クライアントは台帳と同じく互換で通る
+        AssetUpdateRequest legacy = new AssetUpdateRequest();
+        legacy.setEltSubmissionGroupCode("13101");
+        legacy.setEltSubmissionOfficeCode("001");
+        legacy.setEltQuantity(3);
+        assertThat(service.updateAsset(a.getId(), legacy).quantity()).isEqualTo(3);
+    }
+
     private static void loginAs(String role, String tenant) {
         SysUser u = new SysUser();
         u.setId(1L);

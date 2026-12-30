@@ -28,7 +28,7 @@ public final class GlEltaxAssetDtos {
                             String submissionOfficeCode, String submissionName, Integer eltReportFlag,
                             String eltReportReason, Integer quantity, String ownerCode,
                             LocalDate acquisitionDate, LocalDate inServiceDate, LocalDate disposalDate,
-                            BigDecimal acquisitionCost, Integer usefulLifeYears) {
+                            BigDecimal acquisitionCost, Integer usefulLifeYears, Integer version) {
     }
 
     /** 増減の1行。changeType 1=増加・全資産 / 2=減少、changeReason は減少の事由（1=売却 2=減失 3=移動 4=その他）。 */
@@ -59,7 +59,11 @@ public final class GlEltaxAssetDtos {
                              List<AssetView> excludedAssets, List<Issue> issues) {
     }
 
-    /** 台帳の償却資産拡張項目の更新（null は消す。eltQuantity だけは必須）。 */
+    /**
+     * 台帳の償却資産拡張項目の更新（null は消す。eltQuantity だけは必須）。
+     * version は一覧（AssetView）で画面が持った値。固定資産台帳（GlFixedAssetDtos）と同じく、
+     * 送られたときだけ照合して違えば409、送らない旧クライアントは互換のため通す。
+     */
     @Data
     public static class AssetUpdateRequest {
         @Min(value = 1, message = "error.gl.eltax.assetTypeInvalid")
@@ -82,6 +86,7 @@ public final class GlEltaxAssetDtos {
         private Integer eltQuantity;
         @Size(max = 20, message = "error.gl.eltax.assetOwnerInvalid")
         private String eltOwnerCode;
+        private Integer version;
     }
 
     /** 提出先1つ分のCSVを出す依頼。 */

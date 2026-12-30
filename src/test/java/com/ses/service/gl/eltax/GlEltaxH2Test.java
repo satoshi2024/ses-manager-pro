@@ -155,7 +155,7 @@ class GlEltaxH2Test {
                 LocalDate.of(2026, 10, 15), LocalDate.of(2027, 3, 31))).isEqualTo(5);
         assertThat(GlEltaxLocalTaxService.monthsCeil(
                 LocalDate.of(2026, 10, 15), LocalDate.of(2027, 3, 31))).isEqualTo(6);
-        // 月末から月末はちょうどその月数（端数を足して多算しない）
+        // 応当日が無い月は月末日にちょうど満了する（端数を足して多算しない）
         assertThat(GlEltaxLocalTaxService.monthsCeil(
                 LocalDate.of(2026, 1, 31), LocalDate.of(2026, 2, 28))).isEqualTo(1);
         assertThat(GlEltaxLocalTaxService.monthsCeil(
@@ -163,7 +163,32 @@ class GlEltaxH2Test {
         assertThat(GlEltaxLocalTaxService.monthsCeil(
                 LocalDate.of(2024, 2, 29), LocalDate.of(2025, 2, 28))).isEqualTo(12);
         assertThat(GlEltaxLocalTaxService.monthsCeil(
+                LocalDate.of(2026, 3, 31), LocalDate.of(2026, 4, 30))).isEqualTo(1);
+        // 月末始期でも応当日がある月はその前日に満了し、月末日まで届けば端数を切り上げる
+        assertThat(GlEltaxLocalTaxService.monthsCeil(
+                LocalDate.of(2026, 1, 31), LocalDate.of(2026, 3, 31))).isEqualTo(3);
+        assertThat(GlEltaxLocalTaxService.monthsCeil(
+                LocalDate.of(2026, 8, 31), LocalDate.of(2027, 3, 31))).isEqualTo(8);
+        assertThat(GlEltaxLocalTaxService.monthsCeil(
+                LocalDate.of(2026, 10, 31), LocalDate.of(2027, 3, 31))).isEqualTo(6);
+        // 30日始まり: 応当日が無い2月は月末満了、応当日がある月は前日満了で切り上げ
+        assertThat(GlEltaxLocalTaxService.monthsCeil(
+                LocalDate.of(2026, 10, 30), LocalDate.of(2027, 3, 31))).isEqualTo(6);
+        assertThat(GlEltaxLocalTaxService.monthsCeil(
+                LocalDate.of(2026, 1, 30), LocalDate.of(2026, 2, 28))).isEqualTo(1);
+        assertThat(GlEltaxLocalTaxService.monthsCeil(
+                LocalDate.of(2026, 1, 30), LocalDate.of(2026, 3, 29))).isEqualTo(2);
+        assertThat(GlEltaxLocalTaxService.monthsCeil(
+                LocalDate.of(2026, 1, 30), LocalDate.of(2026, 3, 30))).isEqualTo(3);
+        // 均等割の切り捨ては月末始期でも満了した月数だけ（切り上げと1か月ずれる）
+        assertThat(GlEltaxLocalTaxService.monthsFloor(
                 LocalDate.of(2026, 1, 31), LocalDate.of(2026, 3, 31))).isEqualTo(2);
+        assertThat(GlEltaxLocalTaxService.monthsFloor(
+                LocalDate.of(2026, 8, 31), LocalDate.of(2027, 3, 31))).isEqualTo(7);
+        assertThat(GlEltaxLocalTaxService.monthsFloor(
+                LocalDate.of(2026, 10, 31), LocalDate.of(2027, 3, 31))).isEqualTo(5);
+        assertThat(GlEltaxLocalTaxService.monthsFloor(
+                LocalDate.of(2026, 8, 31), LocalDate.of(2027, 2, 28))).isEqualTo(6);
         // 月末でない応当日を過ぎれば切り上げる
         assertThat(GlEltaxLocalTaxService.monthsCeil(
                 LocalDate.of(2026, 1, 15), LocalDate.of(2026, 2, 15))).isEqualTo(2);

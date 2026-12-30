@@ -86,7 +86,9 @@
             eltDeclarationMode: declarationModeOf(r),
             eltReportReason: r.eltReportReason || '',
             eltQuantity: r.quantity != null ? r.quantity : 1,
-            eltOwnerCode: r.ownerCode || g.ownerCode || ''
+            eltOwnerCode: r.ownerCode || g.ownerCode || '',
+            /* 一覧で持った version。保存で送り返し、古い画面の上書きを409で止める。 */
+            version: r.version != null ? r.version : null
         };
     }
 
@@ -115,6 +117,12 @@
         return t('gl.eltax.type.' + type, String(type));
     }
 
+    /* 楽観ロックの409か。GL.api の失敗は {status} か {res:{code}} で届く。
+       文言（再読み込みの案内）はサーバーの error.common.optimisticLock をそのまま出す。 */
+    function isOptimisticLockError(err) {
+        return !!err && (err.status === 409 || !!(err.res && err.res.code === 409));
+    }
+
     /* 非同期読み込みの世代管理。切り替え後に届いた古い応答・失敗を捨てる。 */
     function createRequestGate() {
         let seq = 0;
@@ -141,7 +149,8 @@
         typeLabel: typeLabel,
         defaultPeriodId: defaultPeriodId,
         createRequestGate: createRequestGate,
-        pdfButtonEnabled: pdfButtonEnabled
+        pdfButtonEnabled: pdfButtonEnabled,
+        isOptimisticLockError: isOptimisticLockError
     };
 
     if (typeof $ === 'undefined') return;
@@ -517,7 +526,8 @@
                 eltReportFlag: mode === 'INCLUDE' ? 1 : mode === 'EXCLUDE' ? 0 : null,
                 eltReportReason: $('#eltaxDeclarationReason').val().trim() || null,
                 eltQuantity: $('#eltaxQuantity').val() ? Number($('#eltaxQuantity').val()) : 1,
-                eltOwnerCode: $('#eltaxOwnerCode').val().trim() || null
+                eltOwnerCode: $('#eltaxOwnerCode').val().trim() || null,
+                version: editing && editing.version != null ? editing.version : null
             };
             const errorKey = validateElt(body);
             if (errorKey) {
@@ -529,7 +539,14 @@
                 bootstrap.Modal.getOrCreateInstance(document.getElementById('eltaxAssetModal')).hide();
                 GL.notifyOk(t('gl.eltax.saved'));
                 loadAssets();
-            }).fail(GL.notifyError).always(function () { $button.prop('disabled', false); });
+            }).fail(function (err) {
+                GL.notifyError(err);
+                if (isOptimisticLockError(err)) {
+                    /* 他人が先に直した。古い入力のまま再送しても通らないため閉じて読み直す。 */
+                    bootstrap.Modal.getOrCreateInstance(document.getElementById('eltaxAssetModal')).hide();
+                    loadAssets();
+                }
+            }).always(function () { $button.prop('disabled', false); });
         });
 
         $('#btnEltaxLocalTaxPdf').on('click', function () {

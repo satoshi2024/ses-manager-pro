@@ -305,7 +305,16 @@ public class GlEltaxLocalTaxService {
 
     /**
      * 開始日から終了日（両端含む）の月数。法人事業税の事業年度の月数用で、
+     * 暦に従い（起算日の応当日の前日に満了し、応当日が無い月はその月末日に満了）、
      * 1か月に満たない端数は切り上げる。
+     *
+     * <p>月末始期でも月末から月末が常にちょうどとは限らない。応当日が存在する月は
+     * その前日に満了するため、例えば1月31日〜3月31日は2か月の満了（3月30日）を
+     * 1日過ぎて3か月、8月31日〜翌3月31日は8か月になる。ちょうど diff か月なのは、
+     * 応当日が終了月に無く月末日に満了する場合だけ（例: 1月31日〜2月28日、
+     * 8月31日〜翌2月28日、2月29日〜翌2月28日はいずれも端数なし）。
+     * 減価償却の {@code GlDepreciationCalculator.countCalendarMonths} とは数え方が
+     * 違う（8月31日〜翌2月28日はあちらでは7か月）ため流用しない。</p>
      */
     static int monthsCeil(LocalDate from, LocalDate to) {
         if (from == null || to == null || to.isBefore(from)) {
@@ -316,13 +325,9 @@ public class GlEltaxLocalTaxService {
         if (anniversary.isAfter(to)) {
             return Math.max(diff, 1);
         }
-        // 月末から月末（例: 1月31日〜2月28日、8月31日〜翌2月28日、
-        // 2月29日〜翌2月28日）はちょうど diff か月で、端数を足さない。
-        // plusMonths の月末への丸めで応当日が終了日に一致する場合も同じ。
-        boolean monthEndToMonthEnd = from.getDayOfMonth() == from.lengthOfMonth()
-                && to.getDayOfMonth() == to.lengthOfMonth();
-        if (anniversary.equals(to)
-                && (monthEndToMonthEnd || from.getDayOfMonth() > to.getDayOfMonth())) {
+        // plusMonths が月末へ丸めて応当日が終了日に一致し、かつ起算日の日が
+        // 終了月の日数を超える（応当日が無い）ときだけ、月末日にちょうど満了する。
+        if (anniversary.equals(to) && from.getDayOfMonth() > to.lengthOfMonth()) {
             return Math.max(diff, 1);
         }
         return diff + 1;

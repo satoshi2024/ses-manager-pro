@@ -584,9 +584,15 @@ public class GlEtaxDetailService {
     }
 
     @Transactional(rollbackFor = Exception.class, isolation = Isolation.READ_COMMITTED)
-    public void deleteRow(Long periodId, Long rowId) {
+    public void deleteRow(Long periodId, Long rowId, Integer version) {
         GlPeriod period = locked(periodId);
-        rowMapper.deleteById(own(period, rowId).getId());
+        GlEtaxFormRow row = own(period, rowId);
+        // 古い画面から、他人が直した後の行を消さない。画面が持った version と違うときは409
+        // （未送信の旧クライアントは互換のため通す。保存は従来どおり version 必須）。
+        if (version != null && !Objects.equals(row.getVersion(), version)) {
+            throw BusinessException.of(409, "error.common.optimisticLock");
+        }
+        rowMapper.deleteById(row.getId());
     }
 
     /**

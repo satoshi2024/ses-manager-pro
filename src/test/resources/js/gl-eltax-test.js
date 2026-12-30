@@ -65,7 +65,7 @@ const fields = E.eltFieldsOf(
   {
     assetId: 7, assetCode: 'FA-7', name: '架空PC', report: false, reason: '対象外の理由',
     depreciableType: 6, submissionGroupCode: null, submissionOfficeCode: null, submissionName: null,
-    eltReportFlag: 0, eltReportReason: '対象外', quantity: 3, ownerCode: null
+    eltReportFlag: 0, eltReportReason: '対象外', quantity: 3, ownerCode: null, version: 5
   },
   { groupCode: '13101', officeCode: '101', submissionName: '架空区', ownerCode: 'OWN1' });
 assert.strictEqual(fields.eltDepreciableType, 6);
@@ -76,6 +76,13 @@ assert.strictEqual(fields.eltDeclarationMode, 'EXCLUDE');
 assert.strictEqual(fields.eltReportReason, '対象外');
 assert.strictEqual(fields.eltQuantity, 3);
 assert.strictEqual(fields.eltOwnerCode, 'OWN1');
+// 一覧で持った version を編集初期値に残し、保存で送り返す（古い画面の上書きは409）
+assert.strictEqual(fields.version, 5);
+assert.strictEqual(E.eltFieldsOf({ assetId: 8 }, null).version, null);
+assert.strictEqual(E.isOptimisticLockError({ status: 409 }), true);
+assert.strictEqual(E.isOptimisticLockError({ res: { code: 409 } }), true);
+assert.strictEqual(E.isOptimisticLockError({ status: 400 }), false);
+assert.strictEqual(E.isOptimisticLockError(null), false);
 // 数量が無ければ1（保存APIの eltQuantity は必須）
 assert.strictEqual(E.eltFieldsOf({ assetId: 8 }, null).eltQuantity, 1);
 

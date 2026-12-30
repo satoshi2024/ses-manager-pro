@@ -89,10 +89,26 @@ class GlEtaxH2Test {
         assertThat(receivable.etaxLabel()).isEqualTo("売掛金");
         assertThat(receivable.detailStatementType()).isEqualTo("HOI030");
 
-        assertThat(save(receivable, "10A100010-3", "HOI030").etaxLabel()).isEqualTo("流動資産 -3");
-        assertThatThrownBy(() -> save(receivable, "10D100030", null)).hasMessageContaining("error.gl.etax.codeInvalid");
-        assertThatThrownBy(() -> save(receivable, "10A100010", null)).hasMessageContaining("error.gl.etax.codeInvalid");
-        assertThatThrownBy(() -> save(receivable, "10A100090", "HOI999"))
+        assertThat(receivable.version()).isNotNull();
+        MappingRow savedMapping = save(receivable, "10A100010-3", "HOI030");
+        assertThat(savedMapping.etaxLabel()).isEqualTo("流動資産 -3");
+        assertThat(savedMapping.version()).isEqualTo(receivable.version() + 1);
+        // 古い画面（更新前の version）からの上書きは409で、対応は変わらない
+        assertThatThrownBy(() -> save(receivable, "10A100090", "HOI030"))
+                .isInstanceOfSatisfying(BusinessException.class, e -> {
+                    assertThat(e.getCode()).isEqualTo(409);
+                    assertThat(e.getMessage()).contains("error.common.optimisticLock");
+                });
+        assertThat(row(etaxService.mapping(ENTITY), "1130").etaxAccountCode()).isEqualTo("10A100010-3");
+        // version 未送信の旧クライアントは互換で通る（同じ値の再送）
+        MappingSaveRequest legacy = new MappingSaveRequest();
+        legacy.setEtaxAccountCode("10A100010-3");
+        legacy.setDetailStatementType("HOI030");
+        assertThat(etaxService.saveMapping(receivable.accountId(), legacy).etaxAccountCode())
+                .isEqualTo("10A100010-3");
+        assertThatThrownBy(() -> save(savedMapping, "10D100030", null)).hasMessageContaining("error.gl.etax.codeInvalid");
+        assertThatThrownBy(() -> save(savedMapping, "10A100010", null)).hasMessageContaining("error.gl.etax.codeInvalid");
+        assertThatThrownBy(() -> save(savedMapping, "10A100090", "HOI999"))
                 .hasMessageContaining("error.gl.etax.detailTypeInvalid");
         assertThat(jdbcTemplate.queryForObject("SELECT COUNT(*) FROM m_gl_master_history WHERE master_type = 'ACCOUNT' "
                 + "AND master_id = ? AND after_json LIKE '%10A100010-3%'", Integer.class, receivable.accountId())).isEqualTo(1);
@@ -199,6 +215,7 @@ class GlEtaxH2Test {
         MappingSaveRequest r = new MappingSaveRequest();
         r.setEtaxAccountCode(code);
         r.setDetailStatementType(detail);
+        r.setVersion(row.version());
         return etaxService.saveMapping(row.accountId(), r);
     }
 

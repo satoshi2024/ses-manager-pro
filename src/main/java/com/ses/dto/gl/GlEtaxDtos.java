@@ -22,11 +22,14 @@ public final class GlEtaxDtos {
     }
 
     public record MappingRow(Long accountId, String accountCode, String accountName, String displaySection,
-                             String etaxAccountCode, String etaxLabel, String detailStatementType, boolean codeValid) {
+                             String etaxAccountCode, String etaxLabel, String detailStatementType, boolean codeValid,
+                             Integer version) {
     }
 
+    /** version は一覧（MappingRow）で画面が持った値。送られたときだけ照合し、違えば409（未送信は互換）。 */
     @Data
     public static class MappingSaveRequest {
+        private Integer version;
         @Size(max = 20, message = "error.gl.etax.codeInvalid")
         private String etaxAccountCode;
         @Size(max = 30, message = "error.gl.etax.detailTypeInvalid")

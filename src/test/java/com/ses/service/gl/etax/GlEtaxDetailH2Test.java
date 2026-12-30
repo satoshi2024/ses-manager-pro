@@ -165,7 +165,11 @@ class GlEtaxDetailH2Test {
         });
 
         DetailRowView row = form(view, "HOI141").sections().get(0).rows().get(0);
-        detailService.deleteRow(period.getId(), row.id());
+        // 古い画面の version では消せず、行は残る
+        assertThatThrownBy(() -> detailService.deleteRow(period.getId(), row.id(), row.version() + 1))
+                .hasMessageContaining("optimisticLock");
+        assertThat(form(detailService.view(period.getId()), "HOI141").sections().get(0).rows()).hasSize(1);
+        detailService.deleteRow(period.getId(), row.id(), row.version());
         assertThat(form(detailService.view(period.getId()), "HOI141").sections().get(0).rows()).isEmpty();
         assertThat(jdbcTemplate.queryForObject("SELECT deleted_flag FROM t_gl_etax_form_row WHERE id = ?", Integer.class, row.id()))
                 .isEqualTo(1);
@@ -190,7 +194,7 @@ class GlEtaxDetailH2Test {
         DetailFormView stale = form(detailService.view(period.getId()), "HOI160");
         assertThat(stale.notices()).extracting(n -> n.code()).contains("DETAIL_INPUT_UNUSED");
         DetailRowView unused = stale.sections().get(0).rows().stream().filter(r -> "UNUSED".equals(r.status())).findFirst().orElseThrow();
-        detailService.deleteRow(period.getId(), unused.id());
+        detailService.deleteRow(period.getId(), unused.id(), unused.version());
         assertThat(form(detailService.view(period.getId()), "HOI160").notices()).extracting(n -> n.code())
                 .containsExactly("DETAIL_MEMO_DROPPED");
 
@@ -310,7 +314,7 @@ class GlEtaxDetailH2Test {
         Long id = jdbcTemplate.queryForObject("SELECT id FROM t_gl_etax_form_row WHERE period_id = ?", Long.class, period.getId());
         loginAs("管理者", "other");
         assertThatThrownBy(() -> detailService.view(period.getId())).isInstanceOf(BusinessException.class);
-        assertThatThrownBy(() -> detailService.deleteRow(period.getId(), id)).isInstanceOf(BusinessException.class);
+        assertThatThrownBy(() -> detailService.deleteRow(period.getId(), id, null)).isInstanceOf(BusinessException.class);
         assertThatThrownBy(() -> detailService.export(period.getId(), "ALL")).isInstanceOf(BusinessException.class);
     }
 
