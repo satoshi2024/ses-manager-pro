@@ -148,6 +148,8 @@ public class GlYearEndServiceImpl implements GlYearEndService, GlCarryForwardReo
     private final GlEntryService entryService;
     private final GlDraftMapper draftMapper;
     private final GlAutoJournalPendingMapper pendingMapper;
+    private final com.ses.mapper.gl.GlPostingRequestMapper postingRequestMapper;
+    private final org.springframework.context.MessageSource messageSource;
     private final GlBankStatementService bankStatementService;
     private final GlFixedAssetService fixedAssetService;
     private final GlFixedAssetMapper fixedAssetMapper;
@@ -207,6 +209,16 @@ public class GlYearEndServiceImpl implements GlYearEndService, GlCarryForwardReo
                 (pendingTotal == 0 && drafts == 0) ? "OK" : "BLOCKER",
                 "止まった一覧 " + pendingTotal + " 件 / 下書き " + drafts + " 件",
                 null, pendingTotal + drafts, "/general-ledger/entries"));
+
+        // 2b. 自動仕訳を作っている途中の依頼が無いこと（GL-R05）
+        long inProgress = postingRequestMapper.countUnfinished(tenantId, entityId,
+                YearMonth.from(period.getStartDate()).toString(), endYm.toString());
+        java.util.Locale locale = org.springframework.context.i18n.LocaleContextHolder.getLocale();
+        items.add(chk("NO_POSTING_IN_PROGRESS",
+                messageSource.getMessage("gl.yearEnd.checklist.postingInProgress.label", null, locale), inProgress == 0,
+                inProgress == 0 ? "OK" : "BLOCKER",
+                messageSource.getMessage("gl.yearEnd.checklist.postingInProgress.detail", new Object[]{inProgress}, locale),
+                null, inProgress, "/general-ledger/closing"));
 
         // 3. 銀行残高照合（中4: 明細未取込かつ残高0はOK、未取込で残高ありは理由を明記し理由承認可とする）
         List<GlBankStatementDtos.AccountView> banks = bankStatementService.listAccounts(entityId);
@@ -426,11 +438,12 @@ public class GlYearEndServiceImpl implements GlYearEndService, GlCarryForwardReo
     }
 
     @Override
-    @Transactional(rollbackFor = Exception.class)
+    @Transactional(rollbackFor = Exception.class, isolation = org.springframework.transaction.annotation.Isolation.READ_COMMITTED)
     public DraftView createTaxSettlementDraft(TaxSettlementDraftRequest req) {
         String tenantId = scopeService.requireTenantId();
         Long entityId = scopeService.requireLegalEntityAccess(req.getLegalEntityId());
-        GlPeriod period = requirePeriod(tenantId, entityId, req.getPeriodId());
+        // 期の行を先に lock し、数えるのはその後にする（同時に押しても 1 件だけ作る。GL-R07）
+        GlPeriod period = lockPeriod(tenantId, entityId, req.getPeriodId());
         assertNotFinalized(period);
         // 中2: 消費税精算は科目ではなく source_type で二重作成を判定する（税行を含む手動の決算整理仕訳を阻害しない）
         if (bookMapper.countActiveDraftsBySourceType(tenantId, entityId, SRC_YEAR_END_TAX_SETTLEMENT, period.getId()) > 0
@@ -512,11 +525,12 @@ public class GlYearEndServiceImpl implements GlYearEndService, GlCarryForwardReo
     }
 
     @Override
-    @Transactional(rollbackFor = Exception.class)
+    @Transactional(rollbackFor = Exception.class, isolation = org.springframework.transaction.annotation.Isolation.READ_COMMITTED)
     public DraftView createIncomeTaxDraft(IncomeTaxDraftRequest req) {
         String tenantId = scopeService.requireTenantId();
         Long entityId = scopeService.requireLegalEntityAccess(req.getLegalEntityId());
-        GlPeriod period = requirePeriod(tenantId, entityId, req.getPeriodId());
+        // 期の行を先に lock し、数えるのはその後にする（同時に押しても 1 件だけ作る。GL-R07）
+        GlPeriod period = lockPeriod(tenantId, entityId, req.getPeriodId());
         assertNotFinalized(period);
         // 中2: 法人税等も source_type で二重作成を判定する
         if (bookMapper.countActiveDraftsBySourceType(tenantId, entityId, SRC_YEAR_END_INCOME_TAX, period.getId()) > 0
@@ -559,11 +573,12 @@ public class GlYearEndServiceImpl implements GlYearEndService, GlCarryForwardReo
     }
 
     @Override
-    @Transactional(rollbackFor = Exception.class)
+    @Transactional(rollbackFor = Exception.class, isolation = org.springframework.transaction.annotation.Isolation.READ_COMMITTED)
     public StatementNotesView saveNotes(Long legalEntityId, Long periodId, StatementNotesView notes) {
         String tenantId = scopeService.requireTenantId();
         Long entityId = scopeService.requireLegalEntityAccess(legalEntityId);
-        GlPeriod period = requirePeriod(tenantId, entityId, periodId);
+        // 期の行で直列にし、最初の保存が重なっても一意キーの重複（500）にしない（GL-R18）
+        GlPeriod period = lockPeriod(tenantId, entityId, periodId);
         assertNotFinalized(period);
         String json = toJson(notes);
         GlStatementNote existing = noteMapper.selectOne(new LambdaQueryWrapper<GlStatementNote>()
@@ -582,17 +597,20 @@ public class GlYearEndServiceImpl implements GlYearEndService, GlCarryForwardReo
         } else {
             existing.setNotesJson(json);
             existing.setUpdatedBy(scopeService.currentUserId());
-            noteMapper.updateById(existing);
+            if (noteMapper.updateById(existing) != 1) {
+                throw BusinessException.of(409, "error.common.optimisticLock");
+            }
         }
         return notes;
     }
 
     @Override
-    @Transactional(rollbackFor = Exception.class)
+    @Transactional(rollbackFor = Exception.class, isolation = org.springframework.transaction.annotation.Isolation.READ_COMMITTED)
     public StatementVersionView saveSnapshot(Long legalEntityId, Long periodId) {
         String tenantId = scopeService.requireTenantId();
         Long entityId = scopeService.requireLegalEntityAccess(legalEntityId);
-        GlPeriod period = requirePeriod(tenantId, entityId, periodId);
+        // 版の番号（最大+1）が重ならないよう、期の行で直列にする（GL-R18）
+        GlPeriod period = lockPeriod(tenantId, entityId, periodId);
         StatementsBundleView bundle = buildBundleInternal(tenantId, entityId, period, null, "SNAPSHOT", null, null);
         ConsumptionTaxSummaryView taxSummary = getConsumptionTaxSummary(entityId, periodId);
         GlStatement saved = insertStatementSnapshot(tenantId, entityId, period, bundle, taxSummary, "SNAPSHOT");
@@ -867,11 +885,12 @@ public class GlYearEndServiceImpl implements GlYearEndService, GlCarryForwardReo
     }
 
     @Override
-    @Transactional(rollbackFor = Exception.class)
+    @Transactional(rollbackFor = Exception.class, isolation = org.springframework.transaction.annotation.Isolation.READ_COMMITTED)
     public StatementsBundleView finalizeAndCarryForward(FinalizePeriodRequest req) {
         String tenantId = scopeService.requireTenantId();
         Long entityId = scopeService.requireLegalEntityAccess(req.getLegalEntityId());
-        GlPeriod period = requirePeriod(tenantId, entityId, req.getPeriodId());
+        // GL-R13: 状態・確認表・決算書の判定は、必ず期の行を lock した後に読む（lock の順は期 → 月）
+        GlPeriod period = lockPeriod(tenantId, entityId, req.getPeriodId());
         if ("FINALIZED".equals(period.getStatus())) {
             throw BusinessException.of(409, "error.gl.period.finalized");
         }
@@ -1534,6 +1553,12 @@ public class GlYearEndServiceImpl implements GlYearEndService, GlCarryForwardReo
                 setPeriodMonthStatus(tenantId, pm.getId(), "CLOSED");
             }
         }
+    }
+
+    /** 期の行を FOR UPDATE で取り、待っている間に変わった状態を読む。 */
+    private GlPeriod lockPeriod(String tenantId, Long entityId, Long periodId) {
+        requirePeriod(tenantId, entityId, periodId);
+        return periodMapper.selectByIdForUpdate(periodId, tenantId);
     }
 
     private void setPeriodMonthStatus(String tenantId, Long pmId, String status) {

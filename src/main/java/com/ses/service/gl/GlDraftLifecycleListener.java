@@ -18,6 +18,11 @@ public interface GlDraftLifecycleListener {
     default void onDraftDeleted(String tenantId, Long draftId) {
     }
 
+    /** 台帳（償却・除売却・前払費用振替）につながった確定仕訳なら true。訂正を断り、取消だけを許す（GL-R12）。 */
+    default boolean isLinkedToLedger(String tenantId, Long entryId) {
+        return false;
+    }
+
     default void onEntryReversed(String tenantId, GlEntry original, GlEntry reversal) {
     }
 }

@@ -54,6 +54,9 @@ public final class GlJournalDtos {
         private Integer priorMonthFlag = 0;
         private Long templateId;
         private Integer version;
+        /** 即時確定の依頼番号（画面が作る UUID）。同じ番号は 1 回だけ計上し、2 回目は先の仕訳を返す（GL-R16）。 */
+        @Size(max = 64, message = "error.gl.validation.requestKeyTooLong")
+        private String requestKey;
         @NotEmpty(message = "error.gl.validation.linesRequired")
         @Valid
         private List<LineRequest> lines;

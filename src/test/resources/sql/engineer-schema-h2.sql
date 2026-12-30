@@ -6624,3 +6624,27 @@ SELECT t.tenant_id, 'GL_SWITCH_EVENT', 'DB_COLUMN', 't_gl_switch_event', NULL, '
 FROM (SELECT DISTINCT tenant_id FROM sys_user WHERE tenant_id IS NOT NULL AND tenant_id <> '') t
 WHERE NOT EXISTS (SELECT 1 FROM m_pii_data_element e
                   WHERE e.tenant_id = t.tenant_id AND e.data_element_id = 'GL_SWITCH_EVENT');
+
+-- V302（GL-R02 #1646）: 元データごとの今の自動仕訳（二重計上の防止）
+CREATE TABLE IF NOT EXISTS t_gl_active_source_entry (
+    id               BIGINT       AUTO_INCREMENT PRIMARY KEY,
+    tenant_id        VARCHAR(100) NOT NULL,
+    legal_entity_id  BIGINT       NOT NULL,
+    source_type      VARCHAR(40)  NOT NULL,
+    source_key       VARCHAR(80)  NOT NULL,
+    entry_id         BIGINT       NOT NULL,
+    created_at       DATETIME(3)  NOT NULL DEFAULT CURRENT_TIMESTAMP(3),
+    CONSTRAINT uk_gl_active_source UNIQUE (tenant_id, legal_entity_id, source_type, source_key),
+    CONSTRAINT uk_gl_active_source_entry UNIQUE (entry_id)
+);
+
+-- V303（GL-R16 #1646）: 仕訳の即時確定の依頼番号
+CREATE TABLE IF NOT EXISTS t_gl_direct_post_request (
+    id               BIGINT       AUTO_INCREMENT PRIMARY KEY,
+    tenant_id        VARCHAR(100) NOT NULL,
+    legal_entity_id  BIGINT       NOT NULL,
+    request_key      VARCHAR(64)  NOT NULL,
+    entry_id         BIGINT       NULL,
+    created_at       DATETIME(3)  NOT NULL DEFAULT CURRENT_TIMESTAMP(3),
+    CONSTRAINT uk_gl_direct_post_request UNIQUE (tenant_id, legal_entity_id, request_key)
+);

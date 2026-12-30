@@ -98,6 +98,8 @@ public class GlEntryServiceImpl implements GlEntryService {
     private final GlTemplateLineMapper templateLineMapper;
     private final GlRecurringDraftLogMapper recurringDraftLogMapper;
     private final GlAutoJournalPendingMapper pendingMapper;
+    private final com.ses.mapper.gl.GlActiveSourceEntryMapper activeSourceEntryMapper;
+    private final com.ses.mapper.gl.GlDirectPostRequestMapper directPostRequestMapper;
     private final SysUserMapper sysUserMapper;
     private final FileStorageService fileStorageService;
     private final Clock clock;
@@ -304,11 +306,26 @@ public class GlEntryServiceImpl implements GlEntryService {
     }
 
     @Override
-    @Transactional(rollbackFor = Exception.class)
+    @Transactional(rollbackFor = Exception.class, isolation = org.springframework.transaction.annotation.Isolation.READ_COMMITTED)
     public EntryView postDirect(DraftSaveRequest request) {
         String tenantId = scopeService.requireTenantId();
         Long entityId = scopeService.requireLegalEntityAccess(request.getLegalEntityId());
         validateDraftHeader(request);
+        String requestKey = request.getRequestKey() == null || request.getRequestKey().isBlank()
+                ? null : request.getRequestKey().trim();
+        if (requestKey != null) {
+            // GL-R16: 番号を先に取る。同じ番号の 2 回目は、先の計上の commit を待ってからその仕訳を返す
+            try {
+                directPostRequestMapper.claim(tenantId, entityId, requestKey);
+            } catch (DuplicateKeyException dup) {
+                Long postedId = directPostRequestMapper.selectEntryIdForUpdate(tenantId, entityId, requestKey);
+                GlEntry posted = postedId == null ? null : entryMapper.selectById(postedId);
+                if (posted == null) {
+                    throw BusinessException.of(409, "error.common.optimisticLock");
+                }
+                return toEntryView(tenantId, posted);
+            }
+        }
         GlEntry entry = postInternal(
                 tenantId,
                 entityId,
@@ -332,6 +349,9 @@ public class GlEntryServiceImpl implements GlEntryService {
                 scopeService.currentUserId(),
                 scopeService.currentUserName()
         );
+        if (requestKey != null) {
+            directPostRequestMapper.complete(tenantId, entityId, requestKey, entry.getId());
+        }
         return toEntryView(tenantId, entry);
     }
 
@@ -340,7 +360,7 @@ public class GlEntryServiceImpl implements GlEntryService {
     public GlEntry postAutoEntry(AutoEntryCommand command) {
         String actorName = resolveUserName(command.actorId(),
                 command.actorName() != null && !command.actorName().isBlank() ? command.actorName() : "system");
-        return postInternal(
+        GlEntry entry = postInternal(
                 command.tenantId(),
                 command.legalEntityId(),
                 command.transactionDate(),
@@ -363,6 +383,22 @@ public class GlEntryServiceImpl implements GlEntryService {
                 command.actorId(),
                 actorName
         );
+        claimSource(entry);
+        return entry;
+    }
+
+    /** 同じ元データ・同じ種類の生きている自動仕訳が既にあれば、計上ごと断る（GL-R02。DB の一意キーで守る）。 */
+    private void claimSource(GlEntry entry) {
+        if (entry.getSourceType() == null || entry.getSourceId() == null || entry.getSourceEvent() == null) {
+            return;
+        }
+        String key = entry.getSourceEvent().indexOf(':') >= 0
+                ? entry.getSourceEvent() : entry.getSourceId() + ":" + entry.getSourceEvent();
+        try {
+            activeSourceEntryMapper.claim(entry.getTenantId(), entry.getLegalEntityId(), entry.getSourceType(), key, entry.getId());
+        } catch (DuplicateKeyException ex) {
+            throw BusinessException.of(409, "error.gl.entry.sourceAlreadyPosted");
+        }
     }
 
     @Override
@@ -529,7 +565,7 @@ public class GlEntryServiceImpl implements GlEntryService {
                 tenantId,
                 entityId,
                 request.getCorrectedDate(),
-                "CORRECTION",
+                correctionType(original),
                 request.getCorrectedSummary().trim(),
                 "MANUAL",
                 null,
@@ -551,8 +587,27 @@ public class GlEntryServiceImpl implements GlEntryService {
         return toEntryView(tenantId, corrected);
     }
 
+    /**
+     * GL-R09: 決算整理仕訳の訂正は、決算整理のまま計上する。
+     * CORRECTION にすると、決算整理前の試算表から元の仕訳と取消だけが除かれ、訂正分だけが残って見える。
+     * 訂正をさらに訂正しても、元が CLOSING_ADJ なので同じ扱いが続く。
+     */
+    private static String correctionType(GlEntry original) {
+        return "CLOSING_ADJ".equals(original.getEntryType()) ? "CLOSING_ADJ" : "CORRECTION";
+    }
+
     private static final java.util.Set<String> YEAR_END_REVERSIBLE_SOURCES = java.util.Set.of(
             SRC_YEAR_END_TAX_SETTLEMENT, SRC_YEAR_END_INCOME_TAX);
+
+    private static final java.util.Set<String> LEDGER_SOURCES = java.util.Set.of(
+            SRC_FIXED_ASSET_DEPRECIATION, SRC_FIXED_ASSET_DISPOSAL, SRC_DEFERRAL_TRANSFER);
+
+    /** 固定資産・前払費用の台帳から作った仕訳か（前に作った物は MANUAL のままなので台帳からも判定する。GL-R12）。 */
+    private boolean isLedgerEntry(GlEntry entry) {
+        return LEDGER_SOURCES.contains(entry.getSourceType() == null ? "" : entry.getSourceType())
+                || (draftLifecycleListeners != null && draftLifecycleListeners.stream()
+                        .anyMatch(l -> l.isLinkedToLedger(entry.getTenantId(), entry.getId())));
+    }
 
     private void assertManualReversible(GlEntry original, boolean forCorrection) {
         if ("REVERSAL".equals(original.getEntryType())) {
@@ -561,6 +616,13 @@ public class GlEntryServiceImpl implements GlEntryService {
         if (original.getSourceType() != null && YEAR_END_REVERSIBLE_SOURCES.contains(original.getSourceType())) {
             if (forCorrection) {
                 throw BusinessException.of(409, "error.gl.entry.yearEndEntryReverseOnly");
+            }
+            return;
+        }
+        if (isLedgerEntry(original)) {
+            if (forCorrection) {
+                // 訂正すると台帳は「取消済み」「未処理」に戻るのに訂正後の仕訳がつながらず、もう一度動かすと二重になる
+                throw BusinessException.of(409, "error.gl.entry.ledgerEntryReverseOnly");
             }
             return;
         }
@@ -573,6 +635,8 @@ public class GlEntryServiceImpl implements GlEntryService {
                                            LocalDate requestedDate, String reason,
                                            String sourceType, Long sourceId, String sourceEvent,
                                            Long actorId, String actorName) {
+        // GL-R15: 銀行明細の対応づけ（同じ行を取る）と直列にし、取り消した仕訳へ対応づけが残らないようにする
+        entryMapper.lockById(original.getId());
         boolean origMonthOpen = periodClosingService.isMonthOpen(tenantId, entityId, original.getTransactionDate());
         LocalDate reversalDate;
         int priorMonthFlag = 0;
@@ -638,6 +702,7 @@ public class GlEntryServiceImpl implements GlEntryService {
                     actorId,
                     actorName
             );
+            activeSourceEntryMapper.release(original.getId());
             if (glBankStatementUnlinkService != null) {
                 glBankStatementUnlinkService.releaseByReversedEntry(tenantId, original.getId(),
                         original.getSourceType(), original.getSourceId(), original.getSourceEvent());

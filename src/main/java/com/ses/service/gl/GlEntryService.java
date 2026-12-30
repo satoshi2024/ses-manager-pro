@@ -19,6 +19,10 @@ public interface GlEntryService {
     /** 決算画面が作成し、取消のみ手動で許可する source_type（訂正は不可・取消後に決算画面で再作成）。 */
     String SRC_YEAR_END_TAX_SETTLEMENT = "YEAR_END_TAX_SETTLEMENT";
     String SRC_YEAR_END_INCOME_TAX = "YEAR_END_INCOME_TAX";
+    /** 固定資産の償却（期中の除売却前の償却を含む）・除売却・前払費用の振替。訂正はできず、取消だけができる（GL-R12）。 */
+    String SRC_FIXED_ASSET_DEPRECIATION = "FIXED_ASSET_DEPRECIATION";
+    String SRC_FIXED_ASSET_DISPOSAL = "FIXED_ASSET_DISPOSAL";
+    String SRC_DEFERRAL_TRANSFER = "DEFERRAL_TRANSFER";
 
     /** 自動仕訳エンジンから確定仕訳を登録するためのコマンド（認証コンテキスト不要）。 */
     record AutoEntryCommand(

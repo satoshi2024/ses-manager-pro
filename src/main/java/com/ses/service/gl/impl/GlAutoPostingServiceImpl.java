@@ -66,8 +66,12 @@ import com.ses.service.gl.GlTaxCalculator;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.context.MessageSource;
+import org.springframework.dao.DataAccessResourceFailureException;
 import org.springframework.dao.DuplicateKeyException;
+import org.springframework.dao.PessimisticLockingFailureException;
+import org.springframework.dao.TransientDataAccessException;
 import org.springframework.stereotype.Service;
+import org.springframework.transaction.CannotCreateTransactionException;
 import org.springframework.transaction.PlatformTransactionManager;
 import org.springframework.transaction.TransactionDefinition;
 import org.springframework.transaction.annotation.Transactional;
@@ -100,6 +104,10 @@ import java.util.stream.Collectors;
  *   <li>業務更新と同一トランザクションで {@code t_gl_posting_request} を記録し、業務巻き戻し時は依頼も消える。</li>
  *   <li>実際の仕訳作成は {@code afterCommit} 後の {@code REQUIRES_NEW} で実行するため、自動仕訳の失敗で業務を止めない。</li>
  *   <li>科目不足・法人欠落・円未満・税未確認・月締め済・作業月混在は推測で埋めず、{@code STOPPED} と「止まった一覧」へ記録する。</li>
+ *   <li>ただし行 lock の競合（MySQL 1205・1213）は業務側へ必ず投げ直す。1213 ではサーバー側で業務トランザクション全体が
+ *       既に巻き戻っており、握りつぶすと業務データが消えたまま成功を返してしまう（GL-R01）。</li>
+ *   <li>同じ元データの依頼は、元データの行 lock で1件ずつ処理する。lock 順は「元データ → 期 → 月 → 番号」（GL-R02 / R03）。</li>
+ *   <li>lock 待ち・接続失敗など一時的な失敗は {@code PENDING} に戻し、時間をおいて自動で再実行する（GL-R06）。</li>
  *   <li>機能スイッチ OFF 時、および自動仕訳開始日より前の取引では何もしない。</li>
  * </ul></p>
  */
@@ -107,6 +115,9 @@ import java.util.stream.Collectors;
 @Service
 @RequiredArgsConstructor
 public class GlAutoPostingServiceImpl implements GlAutoPostingService {
+
+    /** commit 後の即時作成を同時に動かす数。DB 接続の pool（20 本）の半分より少なくする（GL-R19）。 */
+    static final java.util.concurrent.Semaphore AFTER_COMMIT_SLOTS = new java.util.concurrent.Semaphore(8);
 
     private final GeneralLedgerProperties properties;
     private final GlScopeService scopeService;
@@ -137,6 +148,9 @@ public class GlAutoPostingServiceImpl implements GlAutoPostingService {
     private final ObjectMapper objectMapper;
     private final MessageSource messageSource;
     private final Clock clock;
+
+    /** 一時的な失敗を自動でやり直す上限。超えたら止まった一覧へ出す（GL-R06）。 */
+    static final int MAX_TRANSIENT_ATTEMPTS = 5;
 
     private TransactionTemplate requiresNewTx() {
         TransactionTemplate tt = new TransactionTemplate(transactionManager);
@@ -206,16 +220,27 @@ public class GlAutoPostingServiceImpl implements GlAutoPostingService {
                 TransactionSynchronizationManager.registerSynchronization(new TransactionSynchronization() {
                     @Override
                     public void afterCommit() {
+                        // GL-R19: ここでは業務側の DB 接続をまだ持ったまま、もう 1 本使う。一括処理が重なって接続が
+                        // 足りなくならないよう同時の数を決め、入れなかった分はスケジューラに任せる（依頼は PENDING のまま）
+                        if (!AFTER_COMMIT_SLOTS.tryAcquire()) {
+                            log.info("[自動仕訳] commit後の即時作成が混んでいるため、スケジューラに任せます: reqId={}", reqId);
+                            return;
+                        }
                         try {
                             dispatchRequest(reqId);
                         } catch (RuntimeException ex) {
                             log.warn("[自動仕訳] commit後の即時作成に失敗（スケジューラが再試行します）: reqId={} err={}",
                                     reqId, ex.getMessage());
+                        } finally {
+                            AFTER_COMMIT_SLOTS.release();
                         }
                     }
                 });
             }
             return reqId;
+        } catch (PessimisticLockingFailureException lock) {
+            // GL-R01: deadlock では業務トランザクション自体が巻き戻っている。継続すると一部だけ commit されるため必ず投げ直す
+            throw lock;
         } catch (RuntimeException ex) {
             // 自動仕訳の依頼作成の失敗で業務処理を絶対に失敗させない。ただし止まった一覧へ痕跡を残す（中2）
             log.warn("[自動仕訳] 依頼登録に失敗しました（業務処理は継続）: type={} id={} event={} err={}",
@@ -288,6 +313,13 @@ public class GlAutoPostingServiceImpl implements GlAutoPostingService {
             } else {
                 writer.run();
             }
+        } catch (PessimisticLockingFailureException lock) {
+            if (!separateTx) {
+                // GL-R01: 業務トランザクションの中で書いているため、巻き戻りを隠さない
+                throw lock;
+            }
+            log.warn("[自動仕訳] 停止記録の保存がlock競合で失敗しました: type={} id={} event={}",
+                    sourceType, sourceId, sourceEvent);
         } catch (RuntimeException secondary) {
             log.warn("[自動仕訳] 停止記録の保存にも失敗しました（業務処理は継続）: type={} id={} event={} err={}",
                     sourceType, sourceId, sourceEvent, secondary.getMessage());
@@ -320,6 +352,7 @@ public class GlAutoPostingServiceImpl implements GlAutoPostingService {
                     .set("status", "PROCESSING")
                     .set(resolvedEntity != null, "legal_entity_id", resolvedEntity)
                     .set("attempt_count", attempts)
+                    .set("next_attempt_at", null)
                     .set("updated_at", LocalDateTime.now(clock)));
             // 低1: 法人が確定して再処理した時は pending 行の法人IDも更新する
             if (origEntity == null && resolvedEntity != null) {
@@ -350,6 +383,8 @@ public class GlAutoPostingServiceImpl implements GlAutoPostingService {
             }
             PostOutcome finalOutcome = outcome;
             requiresNewTx().executeWithoutResult(st -> applyOutcome(claimed, finalOutcome));
+        } catch (PostingDeferException defer) {
+            requiresNewTx().executeWithoutResult(st -> applyRetryLater(claimed, defer.code, defer.message, false));
         } catch (PostingStopException stop) {
             requiresNewTx().executeWithoutResult(st -> applyStopped(claimed, stop.code, stop.message));
         } catch (BusinessException be) {
@@ -357,6 +392,12 @@ public class GlAutoPostingServiceImpl implements GlAutoPostingService {
             String code = be.getMessageKey() != null && !be.getMessageKey().isBlank()
                     ? be.getMessageKey() : "GL_BUSINESS_ERROR";
             requiresNewTx().executeWithoutResult(st -> applyStopped(claimed, code, msg));
+        } catch (TransientDataAccessException | DataAccessResourceFailureException
+                 | CannotCreateTransactionException transientEx) {
+            log.warn("[自動仕訳] 一時的な失敗のため後で再実行します: reqId={} attempt={} exceptionClass={}",
+                    claimed.getId(), claimed.getAttemptCount(), transientEx.getClass().getSimpleName());
+            requiresNewTx().executeWithoutResult(st -> applyRetryLater(claimed, "GL_TRANSIENT_FAILURE",
+                    "ほかの処理と重なったため自動仕訳を作成できませんでした", true));
         } catch (Exception ex) {
             log.warn("[自動仕訳] 仕訳作成中に予期しない例外: reqId={} type={} id={} event={} err={}",
                     claimed.getId(), claimed.getSourceType(), claimed.getSourceId(),
@@ -382,7 +423,14 @@ public class GlAutoPostingServiceImpl implements GlAutoPostingService {
                 tenantId, now, Math.min(Math.max(limit, 1), 200));
         int processed = 0;
         for (GlPostingRequest req : due) {
-            GlPostingRequest after = dispatchRequest(req.getId());
+            GlPostingRequest after;
+            try {
+                after = dispatchRequest(req.getId());
+            } catch (TransientDataAccessException ex) {
+                // 1件のlock競合で残りの依頼を止めない。依頼は PENDING のまま（または滞留復旧）で次回拾う
+                log.warn("[自動仕訳] 依頼の取得がlock競合で失敗しました（次回再試行）: reqId={}", req.getId());
+                continue;
+            }
             if (after != null && !"PROCESSING".equals(after.getStatus())) {
                 processed++;
             }
@@ -808,13 +856,16 @@ public class GlAutoPostingServiceImpl implements GlAutoPostingService {
         // 中3: 旧仕訳の取引日と新役務提供終了日の両方で会計の月が未締めか確認する
         List<Long> activeAccruals = entryService.findActiveEntryIdsBySource(
                 tenantId, entityId, SRC_BP_PAYMENT, id, List.of(EVT_BP_ACCRUED));
+        // GL-R23: 月の行は、いつも古い月から順に lock する
+        java.util.TreeMap<YearMonth, LocalDate> months = new java.util.TreeMap<>();
+        months.put(YearMonth.from(serviceEndDate), serviceEndDate);
         for (Long entryId : activeAccruals) {
             GlEntry oldEntry = entryMapper.selectById(entryId);
             if (oldEntry != null && oldEntry.getTransactionDate() != null) {
-                closingService.assertMonthOpenIfEnabled(tenantId, entityId, oldEntry.getTransactionDate());
+                months.putIfAbsent(YearMonth.from(oldEntry.getTransactionDate()), oldEntry.getTransactionDate());
             }
         }
-        closingService.assertMonthOpenIfEnabled(tenantId, entityId, serviceEndDate);
+        months.values().forEach(d -> closingService.assertMonthOpenIfEnabled(tenantId, entityId, d));
 
         GlSetting setting = settingMapper.selectEffective(tenantId, entityId, serviceEndDate);
         if (setting == null) {
@@ -947,6 +998,8 @@ public class GlAutoPostingServiceImpl implements GlAutoPostingService {
     // ----------------------------------------------------------------
 
     private PostOutcome executePosting(GlPostingRequest req) {
+        // GL-R02: 必ず最初の文を元データの行 lock にする。普通の SELECT を先に置くと、待っている間の commit が見えなくなる
+        lockSource(req);
         // 高2: 入金振替（source_event = "XFER:<paymentId>:<oldInvoiceId>"）
         if (SRC_INVOICE_PAYMENT_TRANSFER.equals(req.getSourceType())
                 || (req.getSourceEvent() != null && req.getSourceEvent().startsWith("XFER:"))) {
@@ -965,31 +1018,77 @@ public class GlAutoPostingServiceImpl implements GlAutoPostingService {
                     Long arSourceId = (currentInv != null && currentInv.getOriginalInvoiceId() != null)
                             ? currentInv.getOriginalInvoiceId() : req.getSourceId();
                     yield reverseSourceEvents(req, SRC_INVOICE_RETURN, arSourceId,
-                            List.of("RETURN:" + req.getSourceId()), "返還請求書の送付取り下げに伴う自動取消");
+                            List.of("RETURN:" + req.getSourceId()), List.of(EVT_INVOICE_RETURN_SENT), "返還請求書の送付取り下げに伴う自動取消");
                 }
                 invalidateStaleSentRequests(req, SRC_INVOICE, EVT_INVOICE_SENT);
                 yield reverseSourceEvents(req, SRC_INVOICE, req.getSourceId(),
-                        List.of(EVT_INVOICE_SENT), "請求書の送付取り下げに伴う自動取消");
+                        List.of(EVT_INVOICE_SENT), List.of(EVT_INVOICE_SENT), "請求書の送付取り下げに伴う自動取消");
             }
             case EVT_INVOICE_RETURN_SENT -> postInvoiceReturnSent(req);
             case EVT_INVOICE_PAYMENT_RECEIVED -> postInvoicePaymentReceived(req);
             case EVT_INVOICE_PAYMENT_CANCELLED -> reverseInvoicePayment(req);
             case EVT_BP_ACCRUED -> postBpAccrued(req);
-            case EVT_BP_ACCRUAL_CANCELLED -> reverseSourceEvents(req, SRC_BP_PAYMENT, req.getSourceId(),
-                    List.of(EVT_BP_ACCRUED), "BP実績解除・金額変更に伴う自動取消");
+            case EVT_BP_ACCRUAL_CANCELLED -> cancelSourceEvents(req, SRC_BP_PAYMENT,
+                    List.of(EVT_BP_ACCRUED, EVT_BP_ACCRUAL_REPLACE), EVT_BP_ACCRUED, "BP実績解除・金額変更に伴う自動取消");
             case EVT_BP_ACCRUAL_REPLACE -> replaceBpAccrual(req);
             case EVT_BP_PAID -> postBpPaid(req);
-            case EVT_BP_PAID_CANCELLED -> reverseSourceEvents(req, SRC_BP_PAYMENT, req.getSourceId(),
-                    List.of(EVT_BP_PAID), "BP支払の未払戻しに伴う自動取消");
+            case EVT_BP_PAID_CANCELLED -> cancelSourceEvents(req, SRC_BP_PAYMENT,
+                    List.of(EVT_BP_PAID), EVT_BP_PAID, "BP支払の未払戻しに伴う自動取消");
             case EVT_EXPENSE_APPROVED -> postExpenseApproved(req);
-            case EVT_EXPENSE_APPROVAL_CANCELLED -> reverseSourceEvents(req, SRC_EXPENSE_REQUEST, req.getSourceId(),
-                    List.of(EVT_EXPENSE_APPROVED), "経費承認取消・差戻しに伴う自動取消");
+            case EVT_EXPENSE_APPROVAL_CANCELLED -> cancelSourceEvents(req, SRC_EXPENSE_REQUEST,
+                    List.of(EVT_EXPENSE_APPROVED, EVT_EXPENSE_APPROVAL_REPLACE), EVT_EXPENSE_APPROVED, "経費承認取消・差戻しに伴う自動取消");
             case EVT_EXPENSE_APPROVAL_REPLACE -> replaceExpenseApproval(req);
             case EVT_EXPENSE_PAID -> postExpensePaid(req);
-            case EVT_EXPENSE_PAID_CANCELLED -> reverseSourceEvents(req, SRC_EXPENSE_REQUEST, req.getSourceId(),
-                    List.of(EVT_EXPENSE_PAID), "経費支払取消に伴う自動取消");
+            case EVT_EXPENSE_PAID_CANCELLED -> cancelSourceEvents(req, SRC_EXPENSE_REQUEST,
+                    List.of(EVT_EXPENSE_PAID), EVT_EXPENSE_PAID, "経費支払取消に伴う自動取消");
             default -> PostOutcome.skipped("UNKNOWN_EVENT", "未対応イベント: " + req.getSourceEvent());
         };
+    }
+
+    /**
+     * 元データの行を {@code FOR UPDATE} で取り、同じ元データに対する別の依頼を直列にする（GL-R02 / GL-R03）。
+     * 論理削除された行でも取消の依頼は動くため、削除フラグでは絞らない。
+     */
+    private void lockSource(GlPostingRequest req) {
+        switch (req.getSourceType()) {
+            case SRC_INVOICE, SRC_INVOICE_RETURN -> requestMapper.lockInvoiceSource(req.getSourceId());
+            case SRC_INVOICE_PAYMENT -> requestMapper.lockInvoicePaymentSource(req.getSourceId());
+            case SRC_INVOICE_PAYMENT_TRANSFER -> transferPaymentIds(req).stream().sorted()
+                    .forEach(requestMapper::lockInvoicePaymentSource);
+            case SRC_BP_PAYMENT -> requestMapper.lockBpPaymentSource(req.getSourceId());
+            case SRC_EXPENSE_REQUEST -> requestMapper.lockExpenseSource(req.getSourceId());
+            default -> { }
+        }
+    }
+
+    /** 入金振替の依頼が扱う入金行（振替した行と、一部振替の残額の行）。 */
+    private Set<Long> transferPaymentIds(GlPostingRequest req) {
+        Set<Long> ids = new java.util.TreeSet<>();
+        if (req.getPayloadJson() == null || req.getPayloadJson().isBlank()) {
+            return ids;
+        }
+        try {
+            JsonNode node = objectMapper.readTree(req.getPayloadJson());
+            for (String field : List.of("paymentId", "remainderPaymentId")) {
+                long id = node.path(field).asLong(0);
+                if (id > 0) {
+                    ids.add(id);
+                }
+            }
+        } catch (com.fasterxml.jackson.core.JsonProcessingException ignored) {
+            // 読めない内容は後段で INVALID_PAYLOAD として止める
+        }
+        return ids;
+    }
+
+    /**
+     * 取り消す仕訳がまだ無くても、先に始まった計上の依頼が処理中なら後でやり直す（GL-R03）。
+     * 計上側が元データの lock を取る前に取消が動いた場合に、取消だけが SKIPPED で終わるのを防ぐ。
+     */
+    private void deferIfOlderPostingInProgress(GlPostingRequest req, String sourceType, List<String> events) {
+        if (requestMapper.countOlderProcessing(req.getTenantId(), sourceType, req.getSourceId(), events, req.getId()) > 0) {
+            throw new PostingDeferException("SOURCE_IN_PROGRESS", "同じ元データの計上処理が終わるのを待っています");
+        }
     }
 
     /** 高3 / 低2: 送付取り下げ時に、この取消依頼より古い未解消の送付依頼・止まった一覧だけを無効化する。 */
@@ -1089,7 +1188,7 @@ public class GlAutoPostingServiceImpl implements GlAutoPostingService {
                     .eq(GlPostingRequest::getSourceType, SRC_INVOICE)
                     .eq(GlPostingRequest::getSourceId, inv.getId())
                     .eq(GlPostingRequest::getSourceEvent, EVT_INVOICE_UNSENT)
-                    .in(GlPostingRequest::getStatus, "PENDING", "STOPPED")
+                    .in(GlPostingRequest::getStatus, "PENDING", "PROCESSING", "STOPPED")
                     .lt(GlPostingRequest::getId, req.getId()));
             if (pendingUnsentCount == 0) {
                 return PostOutcome.skipped("ALREADY_POSTED", "この請求書は仕訳計上済みです");
@@ -1245,12 +1344,12 @@ public class GlAutoPostingServiceImpl implements GlAutoPostingService {
             if (exclusive) {
                 addSignedLine(lines, salesAcct, "DEBIT", t10, "SALE_RETURN_10", tx10, custId, custName, "売上返還10%");
                 addSignedLine(lines, outTaxAcct, "DEBIT", tx10, "SALE_RETURN_10", BigDecimal.ZERO, null, null, "仮受消費税返還10%");
-                addSignedLine(lines, salesAcct, "DEBIT", t8, "SALE_8_REDUCED", tx8, custId, custName, "売上返還8%軽減");
-                addSignedLine(lines, outTaxAcct, "DEBIT", tx8, "SALE_8_REDUCED", BigDecimal.ZERO, null, null, "仮受消費税返還8%");
+                addSignedLine(lines, salesAcct, "DEBIT", t8, "SALE_RETURN_8", tx8, custId, custName, "売上返還8%軽減");
+                addSignedLine(lines, outTaxAcct, "DEBIT", tx8, "SALE_RETURN_8", BigDecimal.ZERO, null, null, "仮受消費税返還8%");
                 addSignedLine(lines, salesAcct, "DEBIT", ex, "NON_TAXABLE", BigDecimal.ZERO, custId, custName, "返還非課税");
             } else {
                 addSignedLine(lines, salesAcct, "DEBIT", t10.add(tx10), "SALE_RETURN_10", tx10, custId, custName, "売上返還10%（税込）");
-                addSignedLine(lines, salesAcct, "DEBIT", t8.add(tx8), "SALE_8_REDUCED", tx8, custId, custName, "売上返還8%軽減（税込）");
+                addSignedLine(lines, salesAcct, "DEBIT", t8.add(tx8), "SALE_RETURN_8", tx8, custId, custName, "売上返還8%軽減（税込）");
                 addSignedLine(lines, salesAcct, "DEBIT", ex, "NON_TAXABLE", BigDecimal.ZERO, custId, custName, "返還非課税");
             }
         } else {
@@ -1535,6 +1634,9 @@ public class GlAutoPostingServiceImpl implements GlAutoPostingService {
         for (GlPostingRequest prior : priors) {
             if (prior.getSourceEvent() != null && prior.getSourceEvent().startsWith(prefix)
                     && isPartialTransferPayload(prior.getPayloadJson())) {
+                if ("PROCESSING".equals(prior.getStatus())) {
+                    throw new PostingDeferException("SOURCE_IN_PROGRESS", "同じ入金の前の振替処理が終わるのを待っています");
+                }
                 throw new PostingStopException("PRIOR_TRANSFER_UNRESOLVED",
                         "同じ入金の前の一部振替（依頼 #" + prior.getId()
                                 + "）が未処理です。先にその依頼を再実行してから、この依頼を再実行してください");
@@ -1556,6 +1658,7 @@ public class GlAutoPostingServiceImpl implements GlAutoPostingService {
     }
 
     private PostOutcome reverseInvoicePayment(GlPostingRequest req) {
+        invalidateOlderRequests(req, SRC_INVOICE_PAYMENT, List.of(EVT_INVOICE_PAYMENT_RECEIVED), "後続の入金取消により無効化");
         // 高2: 振替後は t_invoice_payment.invoice_id が変わっているため、source_event で元入金仕訳と振替仕訳の両方を探して取り消す
         List<GlEntry> targets = new ArrayList<>();
         targets.addAll(entryService.findActiveEntriesBySourceEvent(
@@ -1563,6 +1666,14 @@ public class GlAutoPostingServiceImpl implements GlAutoPostingService {
         targets.addAll(entryService.findActiveEntriesBySourceEventPrefix(
                 req.getTenantId(), req.getLegalEntityId(), SRC_INVOICE_PAYMENT_TRANSFER, "XFER:" + req.getSourceId() + ":"));
         if (targets.isEmpty()) {
+            // GL-R03: 先に始まった入金の計上・振替が終わる前に取り消すと、取り消した入金の仕訳が残る
+            deferIfOlderPostingInProgress(req, SRC_INVOICE_PAYMENT, List.of(EVT_INVOICE_PAYMENT_RECEIVED));
+            boolean transferUnfinished = requestMapper.selectOlderUnfinishedTransfers(
+                            req.getTenantId(), SRC_INVOICE_PAYMENT_TRANSFER, req.getId()).stream()
+                    .anyMatch(t -> transferPaymentIds(t).contains(req.getSourceId()));
+            if (transferUnfinished) {
+                throw new PostingDeferException("SOURCE_IN_PROGRESS", "同じ入金の振替処理が終わるのを待っています");
+            }
             return PostOutcome.skipped("NO_ACTIVE_ENTRY", "取消対象の確定仕訳が見つかりません");
         }
         GlEntry last = null;
@@ -1902,11 +2013,19 @@ public class GlAutoPostingServiceImpl implements GlAutoPostingService {
         return PostOutcome.posted(entry.getId(), txDate);
     }
 
+    /** BP・経費の取消。処理中の計上を待ち、まだ計上されていない古い依頼は無効化してから取り消す（GL-R03）。 */
+    private PostOutcome cancelSourceEvents(GlPostingRequest req, String sourceType, List<String> postingEvents,
+                                           String postedEvent, String reason) {
+        invalidateOlderRequests(req, sourceType, postingEvents, "後続の取消により無効化");
+        return reverseSourceEvents(req, sourceType, req.getSourceId(), List.of(postedEvent), postingEvents, reason);
+    }
+
     private PostOutcome reverseSourceEvents(GlPostingRequest req, String sourceType, Long sourceId,
-                                            List<String> sourceEvents, String reason) {
+                                            List<String> sourceEvents, List<String> postingEvents, String reason) {
         List<Long> activeIds = entryService.findActiveEntryIdsBySource(
                 req.getTenantId(), req.getLegalEntityId(), sourceType, sourceId, sourceEvents);
         if (activeIds.isEmpty()) {
+            deferIfOlderPostingInProgress(req, sourceType, postingEvents);
             return PostOutcome.skipped("NO_ACTIVE_ENTRY", "取消対象の確定仕訳が見つかりません");
         }
         GlEntry last = null;
@@ -1942,6 +2061,28 @@ public class GlAutoPostingServiceImpl implements GlAutoPostingService {
                 .set("resolution_note", "POSTED".equals(outcome.status()) ? "仕訳作成により解消" : "スキップにより解消")
                 .set("resolved_at", now)
                 .set("resolved_by", req.getCreatedBy()));
+    }
+
+    /**
+     * 一時的な失敗を PENDING に戻し、時間をおいて scheduler にやり直させる（GL-R06）。
+     *
+     * @param limited true なら上限を超えた時に止まった一覧へ出す。先の依頼を待つだけの時は false
+     *                （待つ相手は長くても滞留復旧の15分で PROCESSING を抜けるので、待ち続けることはない）
+     */
+    private void applyRetryLater(GlPostingRequest req, String reasonCode, String reasonMessage, boolean limited) {
+        int attempts = req.getAttemptCount() == null ? 1 : req.getAttemptCount();
+        if (limited && attempts >= MAX_TRANSIENT_ATTEMPTS) {
+            applyStopped(req, reasonCode, reasonMessage + "（自動の再試行が上限に達しました。時間をおいて再実行してください）");
+            return;
+        }
+        LocalDateTime now = LocalDateTime.now(clock);
+        requestMapper.update(null, new UpdateWrapper<GlPostingRequest>()
+                .eq("id", req.getId())
+                .set("status", "PENDING")
+                .set("next_attempt_at", now.plusMinutes(limited ? attempts : 1))
+                .set("reason_code", reasonCode)
+                .set("reason_message", reasonMessage)
+                .set("updated_at", now));
     }
 
     private void applyStopped(GlPostingRequest req, String reasonCode, String reasonMessage) {
@@ -2274,6 +2415,18 @@ public class GlAutoPostingServiceImpl implements GlAutoPostingService {
 
         static PostOutcome skipped(String code, String message) {
             return new PostOutcome("SKIPPED", null, null, code, message);
+        }
+    }
+
+    /** 今は処理できないが、ほかの依頼が終われば処理できる（止まった一覧には出さず、後でやり直す）。 */
+    private static class PostingDeferException extends RuntimeException {
+        final String code;
+        final String message;
+
+        PostingDeferException(String code, String message) {
+            super(message);
+            this.code = code;
+            this.message = message;
         }
     }
 
