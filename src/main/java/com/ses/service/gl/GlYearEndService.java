@@ -32,6 +32,9 @@ public interface GlYearEndService {
 
     DraftView createIncomeTaxDraft(IncomeTaxDraftRequest request);
 
+    /** 剰余金の配当の下書き。この下書きから計上した額だけを、株主資本等変動計算書の「剰余金の配当」に出す（#1611）。 */
+    DraftView createDividendDraft(com.ses.dto.gl.GlYearEndDtos.DividendDraftRequest request);
+
     StatementsBundleView previewStatements(Long legalEntityId, Long periodId);
 
     StatementNotesView getNotes(Long legalEntityId, Long periodId);

@@ -70,7 +70,7 @@ $(function () {
     function loadChecklist() {
         GL.api('/api/general-ledger/year-end/checklist?legalEntityId=' + entityId + '&periodId=' + periodId).then(function (c) {
             const isFinal = c.periodStatus === 'FINALIZED';
-            $('#btnProvisionalCf,#btnFinalizeYe,#btnOpenAccrualModal,#btnOpenTaxSettleModal,#btnOpenIncomeTaxModal,#btnSaveNotes,#yeBankOverrideReason,#yeAbnormalOverrideReason,#yeBusinessArOverrideReason')
+            $('#btnProvisionalCf,#btnFinalizeYe,#btnOpenAccrualModal,#btnOpenTaxSettleModal,#btnOpenIncomeTaxModal,#btnOpenDividendModal,#btnSaveNotes,#yeBankOverrideReason,#yeAbnormalOverrideReason,#yeBusinessArOverrideReason')
                 .prop('disabled', isFinal);
             const items = c.items || [];
             const bankOver = items.some(function (it) { return it.code === 'BANK_RECONCILED' && !it.ok && it.overridable; });
@@ -404,6 +404,34 @@ $(function () {
         }).then(function (d) {
             bootstrap.Modal.getInstance(document.getElementById('yeIncomeTaxModal')).hide();
             GL.notifyOk('法人税等の下書き #' + d.id + ' を作成しました');
+            loadChecklist();
+        }).fail(GL.notifyError);
+    });
+
+    $('#btnOpenDividendModal').on('click', function () {
+        const p = periods.find(function (x) { return String(x.id) === String(periodId); });
+        $('#divAmount,#divSummary').val('');
+        $('#divDate').val('').attr({ min: p ? p.startDate : '', max: p ? p.endDate : '' });
+        const $credit = $('#divCredit').empty();
+        accounts.filter(function (a) { return a.category === 'ASSET' || a.category === 'LIABILITY'; }).forEach(function (a) {
+            $credit.append('<option value="' + a.id + '"' + (a.code === '2120' ? ' selected' : '') + '>' + GL.esc(a.code + ' ' + a.name) + '</option>');
+        });
+        new bootstrap.Modal('#yeDividendModal').show();
+    });
+    $('#btnSaveDividend').on('click', function () {
+        GL.api('/api/general-ledger/year-end/adjustments/dividend-draft', {
+            method: 'POST',
+            json: {
+                legalEntityId: entityId,
+                periodId: Number(periodId),
+                transactionDate: $('#divDate').val() || null,
+                amount: $('#divAmount').val() !== '' ? Number($('#divAmount').val()) : null,
+                creditAccountId: Number($('#divCredit').val()) || null,
+                summary: $('#divSummary').val() || null
+            }
+        }).then(function (d) {
+            bootstrap.Modal.getInstance(document.getElementById('yeDividendModal')).hide();
+            GL.notifyOk(SES.i18n.t('gl.ye.dividendDraftCreated', [d.id]));
             loadChecklist();
         }).fail(GL.notifyError);
     });

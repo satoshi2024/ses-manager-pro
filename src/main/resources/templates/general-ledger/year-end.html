@@ -51,6 +51,7 @@
                 <button type="button" class="btn btn-sm btn-outline-dark" id="btnOpenAccrualModal" th:text="#{gl.ye.addAccrual}">未払費用・未請求売上の下書き</button>
                 <button type="button" class="btn btn-sm btn-outline-info" id="btnOpenTaxSettleModal" th:text="#{gl.ye.taxSettlement}">消費税の精算下書き</button>
                 <button type="button" class="btn btn-sm btn-outline-warning" id="btnOpenIncomeTaxModal" th:text="#{gl.ye.incomeTax}">法人税等の下書き</button>
+                <button type="button" class="btn btn-sm btn-outline-success" id="btnOpenDividendModal" th:text="#{gl.ye.dividend}">剰余金の配当の下書き</button>
             </div>
             <div class="small text-muted mb-1 fw-bold" th:text="#{gl.ye.unbilledTitle}">期末までに計上日を迎えた未送付請求書（未請求売上候補）</div>
             <div id="yeUnbilledBox" class="small text-muted">—</div>
@@ -246,6 +247,26 @@
                 <div class="modal-footer">
                     <button type="button" class="btn btn-secondary btn-sm" data-bs-dismiss="modal" th:text="#{common.cancel}">キャンセル</button>
                     <button type="button" class="btn btn-primary btn-sm" id="btnSaveIncomeTax" th:text="#{gl.ye.createDraft}">下書き作成</button>
+                </div>
+            </div>
+        </div>
+    </div>
+
+    <!-- 剰余金の配当モーダル -->
+    <div class="modal fade" id="yeDividendModal" tabindex="-1" aria-hidden="true">
+        <div class="modal-dialog modal-dialog-scrollable">
+            <div class="modal-content">
+                <div class="modal-header"><h5 class="modal-title" th:text="#{gl.ye.dividend}">剰余金の配当の下書き</h5><button type="button" class="btn-close" data-bs-dismiss="modal" aria-label="閉じる" th:aria-label="#{common.close}"></button></div>
+                <div class="modal-body">
+                    <p class="small text-muted" th:text="#{gl.ye.dividendHint}">ここから作って確定した仕訳だけが、株主資本等変動計算書の「剰余金の配当」に出ます。源泉所得税や利益準備金の行は、下書きの画面で足してください。</p>
+                    <div class="mb-2"><label for="divDate" class="form-label small" th:text="#{gl.ye.dividendDate}">配当の日</label><input type="date" class="form-control form-control-sm" id="divDate"></div>
+                    <div class="mb-2"><label for="divAmount" class="form-label small" th:text="#{gl.ye.dividendAmount}">配当の総額（円）</label><input type="number" class="form-control form-control-sm" id="divAmount" min="1" step="1"></div>
+                    <div class="mb-2"><label for="divCredit" class="form-label small" th:text="#{gl.ye.dividendCredit}">相手科目（未払金・普通預金など）</label><select class="form-select form-select-sm" id="divCredit"></select></div>
+                    <div class="mb-2"><label for="divSummary" class="form-label small" th:text="#{gl.ye.summary}">摘要</label><input type="text" class="form-control form-control-sm" id="divSummary" maxlength="500"></div>
+                </div>
+                <div class="modal-footer">
+                    <button type="button" class="btn btn-secondary btn-sm" data-bs-dismiss="modal" th:text="#{common.cancel}">キャンセル</button>
+                    <button type="button" class="btn btn-primary btn-sm" id="btnSaveDividend" th:text="#{gl.ye.createDraft}">下書き作成</button>
                 </div>
             </div>
         </div>

@@ -557,6 +557,38 @@ public class GlYearEndServiceImpl implements GlYearEndService, GlCarryForwardReo
     }
 
     @Override
+    @Transactional(rollbackFor = Exception.class, isolation = org.springframework.transaction.annotation.Isolation.READ_COMMITTED)
+    public DraftView createDividendDraft(com.ses.dto.gl.GlYearEndDtos.DividendDraftRequest req) {
+        String tenantId = scopeService.requireTenantId();
+        Long entityId = scopeService.requireLegalEntityAccess(req.getLegalEntityId());
+        GlPeriod period = lockPeriod(tenantId, entityId, req.getPeriodId());
+        assertNotFinalized(period);
+        // 配当は期の中に何度あってもよい（中間配当など）ため、件数では断らない
+        if (!GlTaxCalculator.isPositiveWholeYen(req.getAmount())) {
+            throw BusinessException.of(400, "error.gl.entry.amountMustBePositiveYen");
+        }
+        if (req.getTransactionDate().isBefore(period.getStartDate()) || req.getTransactionDate().isAfter(period.getEndDate())) {
+            throw BusinessException.of(400, "error.gl.yearEnd.dividendDateOutOfPeriod");
+        }
+        GlAccount credit = requireAccount(tenantId, entityId, req.getCreditAccountId());
+        if (!"ASSET".equals(credit.getCategory()) && !"LIABILITY".equals(credit.getCategory())) {
+            throw BusinessException.of(400, "error.gl.yearEnd.dividendAccountInvalid");
+        }
+        BigDecimal amt = req.getAmount().setScale(0, RoundingMode.UNNECESSARY);
+        DraftSaveRequest dr = new DraftSaveRequest();
+        dr.setLegalEntityId(entityId);
+        dr.setTransactionDate(req.getTransactionDate());
+        dr.setEntryType("NORMAL");
+        dr.setSummary(req.getSummary() == null || req.getSummary().isBlank()
+                ? "剰余金の配当（" + period.getName() + "）" : req.getSummary().trim());
+        dr.setLines(List.of(
+                line("DEBIT", reqByCode(accountsByCode(tenantId, entityId), GlDefaultAccounts.CODE_RETAINED_EARNINGS).getId(),
+                        amt, null, "OUT_OF_SCOPE", "剰余金の配当"),
+                line("CREDIT", credit.getId(), amt, null, "OUT_OF_SCOPE", "剰余金の配当")));
+        return entryService.createDraftWithSource(dr, GlEntryService.SRC_DIVIDEND, period.getId(), "DIVIDEND");
+    }
+
+    @Override
     public StatementsBundleView previewStatements(Long legalEntityId, Long periodId) {
         String tenantId = scopeService.requireTenantId();
         Long entityId = scopeService.requireLegalEntityAccess(legalEntityId);
@@ -1276,6 +1308,12 @@ public class GlYearEndServiceImpl implements GlYearEndService, GlCarryForwardReo
                 equityRaw.add(stmtLine(reAcct, BigDecimal.ZERO, BigDecimal.ZERO, BigDecimal.ZERO, false));
             }
         }
+        // 配当の額は、専用の下書きから計上した仕訳だけで決める。3130 の減少だけでは、準備金への振替などと区別できない（#1611）
+        Map<Long, BigDecimal> dividendByAccount = bookMapper.sumNetCreditBySourceType(tenantId, entityId,
+                        GlEntryService.SRC_DIVIDEND, period.getStartDate(), period.getEndDate()).stream()
+                .collect(Collectors.toMap(r -> asLong(col(r, "accountId")), r -> asBd(col(r, "netCredit"))));
+        Map<String, BigDecimal> dividendByCode = accounts.stream().filter(a -> dividendByAccount.containsKey(a.getId()))
+                .collect(Collectors.toMap(GlAccount::getCode, a -> dividendByAccount.get(a.getId()), BigDecimal::add));
         for (StatementLine er : equityRaw) {
             String code = er.getAccountCode();
             BigDecimal open = er.getOpeningBalance();
@@ -1285,9 +1323,11 @@ public class GlYearEndServiceImpl implements GlYearEndService, GlCarryForwardReo
                 open = open.add(priorUnclosedPlNetCredit);
                 netIncCol = pl.getNetIncome();
             }
-            BigDecimal issuedCol = ("3110".equals(code) || "3120".equals(code)) && periodDelta.signum() > 0 ? periodDelta : BigDecimal.ZERO;
-            BigDecimal otherCol = periodDelta.subtract(issuedCol);
-            BigDecimal endVal = open.add(issuedCol).add(netIncCol).add(otherCol);
+            BigDecimal dividendCol = dividendByCode.getOrDefault(code, BigDecimal.ZERO);
+            BigDecimal rest = periodDelta.subtract(dividendCol);
+            BigDecimal issuedCol = ("3110".equals(code) || "3120".equals(code)) && rest.signum() > 0 ? rest : BigDecimal.ZERO;
+            BigDecimal otherCol = rest.subtract(issuedCol);
+            BigDecimal endVal = open.add(issuedCol).add(dividendCol).add(netIncCol).add(otherCol);
 
             if (open.signum() == 0 && periodDelta.signum() == 0 && netIncCol.signum() == 0
                     && !GlDefaultAccounts.CODE_RETAINED_EARNINGS.equals(code)) {
@@ -1296,7 +1336,7 @@ public class GlYearEndServiceImpl implements GlYearEndService, GlCarryForwardReo
             eqCols.add(eqCol(code, er.getAccountName()));
             eqOpening.put(code, open);
             eqIssued.put(code, issuedCol);
-            eqDividend.put(code, BigDecimal.ZERO);
+            eqDividend.put(code, dividendCol);
             eqNetInc.put(code, netIncCol);
             eqOther.put(code, otherCol);
             eqEnding.put(code, endVal);
@@ -1788,11 +1828,12 @@ public class GlYearEndServiceImpl implements GlYearEndService, GlCarryForwardReo
                 .collect(Collectors.toMap(GlAccount::getCode, a -> a, (a, b) -> a));
     }
 
-    private void requireAccount(String tenantId, Long entityId, Long accountId) {
+    private GlAccount requireAccount(String tenantId, Long entityId, Long accountId) {
         GlAccount a = accountMapper.selectById(accountId);
         if (a == null || !Objects.equals(tenantId, a.getTenantId()) || !Objects.equals(entityId, a.getLegalEntityId())) {
             throw BusinessException.of(404, "error.gl.account.notFound");
         }
+        return a;
     }
 
     private static GlAccount reqByCode(Map<String, GlAccount> byCode, String code) {

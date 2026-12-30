@@ -291,6 +291,67 @@ class GlYearEndClosingH2IntegrationTest {
     }
 
     @Test
+    void 配当の仕訳は剰余金の配当の行に出てほかの減少はその他増減に出る() {
+        Long entity = 9422L;
+        GlPeriod[] periods = setupEntity(entity, "架空配当社", "EXCLUSIVE", "COST_OF_SALES",
+                LocalDate.of(2026, 4, 1), LocalDate.of(2027, 3, 31),
+                LocalDate.of(2027, 4, 1), LocalDate.of(2028, 3, 31));
+        GlPeriod p = periods[0];
+        Map<String, AccountView> a = acctMap(entity);
+        post(entity, a, LocalDate.of(2026, 4, 1), "OPENING", "期首",
+                List.of(ln(a, "DEBIT", "1120", "1000000", null, null), ln(a, "CREDIT", "3130", "1000000", null, null)));
+        post(entity, a, LocalDate.of(2026, 5, 1), "NORMAL", "売上",
+                List.of(ln(a, "DEBIT", "1120", "300000", null, null), ln(a, "CREDIT", "4110", "300000", "OUT_OF_SCOPE", null)));
+        // 資本準備金への振替は配当ではない
+        post(entity, a, LocalDate.of(2026, 6, 1), "NORMAL", "準備金への振替",
+                List.of(ln(a, "DEBIT", "3130", "50000", null, null), ln(a, "CREDIT", "3120", "50000", null, null)));
+
+        com.ses.dto.gl.GlYearEndDtos.DividendDraftRequest req = new com.ses.dto.gl.GlYearEndDtos.DividendDraftRequest();
+        req.setLegalEntityId(entity);
+        req.setPeriodId(p.getId());
+        req.setTransactionDate(LocalDate.of(2026, 6, 25));
+        req.setAmount(new BigDecimal("200000"));
+        req.setCreditAccountId(a.get("2160").getId());
+        EntryView dividend = entryService.postDraft(yearEndService.createDividendDraft(req).getId());
+
+        StatementsBundleView b = yearEndService.previewStatements(entity, p.getId());
+        assertThat(b.getValidation().isAllValid()).isTrue();
+        assertThat(equity(b, "剰余金の配当")).isEqualByComparingTo("-200000");
+        assertThat(equity(b, "当期純利益")).isEqualByComparingTo("300000");
+        // 会計期間の初日の開始仕訳 1,000,000 は、従来どおり期中の増減として「その他増減」に入る
+        assertThat(equity(b, "その他増減")).isEqualByComparingTo("950000");
+        assertThat(equity(b, "当期末残高")).isEqualByComparingTo("1050000");
+
+        // 訂正はできず、取り消すと0に戻る
+        com.ses.dto.gl.GlJournalDtos.CorrectRequest correct = new com.ses.dto.gl.GlJournalDtos.CorrectRequest();
+        correct.setReason("訂正");
+        correct.setCorrectedDate(LocalDate.of(2026, 6, 25));
+        correct.setCorrectedSummary("訂正");
+        correct.setCorrectedLines(List.of(ln(a, "DEBIT", "3130", "1", null, null), ln(a, "CREDIT", "2160", "1", null, null)));
+        assertThatThrownBy(() -> entryService.correctEntry(dividend.getId(), correct))
+                .hasMessageContaining("yearEndEntryReverseOnly");
+        com.ses.dto.gl.GlJournalDtos.ReverseRequest reverse = new com.ses.dto.gl.GlJournalDtos.ReverseRequest();
+        reverse.setReason("架空の取消");
+        entryService.reverseEntry(dividend.getId(), reverse);
+        StatementsBundleView after = yearEndService.previewStatements(entity, p.getId());
+        assertThat(equity(after, "剰余金の配当")).isEqualByComparingTo("0");
+        assertThat(equity(after, "その他増減")).isEqualByComparingTo("950000");
+        assertThat(after.getValidation().isAllValid()).isTrue();
+
+        // 期の外の日付・損益の科目は断る
+        req.setTransactionDate(LocalDate.of(2027, 4, 1));
+        assertThatThrownBy(() -> yearEndService.createDividendDraft(req)).hasMessageContaining("dividendDateOutOfPeriod");
+        req.setTransactionDate(LocalDate.of(2026, 6, 25));
+        req.setCreditAccountId(a.get("4110").getId());
+        assertThatThrownBy(() -> yearEndService.createDividendDraft(req)).hasMessageContaining("dividendAccountInvalid");
+    }
+
+    private static BigDecimal equity(StatementsBundleView b, String label) {
+        return b.getEquityChanges().getRows().stream().filter(r -> label.equals(r.getLabel())).findFirst().orElseThrow()
+                .getValues().get("3130");
+    }
+
+    @Test
     void 赤字期とゼロ利益期の繰越利益剰余金向きおよび税込経理精算が正しい() {
         // 1. 赤字期（売上100,000 - 給与250,000 = -150,000）
         GlPeriod pLoss = setupEntity(ENTITY_LOSS, "架空赤字社", "EXCLUSIVE", "COST_OF_SALES",

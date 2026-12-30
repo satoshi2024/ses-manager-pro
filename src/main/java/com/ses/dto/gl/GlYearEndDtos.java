@@ -99,6 +99,23 @@ public final class GlYearEndDtos {
         private String summary;
     }
 
+    /** 剰余金の配当の下書き。相手科目は未払金・普通預金など（純資産・損益の科目は不可）。 */
+    @Data
+    public static class DividendDraftRequest {
+        @NotNull(message = "error.gl.validation.legalEntityRequired")
+        private Long legalEntityId;
+        @NotNull(message = "error.gl.validation.periodRequired")
+        private Long periodId;
+        @NotNull(message = "error.gl.validation.dateRequired")
+        private LocalDate transactionDate;
+        @NotNull(message = "error.gl.validation.amountRequired")
+        private BigDecimal amount;
+        @NotNull(message = "error.gl.validation.accountRequired")
+        private Long creditAccountId;
+        @Size(max = 500, message = "error.gl.validation.summaryTooLong")
+        private String summary;
+    }
+
     @Data
     public static class StatementLine {
         private String accountCode;
