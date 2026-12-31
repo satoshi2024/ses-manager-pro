@@ -142,6 +142,7 @@ function isProposalStatusTransitionAllowed(oldStatus, newStatus) {
 
 /** 編集モーダルで開いている提案の現在のステータス（保存時に変更有無を比べる）。 */
 let proposalModalOriginalStatus = null;
+let proposalModalVersion = null; // 編集画面を開いた時の版（#1696）
 
 /**
  * 編集モーダルのステータス候補を「現在値＋遷移可能な先」だけにする（#1239）。
@@ -630,6 +631,7 @@ function viewProposalDetail(id) {
             if (res.code === 200 && res.data) {
                 const p = res.data;
                 $('#prop-id').val(p.id); // Hidden input for edit mode
+                proposalModalVersion = p.version;
                 ensureCurrentOption($('#prop-engineerId'), p.engineerId);
                 $('#prop-engineerId').val(p.engineerId);
                 ensureCurrentOption($('#prop-projectId'), p.projectId);
@@ -681,6 +683,8 @@ function saveProposal() {
         aiMatchScore: $('#prop-aiMatchScore').val() ? parseFloat($('#prop-aiMatchScore').val()) : null
         ,sourceOpportunityId: $('#prop-sourceOpportunityId').val() ? Number($('#prop-sourceOpportunityId').val()) : null
     };
+    // 編集時は開いた時の版を送る。古ければ409で入力はモーダルに残る（#1696）。
+    if (id) data.version = proposalModalVersion;
 
     const method = id ? 'PUT' : 'POST';
     const url = id ? `/api/proposals/${id}` : '/api/proposals';
@@ -785,6 +789,7 @@ function finishProposalSave(method) {
     $('#proposal-form')[0].reset();
     $('#prop-id').val(''); // clear id
     proposalModalOriginalStatus = null;
+    proposalModalVersion = null;
     loadKanbanData(); // Refresh board
 }
 

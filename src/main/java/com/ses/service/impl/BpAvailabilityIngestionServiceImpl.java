@@ -82,6 +82,9 @@ public class BpAvailabilityIngestionServiceImpl
             legalEntityContextService.assertSame(currentLegalEntityId, entity.getLegalEntityId());
         }
         entity.setLegalEntityId(currentLegalEntityId);
+        if (entity.getVersion() == null) {
+            entity.setVersion(0);
+        }
         return super.save(entity);
     }
 
@@ -97,6 +100,9 @@ public class BpAvailabilityIngestionServiceImpl
             legalEntityContextService.assertSame(current.getLegalEntityId(), entity.getLegalEntityId());
         }
         entity.setLegalEntityId(current.getLegalEntityId());
+        if (entity.getVersion() == null) {
+            entity.setVersion(current.getVersion() == null ? 0 : current.getVersion());
+        }
         return super.updateById(entity);
     }
 
@@ -320,6 +326,7 @@ public class BpAvailabilityIngestionServiceImpl
         sibling.setFileExt("PASTE");
         sibling.setExtractedText(segment);
         sibling.setCreatedBy(job.getCreatedBy());
+        sibling.setVersion(0);
         try {
             ParsedBpAvailabilityDto parsed = parseSegment(segment, index, total);
             sibling.setStatus(STATUS_REVIEW);
@@ -379,12 +386,21 @@ public class BpAvailabilityIngestionServiceImpl
         if (dto == null) {
             throw BusinessException.of("error.bpAvailability.nameRequired");
         }
+        // 画面が開いた時の version が必須（#1694）。古い画面からの保存や、
+        // 確定・却下の後に届いた保存は 0 件となり、成功扱いにしない。
+        if (dto.getVersion() == null) {
+            throw BusinessException.of(409, "error.common.optimisticLock");
+        }
+        String parsedJson;
         try {
-            String parsedJson = objectMapper.writeValueAsString(dto);
-            baseMapper.updateReviewForTenant(id, requireTenant(), parsedJson, dto.getReviewNote());
+            parsedJson = objectMapper.writeValueAsString(dto);
         } catch (Exception e) {
             log.error("レビュー保存に失敗しました: jobId={}", id, e);
             throw BusinessException.of("error.systemError");
+        }
+        if (baseMapper.updateReviewForTenant(id, requireTenant(), parsedJson, dto.getReviewNote(),
+                dto.getVersion()) != 1) {
+            throw BusinessException.of(409, "error.common.optimisticLock");
         }
     }
 
@@ -403,6 +419,11 @@ public class BpAvailabilityIngestionServiceImpl
 
         if (dto == null || dto.getInitialName() == null || dto.getInitialName().isBlank()) {
             throw BusinessException.of("error.bpAvailability.nameRequired");
+        }
+        // 古い画面からの確定で先の人の一時保存を消さない（#1694）。
+        if (dto.getVersion() == null
+                || !dto.getVersion().equals(job.getVersion() == null ? 0 : job.getVersion())) {
+            throw BusinessException.of(409, "error.common.optimisticLock");
         }
         if (dto.getBpCompany() != null && !dto.getBpCompany().isBlank() && dto.getBpCompanyId() == null) {
             throw BusinessException.of(400, "error.bpAvailability.bpCompanyRequired");
@@ -450,7 +471,8 @@ public class BpAvailabilityIngestionServiceImpl
         bpAvailabilityService.save(availability);
         Long availabilityId = availability.getId();
 
-        int updated = baseMapper.confirmForTenant(id, requireTenant(), availabilityId, dto.getReviewNote());
+        int updated = baseMapper.confirmForTenant(id, requireTenant(), availabilityId, dto.getReviewNote(),
+                dto.getVersion());
         if (updated == 0) {
             throw BusinessException.of(409, "error.projectIngestion.alreadyConfirmed");
         }

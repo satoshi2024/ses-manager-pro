@@ -76,7 +76,7 @@ public class TaskApiControllerTest {
         updatedTask.setAssigneeUserId(2L);
         updatedTask.setDueDate(LocalDate.of(2026, 8, 10));
 
-        given(taskService.updateTaskDetails(eq(1L), nullable(String.class), nullable(String.class), eq(2L), nullable(LocalDate.class), nullable(Boolean.class), nullable(String.class), eq(1L)))
+        given(taskService.updateTaskDetails(eq(1L), nullable(String.class), nullable(String.class), eq(2L), nullable(LocalDate.class), nullable(Boolean.class), nullable(String.class), nullable(Integer.class), eq(1L)))
                 .willReturn(updatedTask);
 
         mockMvc.perform(put("/api/tasks/1/details")
@@ -97,7 +97,7 @@ public class TaskApiControllerTest {
         updatedTask.setAssigneeUserId(1L);
         updatedTask.setDueDate(LocalDate.of(2026, 8, 15));
 
-        given(taskService.updateTaskDetails(eq(1L), nullable(String.class), nullable(String.class), nullable(Long.class), eq(LocalDate.of(2026, 8, 15)), nullable(Boolean.class), nullable(String.class), eq(1L)))
+        given(taskService.updateTaskDetails(eq(1L), nullable(String.class), nullable(String.class), nullable(Long.class), eq(LocalDate.of(2026, 8, 15)), nullable(Boolean.class), nullable(String.class), nullable(Integer.class), eq(1L)))
                 .willReturn(updatedTask);
 
         mockMvc.perform(put("/api/tasks/1/details")
@@ -118,7 +118,7 @@ public class TaskApiControllerTest {
         updatedTask.setAssigneeUserId(1L);
         updatedTask.setDueDate(null);
 
-        given(taskService.updateTaskDetails(eq(1L), nullable(String.class), nullable(String.class), nullable(Long.class), nullable(LocalDate.class), eq(true), nullable(String.class), eq(1L)))
+        given(taskService.updateTaskDetails(eq(1L), nullable(String.class), nullable(String.class), nullable(Long.class), nullable(LocalDate.class), eq(true), nullable(String.class), nullable(Integer.class), eq(1L)))
                 .willReturn(updatedTask);
 
         mockMvc.perform(put("/api/tasks/1/details")
@@ -133,7 +133,7 @@ public class TaskApiControllerTest {
     @Test
     @WithMockUser(username = "2", roles = {"営業"})
     void testUpdateDetails_otherUserTask_notFound() throws Exception {
-        given(taskService.updateTaskDetails(eq(999L), nullable(String.class), nullable(String.class), nullable(Long.class), nullable(LocalDate.class), nullable(Boolean.class), nullable(String.class), eq(2L)))
+        given(taskService.updateTaskDetails(eq(999L), nullable(String.class), nullable(String.class), nullable(Long.class), nullable(LocalDate.class), nullable(Boolean.class), nullable(String.class), nullable(Integer.class), eq(2L)))
                 .willThrow(new com.ses.common.exception.BusinessException(404, "タスクが見つかりません"));
 
         mockMvc.perform(put("/api/tasks/999/details")
@@ -152,7 +152,7 @@ public class TaskApiControllerTest {
         updatedTask.setTitle("QA3-タスク変更後");
         updatedTask.setDescription("QA3説明変更後");
         given(taskService.updateTaskDetails(eq(1L), eq("QA3-タスク変更後"), eq("QA3説明変更後"),
-                nullable(Long.class), nullable(LocalDate.class), nullable(Boolean.class), nullable(String.class), eq(1L)))
+                nullable(Long.class), nullable(LocalDate.class), nullable(Boolean.class), nullable(String.class), nullable(Integer.class), eq(1L)))
                 .willReturn(updatedTask);
         mockMvc.perform(put("/api/tasks/1/details")
                         .with(csrf())

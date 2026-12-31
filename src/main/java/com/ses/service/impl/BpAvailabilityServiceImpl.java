@@ -63,6 +63,9 @@ public class BpAvailabilityServiceImpl extends ServiceImpl<BpAvailabilityMapper,
             throw BusinessException.of(403, "error.tenant.mismatch");
         }
         entity.setTenantId(tenantId);
+        if (entity.getVersion() == null) {
+            entity.setVersion(0);
+        }
         if (legalEntityContextService != null) {
             entity.setLegalEntityId(legalEntityContextService.requireCurrentLegalEntityId());
         }
@@ -85,6 +88,7 @@ public class BpAvailabilityServiceImpl extends ServiceImpl<BpAvailabilityMapper,
     }
 
     @Override
+    @Transactional(rollbackFor = Exception.class)
     public boolean updateForCurrentTenant(Long id, BpAvailability availability) {
         String tenantId = requireTenant();
         if (availability == null) {
@@ -108,6 +112,11 @@ public class BpAvailabilityServiceImpl extends ServiceImpl<BpAvailabilityMapper,
                 legalEntityContextService.assertSame(
                         existing.getLegalEntityId(), availability.getLegalEntityId());
             }
+        }
+        // 編集画面が開いた時の version が必須（#1690）。無い保存は古い画面・
+        // 旧クライアントとして 409 にし、先の人の編集・要員化を消さない。
+        if (availability.getVersion() == null) {
+            throw BusinessException.of(409, "error.common.optimisticLock");
         }
         // promotedEngineerId は promote 専用。汎用PUTで付け替え・新規設定はできない
         // （編集画面はこの項目を送らない。同一値の再送だけは冪等として許す）。
@@ -174,7 +183,15 @@ public class BpAvailabilityServiceImpl extends ServiceImpl<BpAvailabilityMapper,
             }
         }
         existing.setTenantId(tenantId);
-        return baseMapper.updateByIdForTenant(id, tenantId, existing) > 0;
+        // version CAS（#1690）: 読取後に編集・要員化が入っていれば 0 件で 409。
+        // promoted_engineer_id は SQL 側でも書かないため、要員化とのつながりは消えない。
+        if (baseMapper.updateByIdForTenant(id, tenantId, existing, availability.getVersion()) == 0) {
+            if (baseMapper.selectByIdForTenant(id, tenantId) == null) {
+                return false;
+            }
+            throw BusinessException.of(409, "error.common.optimisticLock");
+        }
+        return true;
     }
 
     @Override
@@ -197,6 +214,9 @@ public class BpAvailabilityServiceImpl extends ServiceImpl<BpAvailabilityMapper,
             legalEntityContextService.assertSame(existing.getLegalEntityId(), entity.getLegalEntityId());
         }
         entity.setLegalEntityId(existing.getLegalEntityId());
+        if (entity.getVersion() == null) {
+            entity.setVersion(existing.getVersion() == null ? 0 : existing.getVersion());
+        }
         return super.updateById(entity);
     }
 
@@ -204,7 +224,9 @@ public class BpAvailabilityServiceImpl extends ServiceImpl<BpAvailabilityMapper,
     @Transactional(rollbackFor = Exception.class)
     public Engineer promoteToEngineer(Long id) {
         String tenantId = requireTenant();
-        BpAvailability availability = baseMapper.selectByIdForTenant(id, tenantId);
+        // 行ロックしてから要員を作る（#1690）。並行する編集・要員化は commit まで
+        // 待たされ、二重の要員化と編集の巻き戻しを防ぐ。
+        BpAvailability availability = baseMapper.selectByIdForUpdateForTenant(id, tenantId);
         if (availability == null) {
             throw BusinessException.of(404, "error.bpAvailability.notFound");
         }
@@ -305,8 +327,10 @@ public class BpAvailabilityServiceImpl extends ServiceImpl<BpAvailabilityMapper,
         
         availability.setPromotedEngineerId(engineer.getId());
         availability.setStatus("要員化済");
-        if (baseMapper.updateByIdForTenant(id, tenantId, availability) == 0) {
-            throw BusinessException.of(404, "error.bpAvailability.notFound");
+        // 必要な列だけを promoted_engineer_id IS NULL 条件で書く（#1690）。
+        // 0 件なら別の要員化が先行しているため、作成した要員ごと巻き戻す。
+        if (baseMapper.promoteForTenant(id, tenantId, engineer.getId(), availability.getRemarks()) == 0) {
+            throw BusinessException.of(409, "error.bpAvailability.alreadyPromoted");
         }
 
         return engineer;
@@ -329,7 +353,8 @@ public class BpAvailabilityServiceImpl extends ServiceImpl<BpAvailabilityMapper,
                    .eq(BpAvailability::getStatus, "提案可能")
                    .isNotNull(BpAvailability::getLegalEntityId)
                    .lt(BpAvailability::getUpdatedAt, threshold)
-                   .set(BpAvailability::getStatus, "失効");
+                   .set(BpAvailability::getStatus, "失効")
+                   .setSql("version = version + 1");
             this.update(wrapper);
         });
     }
@@ -355,6 +380,7 @@ public class BpAvailabilityServiceImpl extends ServiceImpl<BpAvailabilityMapper,
                 .eq(BpAvailability::getTenantId, tenantId)
                 .eq(BpAvailability::getStatus, com.ses.service.portal.impl.PortalBpServiceImpl.AVAILABILITY_PENDING)
                 .set(BpAvailability::getStatus, next)
+                .setSql("version = version + 1")
                 .set(comment != null && !comment.isBlank(), BpAvailability::getRemarks, comment == null ? null : comment.trim()));
         if (!updated) {
             BpAvailability existing = baseMapper.selectByIdForTenant(id, tenantId);

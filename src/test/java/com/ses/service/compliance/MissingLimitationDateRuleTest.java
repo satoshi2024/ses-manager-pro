@@ -1,5 +1,6 @@
 package com.ses.service.compliance;
 
+import com.baomidou.mybatisplus.core.conditions.update.LambdaUpdateWrapper;
 import com.ses.dto.compliance.ComplianceFinding;
 import com.ses.dto.compliance.LimitationAssessmentDto;
 import com.ses.entity.Contract;
@@ -25,7 +26,10 @@ import static org.assertj.core.api.Assertions.assertThat;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyString;
 import static org.mockito.ArgumentMatchers.eq;
+import static org.mockito.ArgumentMatchers.isNull;
 import static org.mockito.Mockito.lenient;
+import static org.mockito.Mockito.never;
+import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
 /**
@@ -48,6 +52,12 @@ class MissingLimitationDateRuleTest {
 
     @BeforeEach
     void setUp() {
+        // 条件付きupdateのLambdaUpdateWrapperは列名解決にTableInfoが要る。
+        // Spring contextが先に起動した実行順に依存しないよう、ここで初期化する。
+        com.baomidou.mybatisplus.core.metadata.TableInfoHelper.initTableInfo(
+                new org.apache.ibatis.builder.MapperBuilderAssistant(
+                        new com.baomidou.mybatisplus.core.MybatisConfiguration(), ""),
+                com.ses.entity.ComplianceFinding.class);
         LocaleContextHolder.setLocale(Locale.JAPANESE);
         lenient().when(systemConfigService.getString(anyString(), eq("true"))).thenReturn("true");
         lenient().when(messageSource.getMessage(anyString(), any(), anyString(), any())).thenReturn("msg");
@@ -124,10 +134,28 @@ class MissingLimitationDateRuleTest {
         lenient().when(findingMapper.selectList(any())).thenAnswer(invocation -> new ArrayList<>(stored));
         lenient().when(findingMapper.insert(any(com.ses.entity.ComplianceFinding.class)))
                 .thenAnswer(invocation -> {
-                    stored.add(invocation.getArgument(0));
+                    com.ses.entity.ComplianceFinding inserted = invocation.getArgument(0);
+                    inserted.setId(99L);
+                    stored.add(inserted);
                     return 1;
                 });
-        lenient().when(findingMapper.updateById(any(com.ses.entity.ComplianceFinding.class))).thenReturn(1);
+        // #1697: 更新は全列の書き戻し（updateById）ではなく、対象行・対象statusに限った
+        // 条件付きupdate。mockは書かれる列だけを保存行へ反映し、wrapperを後で確かめる。
+        List<LambdaUpdateWrapper<com.ses.entity.ComplianceFinding>> updates = new ArrayList<>();
+        lenient().when(findingMapper.update(isNull(), any())).thenAnswer(invocation -> {
+            LambdaUpdateWrapper<com.ses.entity.ComplianceFinding> wrapper = invocation.getArgument(1);
+            updates.add(wrapper);
+            String sqlSet = wrapper.getSqlSet();
+            if (sqlSet.startsWith("due_date=")) {
+                wrapper.getParamNameValuePairs().values().stream()
+                        .filter(LocalDate.class::isInstance).map(LocalDate.class::cast)
+                        .findFirst().ifPresent(stored.get(0)::setDueDate);
+            } else if (sqlSet.startsWith("status=")) {
+                assertThat(wrapper.getParamNameValuePairs().values()).contains("RESOLVED");
+                stored.get(0).setStatus("RESOLVED");
+            }
+            return 1;
+        });
         ComplianceFindingStore store = new ComplianceFindingStore(findingMapper);
 
         store.sync(2L, rule.evaluate(contract(), context(profile, assessment())));
@@ -141,11 +169,29 @@ class MissingLimitationDateRuleTest {
         store.sync(2L, rule.evaluate(contract(), context(profile, recalculated)));
         assertThat(stored).hasSize(1);
         assertThat(stored.get(0).getDueDate()).isEqualTo(LocalDate.parse("2029-06-01"));
+        // 期限だけを、版を進めて書く。statusは人の操作を残すため書かない。
+        assertThat(updates).hasSize(1);
+        assertThat(updates.get(0).getSqlSet())
+                .contains("due_date=", "updated_at=", "version = COALESCE(version, 0) + 1")
+                .doesNotContain("status=");
+        assertThat(updates.get(0).getSqlSegment()).contains("id =");
+        assertThat(updates.get(0).getParamNameValuePairs().values())
+                .contains(99L, LocalDate.parse("2029-06-01"));
 
         // 手入力を直して再実行すると解決済みになる
         profile.setOrganizationLimitationDate(LocalDate.parse("2029-06-01"));
         store.sync(2L, rule.evaluate(contract(), context(profile, recalculated)));
         assertThat(stored.get(0).getStatus()).isEqualTo("RESOLVED");
+        // 自動解消はOPEN/ACKNOWLEDGED/IN_PROGRESSの行だけを、版を進めてRESOLVEDにする。
+        assertThat(updates).hasSize(2);
+        assertThat(updates.get(1).getSqlSet())
+                .contains("status=", "resolution_note=", "updated_at=",
+                        "version = COALESCE(version, 0) + 1")
+                .doesNotContain("due_date=");
+        assertThat(updates.get(1).getSqlSegment()).contains("id =", "status IN");
+        assertThat(updates.get(1).getParamNameValuePairs().values())
+                .contains(99L, "RESOLVED", "OPEN", "ACKNOWLEDGED", "IN_PROGRESS");
+        verify(findingMapper, never()).updateById(any(com.ses.entity.ComplianceFinding.class));
     }
 
     @Test

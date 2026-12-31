@@ -2,6 +2,7 @@ package com.ses.entity;
 
 import com.baomidou.mybatisplus.annotation.TableField;
 import com.baomidou.mybatisplus.annotation.TableName;
+import com.baomidou.mybatisplus.annotation.Version;
 import com.ses.common.base.BaseEntity;
 import lombok.Data;
 import lombok.EqualsAndHashCode;
@@ -45,4 +46,8 @@ public class EmailTemplate extends BaseEntity {
 
     /** テンプレート種別: '提案','面接依頼','お礼','フォローアップ','請求督促','その他' */
     private String templateType;
+
+    /** 楽観ロック（#1696）。編集画面が開いた時の版を送り、古ければ409にする。 */
+    @Version
+    private Integer version;
 }

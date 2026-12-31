@@ -620,8 +620,9 @@ public class EngineerChangeRequestServiceImpl implements EngineerChangeRequestSe
             if (!(item instanceof Map<?, ?> m)) {
                 throw BusinessException.of(400, "error.changeRequest.invalidCareer");
             }
+            // #1692: 担当工程・OS・DB・フレームワークも申請内容に含める（含めないと承認で消える）。
             Set<Object> allowed = Set.of("periodFrom", "periodTo", "projectName", "clientIndustry", "role",
-                    "description", "techStack", "teamSize");
+                    "description", "techStack", "teamSize", "phases", "os", "db", "framework");
             if (!m.keySet().stream().allMatch(allowed::contains)) {
                 throw BusinessException.of(400, "error.changeRequest.invalidCareer");
             }
@@ -633,6 +634,10 @@ public class EngineerChangeRequestServiceImpl implements EngineerChangeRequestSe
             checkText(m, "role", 100);
             checkText(m, "description", 5000);
             checkText(m, "techStack", 500);
+            checkText(m, "phases", 200);
+            checkText(m, "os", 200);
+            checkText(m, "db", 200);
+            checkText(m, "framework", 200);
             LocalDate from = checkDate(m.get("periodFrom"));
             LocalDate to = checkDate(m.get("periodTo"));
             if (from != null && to != null && to.isBefore(from)) {

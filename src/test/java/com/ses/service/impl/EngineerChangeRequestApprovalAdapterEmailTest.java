@@ -25,7 +25,6 @@ import org.mockito.InOrder;
 import java.time.Clock;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
-import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.isNull;
@@ -37,7 +36,7 @@ import static org.mockito.Mockito.when;
 
 /**
  * U7（NF01細粒度epoch計画 §4.1・§11 F-7、W3-15）: 変更申請の承認でemailを反映するとき、連携ユーザー行をX lockしてから
- * email列だけを更新し、非lockで読んだ全列を {@code updateById} で書き戻さないことを固定する
+ * email列と版（version）だけを更新し、非lockで読んだ全列を {@code updateById} で書き戻さないことを固定する
  * （読取と書込みの間に管理者が確定した無効化・role変更を古い値で戻さない）。
  */
 class EngineerChangeRequestApprovalAdapterEmailTest {
@@ -93,7 +92,7 @@ class EngineerChangeRequestApprovalAdapterEmailTest {
     }
 
     @Test
-    void email反映は連携ユーザー行をlockしてemail列だけを更新し全列を書き戻さない() {
+    void email反映は連携ユーザー行をlockしてemailとversionだけを更新し全列を書き戻さない() {
         SysUser locked = new SysUser();
         locked.setId(USER_ID);
         locked.setStatus(0); // 承認確定の直前に管理者が無効化した状態
@@ -106,9 +105,14 @@ class EngineerChangeRequestApprovalAdapterEmailTest {
         ArgumentCaptor<UpdateWrapper<SysUser>> wrapper = ArgumentCaptor.forClass(UpdateWrapper.class);
         verify(sysUserMapper).update(isNull(), wrapper.capture());
         String sqlSet = wrapper.getValue().getSqlSet();
-        assertTrue(sqlSet.startsWith("email="), sqlSet);
-        assertFalse(sqlSet.contains(","), "email以外の列を書かないこと: " + sqlSet);
-        assertTrue(wrapper.getValue().getParamNameValuePairs().containsValue("new-address@example.com"));
+        // 書くのはemailと版の前進だけ（#1696: 管理者の編集画面が古い版で上書きしないよう版も進める）。
+        // status・roleなど認可列は書かない。
+        assertTrue(sqlSet.matches("email=#\\{[^}]+},version = version \\+ 1"),
+                "emailとversionの2列だけを書くこと: " + sqlSet);
+        assertTrue(wrapper.getValue().getSqlSegment().contains("id ="),
+                wrapper.getValue().getSqlSegment());
+        assertEquals(java.util.Set.of("new-address@example.com", USER_ID),
+                new java.util.HashSet<>(wrapper.getValue().getParamNameValuePairs().values()));
         verify(sysUserMapper, never()).updateById(any(SysUser.class));
 
         // 承認確定の申請行（呼出元が保持）→ 連携ユーザー行（rank 3）→ 要員行（rank 7）の順。

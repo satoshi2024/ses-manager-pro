@@ -190,6 +190,8 @@ function showNextStepAfterCreate(role, linked) {
 
 $(document).on('change', '#user-role', toggleUserEngineer);
 
+let editingUserVersion = null; // 編集画面を開いた時の版（#1696）
+
 function editUser(id) {
     $.ajax({
         url: '/api/users/' + id,
@@ -197,6 +199,7 @@ function editUser(id) {
         success: function(res) {
             if (res.code === 200 && res.data) {
                 const user = res.data;
+                editingUserVersion = user.version;
                 $('#user-id').val(user.id);
                 $('#user-username').val(user.username);
                 $('#user-realName').val(user.realName);
@@ -251,6 +254,7 @@ function saveUser() {
     }
     if (id) {
         data.id = parseInt(id);
+        data.version = editingUserVersion;
     }
     const role = data.role;
     const engineerId = !id && role === '要員' ? $('#user-engineer').val() : '';
@@ -556,6 +560,7 @@ const ROLE_MENU_LABEL_KEYS = {
 // 設定の一覧には出さない。割当ては保存のときにそのまま送り返す。
 const SCREENLESS_MENU_KEYS = ['digital-invoice'];
 let screenlessGrantedMenuIds = [];
+let expectedRoleMenuIds = null; // 画面を開いた時の許可一覧（#1696）
 
 function roleMenuLabel(menu) {
     const fallback = (menu.menuName || '').replace(/稼動/g, '稼働');
@@ -566,6 +571,10 @@ function roleMenuLabel(menu) {
 function renderRoleMenuCheckboxes(allowedKeys, unopenableKeys = []) {
     const container = $('#role-menu-checkboxes');
     container.empty();
+    // 開いた時の許可一覧（画面の無いメニューも含む）を控え、保存時に比べさせる（#1696）。
+    expectedRoleMenuIds = allMenus
+        .filter(menu => allowedKeys.includes(menu.menuKey))
+        .map(menu => menu.id);
 
     screenlessGrantedMenuIds = allMenus
         .filter(menu => SCREENLESS_MENU_KEYS.includes(menu.menuKey) && allowedKeys.includes(menu.menuKey))
@@ -601,17 +610,23 @@ function saveRoleMenus() {
         url: '/api/role-menus?role=' + encodeURIComponent(role),
         method: 'PUT',
         contentType: 'application/json',
-        data: JSON.stringify(menuIds),
+        data: JSON.stringify({ menuIds: menuIds, expectedMenuIds: expectedRoleMenuIds }),
         success: function(res) {
             if (res.code === 200) {
                 Toast.success(SES.i18n.t('user.msg.permissionSaveSuccess'));
+                // サーバが強制追加するメニュー（skill-tag等）を含めた現在一覧を
+                // 取り直して基準にする。送った一覧を基準にすると2回目が必ず409になる（#1696）。
+                loadRoleMenus();
             } else {
                 Toast.error(res.message || SES.i18n.t('common.msg.saveFail'));
             }
         },
         error: function(err) {
             console.error(err);
-            if (!err || !err.status) {
+            // 409でもチェック状態（入力）はそのまま残す（#1696）。
+            if (err && err.responseJSON && err.responseJSON.message) {
+                Toast.error(err.responseJSON.message);
+            } else if (!err || !err.status) {
                 Toast.error(SES.i18n.t('common.msg.networkError'));
             }
         }

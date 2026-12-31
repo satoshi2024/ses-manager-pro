@@ -156,19 +156,7 @@ public class TaskServiceImpl extends ServiceImpl<TaskMapper, Task> implements Ta
 
     @Override
     @Transactional(rollbackFor = Exception.class)
-    public Task updateTaskDetails(Long taskId, Long newAssigneeUserId, LocalDate newDueDate, String newPriority, Long operatorUserId) {
-        return updateTaskDetails(taskId, newAssigneeUserId, newDueDate, false, newPriority, operatorUserId);
-    }
-
-    @Override
-    @Transactional(rollbackFor = Exception.class)
-    public Task updateTaskDetails(Long taskId, Long newAssigneeUserId, LocalDate newDueDate, Boolean clearDueDate, String newPriority, Long operatorUserId) {
-        return updateTaskDetails(taskId, null, null, newAssigneeUserId, newDueDate, clearDueDate, newPriority, operatorUserId);
-    }
-
-    @Override
-    @Transactional(rollbackFor = Exception.class)
-    public Task updateTaskDetails(Long taskId, String newTitle, String newDescription, Long newAssigneeUserId, LocalDate newDueDate, Boolean clearDueDate, String newPriority, Long operatorUserId) {
+    public Task updateTaskDetails(Long taskId, String newTitle, String newDescription, Long newAssigneeUserId, LocalDate newDueDate, Boolean clearDueDate, String newPriority, Integer version, Long operatorUserId) {
         String tenantId = AccountingTenantContextHolder.requireTenantContext();
         Task task = getOne(new LambdaQueryWrapper<Task>()
                 .eq(Task::getId, taskId).eq(Task::getTenantId, tenantId));
@@ -176,6 +164,17 @@ public class TaskServiceImpl extends ServiceImpl<TaskMapper, Task> implements Ta
             throw BusinessException.of(404, "error.task.notFound", taskId);
         }
         assertTaskOwnerOrAdmin(task, operatorUserId);
+
+        // #1696: 直前に読んだ版ではなく、編集画面を開いた時の版で比べる。
+        // 未送信は400、古い版は409で先の人の変更を残す。
+        if (version == null || version < 0) {
+            throw BusinessException.of(400, "error.common.versionRequired");
+        }
+        if (!version.equals(task.getVersion())) {
+            throw BusinessException.of(409, "error.common.optimisticLock");
+        }
+        // 以降のupdateByIdはこの版でCASする（読取後の並行更新も409）。
+        task.setVersion(version);
 
         if (TERMINAL_STATUSES.contains(task.getStatus())) {
             throw BusinessException.of(400, "error.task.terminalUpdateForbidden");
@@ -375,6 +374,7 @@ public class TaskServiceImpl extends ServiceImpl<TaskMapper, Task> implements Ta
                     .createdAt(t.getCreatedAt())
                     .updatedAt(t.getUpdatedAt())
                     .overdue(isOverdue)
+                    .version(t.getVersion())
                     .build();
         }).collect(java.util.stream.Collectors.toList());
 

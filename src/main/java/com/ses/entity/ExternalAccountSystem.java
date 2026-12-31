@@ -1,6 +1,7 @@
 package com.ses.entity;
 
 import com.baomidou.mybatisplus.annotation.TableName;
+import com.baomidou.mybatisplus.annotation.Version;
 import com.ses.common.base.BaseEntity;
 import jakarta.validation.constraints.Size;
 import lombok.*;
@@ -48,4 +49,8 @@ public class ExternalAccountSystem extends BaseEntity {
     @jakarta.validation.constraints.Min(value = 0, message = "error.externalAccount.validation.isActiveInvalid")
     @jakarta.validation.constraints.Max(value = 1, message = "error.externalAccount.validation.isActiveInvalid")
     private Integer isActive = 1;
+
+    /** 楽観ロック（#1696）。編集画面が開いた時の版を送り、古ければ409にする。 */
+    @Version
+    private Integer version;
 }

@@ -3,6 +3,7 @@ package com.ses.entity;
 import com.baomidou.mybatisplus.annotation.FieldFill;
 import com.baomidou.mybatisplus.annotation.TableField;
 import com.baomidou.mybatisplus.annotation.TableName;
+import com.baomidou.mybatisplus.annotation.Version;
 import com.ses.common.base.BaseEntity;
 import lombok.Data;
 import lombok.EqualsAndHashCode;
@@ -28,6 +29,10 @@ public class BpAvailabilityIngestion extends BaseEntity {
     private String errorMessage;
     private Long convertedAvailabilityId;
     private String reviewNote;
+
+    /** 解析・レビュー・確定の状態CAS用バージョン（#1694）。全ての業務更新で +1 する。 */
+    @Version
+    private Integer version;
 
     /** 同一メール二重取込の検知用ハッシュ（#1447）。原文から逆算できないよう画面・APIには出さない。 */
     @com.fasterxml.jackson.annotation.JsonIgnore

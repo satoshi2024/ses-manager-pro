@@ -27,4 +27,14 @@ public interface SystemConfigService {
      * 複数キーを1トランザクションで更新する。
      */
     void updateAll(List<SystemConfig> configs);
+
+    /**
+     * 伏せ字項目の値のfingerprint（PR #1702 review 低2）。値そのものを画面へ出さず、
+     * 開いた時の値と現在のDB値が同じかだけを比べる。NULLと空文字は同じ「未設定」として扱う。
+     * 用途を固定した接頭辞を付けて、他のhashと混同しない。
+     */
+    static String maskedValueFingerprint(String value) {
+        return com.ses.common.util.SecurityHashUtil.sha256(
+                "system-config-masked-value:v1:" + (value == null ? "" : value));
+    }
 }

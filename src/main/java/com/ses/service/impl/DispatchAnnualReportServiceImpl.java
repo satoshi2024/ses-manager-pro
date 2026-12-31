@@ -1715,9 +1715,17 @@ public class DispatchAnnualReportServiceImpl implements DispatchAnnualReportServ
         submission.setNote(StringUtils.hasText(request.getNote())
                 ? request.getNote().trim() : null);
         if (submission.getId() == null) {
-            submissionMapper.insert(submission);
-        } else {
-            submissionMapper.updateById(submission);
+            try {
+                submissionMapper.insert(submission);
+            } catch (DuplicateKeyException e) {
+                // 同じ提出記録を並行して初めて記録したとき。保存されていないのに
+                // 成功と出さず、再読み込みを促す（#1697）。
+                throw BusinessException.of(409, "error.common.optimisticLock");
+            }
+        } else if (submissionMapper.updateById(submission) != 1) {
+            // 版違いで0件（#1697）。提出日・受付番号が保存されていないのに
+            // 成功と出さない。
+            throw BusinessException.of(409, "error.common.optimisticLock");
         }
         return deadlines(office, request.getFiscalYear()).stream()
                 .filter(d -> d.getReportKind().equals(request.getReportKind()))
@@ -2083,8 +2091,24 @@ public class DispatchAnnualReportServiceImpl implements DispatchAnnualReportServ
         if (customer == null) {
             throw BusinessException.of(404, "error.scope.notFound");
         }
-        customer.setRelatedDispatchClientFlag(related ? 1 : 0);
-        customerMapper.updateById(customer);
+        // 印の1列だけを書く（#1697）。全列の書き戻しでは顧客の並行編集と重なると
+        // 版違いで0件になり、印が保存されないまま成功と出る。版を条件にして
+        // 0件は409で断り、他列は並行編集の値を残す。
+        com.baomidou.mybatisplus.core.conditions.update.LambdaUpdateWrapper<Customer> wrapper =
+                new com.baomidou.mybatisplus.core.conditions.update.LambdaUpdateWrapper<Customer>()
+                        .eq(Customer::getTenantId, tenantId())
+                        .eq(Customer::getId, customer.getId())
+                        .set(Customer::getRelatedDispatchClientFlag, related ? 1 : 0)
+                        .set(Customer::getUpdatedAt, LocalDateTime.now(clock));
+        if (customer.getVersion() == null) {
+            wrapper.isNull(Customer::getVersion).set(Customer::getVersion, 1);
+        } else {
+            wrapper.eq(Customer::getVersion, customer.getVersion())
+                    .set(Customer::getVersion, customer.getVersion() + 1);
+        }
+        if (customerMapper.update(null, wrapper) != 1) {
+            throw BusinessException.of(409, "error.common.optimisticLock");
+        }
     }
 
     @Override

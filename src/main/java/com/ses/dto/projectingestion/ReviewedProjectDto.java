@@ -22,6 +22,9 @@ public class ReviewedProjectDto {
     /** レビューメモ */
     private String reviewNote;
 
+    /** レビュー画面を開いた時の取込ジョブ version（#1694）。古い画面からの保存・確定は 409。 */
+    private Integer version;
+
     @Data
     public static class ProjectPart {
         /** 確定先顧客。認証tenant内で再解決し、存在確認する。法人は推測せずレビュー担当が明示選択する。 */

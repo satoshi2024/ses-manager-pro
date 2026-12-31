@@ -50,11 +50,20 @@ public class RoleMenuApiController {
     }
 
     /**
-     * 指定ロールのメニュー許可を置き換える
+     * 指定ロールのメニュー許可を置き換える。
+     * {@code expectedMenuIds} は画面を開いた時の許可一覧（必須。#1696）。
+     * 旧形式（ID配列だけ）のbodyは版が無いため400になる。
      */
     @PutMapping
-    public ApiResult<Boolean> update(@RequestParam String role, @RequestBody List<Long> menuIds) {
-        roleMenuService.replaceMenus(role, menuIds);
+    public ApiResult<Boolean> update(@RequestParam String role, @RequestBody ReplaceMenusRequest request) {
+        if (request == null) {
+            throw com.ses.common.exception.BusinessException.of(400, "error.common.versionRequired");
+        }
+        roleMenuService.replaceMenus(role, request.menuIds(), request.expectedMenuIds());
         return ApiResult.success(true);
+    }
+
+    /** メニュー置換の入力。expectedMenuIds は編集の元の許可一覧。 */
+    public record ReplaceMenusRequest(List<Long> menuIds, List<Long> expectedMenuIds) {
     }
 }

@@ -111,6 +111,7 @@ class PasswordChangeSessionRevocationFailureTest {
         // 管理者の設定・無効化・削除
         SysUser update = new SysUser();
         update.setPassword(NEW_PASSWORD);
+        update.setVersion(0);
         assertThatThrownBy(() -> asOperator(() -> sysUserService.updateUser(TARGET_ID, update, operator)))
                 .isInstanceOf(type);
         assertThat(row()).as("管理者の設定").isEqualTo(before);

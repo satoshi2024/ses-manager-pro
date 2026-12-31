@@ -50,8 +50,22 @@ public class AssetAlertServiceImpl implements AssetAlertService {
 
         int alertCount = 0;
         for (AssetAssignment as : activeList) {
+            // 状態の1列だけを、まだACTIVEで期限を過ぎた行に限って書く（#1697）。
+            // 全列の書き戻しでは返却などの並行更新と重なると版違いで0件になり、
+            // 期限超過になっていないのに通知だけが出る。0件は通知しない。
+            int updated = assetAssignmentMapper.update(null,
+                    new com.baomidou.mybatisplus.core.conditions.update.LambdaUpdateWrapper<AssetAssignment>()
+                            .eq(AssetAssignment::getId, as.getId())
+                            .eq(AssetAssignment::getStatus, "ACTIVE")
+                            .isNotNull(AssetAssignment::getExpectedReturnDate)
+                            .lt(AssetAssignment::getExpectedReturnDate, today)
+                            .set(AssetAssignment::getStatus, "OVERDUE")
+                            .set(AssetAssignment::getUpdatedAt, java.time.LocalDateTime.now())
+                            .setSql("version = COALESCE(version, 0) + 1"));
+            if (updated != 1) {
+                continue;
+            }
             as.setStatus("OVERDUE");
-            assetAssignmentMapper.updateById(as);
 
             Asset asset = assetMapper.selectById(as.getAssetId());
             String dedupeKey = "asset:overdue:" + as.getId() + ":" + today;

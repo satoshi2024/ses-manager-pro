@@ -1328,6 +1328,7 @@ function dispatchDigitalInvoice(invoiceId) {
 
 // ===== #824 請求書編集（未送付のみ: 件名・備考・手入力行）と返還請求書 =====
 let invoiceEditId = null;
+let invoiceEditVersion = null; // 編集画面を開いた時の版（#1696）
 
 function invoiceTaxCategoryLabel(category) {
     if (category === '8R') return SES.i18n.t('invoice.print.taxReduced', '8%（軽減）');
@@ -1378,6 +1379,7 @@ function invoiceItemMeta(item) {
 }
 
 function renderInvoiceEdit(data) {
+    invoiceEditVersion = data.version;
     document.getElementById('invoiceEditNo').textContent = data.invoiceNo || '';
     document.getElementById('invoiceEditSubject').value = data.subject || '';
     document.getElementById('invoiceEditRemarks').value = data.remarks || '';
@@ -1473,8 +1475,11 @@ document.addEventListener('DOMContentLoaded', () => {
         if (!invoiceEditId) return;
         invoiceEditRequest(`/api/invoices/${encodeURIComponent(invoiceEditId)}/subject`, 'PUT', {
             subject: document.getElementById('invoiceEditSubject').value,
-            remarks: document.getElementById('invoiceEditRemarks').value
-        }).then(() => {
+            remarks: document.getElementById('invoiceEditRemarks').value,
+            version: invoiceEditVersion
+        }).then((data) => {
+            // 続けて保存できるよう、保存後の版へ進める（#1696）。
+            if (data && data.data && data.data.version != null) invoiceEditVersion = data.data.version;
             SES.toast.success(SES.i18n.t('common.msg.saveSuccess', '保存しました'));
             loadInvoices();
         }).catch(error => SES.toast.error(SES.errorText(error)));

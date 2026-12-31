@@ -120,6 +120,14 @@ public class EngineerChangeRequestApprovalAdapter implements ApprovalTargetAdapt
             throw BusinessException.of(409, "error.attendance.concurrent");
         }
         EngineerChangeRequest change = require(request.getTargetId());
+        if (TYPE_CAREER.equals(change.getRequestType())) {
+            // #1692: 競合確認と全件差し替えの間にHRの経歴保存が割り込まないよう、
+            // 確認の前に要員行をロックする（HR側の経歴保存も同じ行を取る）。
+            if (change.getEngineerId() == null
+                    || engineerMapper.selectByIdForUpdate(change.getEngineerId()) == null) {
+                throw BusinessException.of(404, "error.engineer.notFound");
+            }
+        }
         requireVersion(request, change);
 
         // 反映は承認済み（申請中）からのみ。既に反映済/取下げはfail-closed。
@@ -252,10 +260,11 @@ public class EngineerChangeRequestApprovalAdapter implements ApprovalTargetAdapt
     }
 
     /**
-     * NF01 F-7（計画 §4.1、§11）: 連携ユーザー行（lock rank 3）をX lockしてから email 列だけを更新する。
+     * NF01 F-7（計画 §4.1、§11）: 連携ユーザー行（lock rank 3）をX lockしてから email 列と版だけを更新する。
      *
      * <p>非lockで読んだ全列を {@code updateById} で書き戻すと、読取と書込みの間に管理者が確定した無効化・role変更を
-     * 古い値で黙って元に戻す（{@code SysUser} は {@code @Version} を持たない）。emailは認可列ではないためactor epochは
+     * 古い値で黙って元に戻す。版も進めるのは、管理者の編集画面が承認前の版で保存して email を戻さないため
+     * （#1696）。emailは認可列ではないためactor epochは
      * 進めない。承認確定の申請行（rank 2）の後、要員行（rank 7、{@code updateWithStatusGuard}）の前に取る。</p>
      */
     private void updateLinkedUserEmail(Long userId, String email) {
@@ -265,7 +274,8 @@ public class EngineerChangeRequestApprovalAdapter implements ApprovalTargetAdapt
         }
         int updated = sysUserMapper.update(null, new com.baomidou.mybatisplus.core.conditions.update.UpdateWrapper<SysUser>()
                 .eq("id", userId)
-                .set("email", email));
+                .set("email", email)
+                .setSql("version = version + 1"));
         if (updated != 1) {
             throw BusinessException.of(409, "error.common.optimisticLock");
         }
@@ -346,10 +356,26 @@ public class EngineerChangeRequestApprovalAdapter implements ApprovalTargetAdapt
         if (!(raw instanceof List<?> list)) {
             throw BusinessException.of(400, "error.changeRequest.careersRequired");
         }
-        engineerCareerMapper.delete(new com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper<EngineerCareer>()
-                .eq(EngineerCareer::getEngineerId, change.getEngineerId()));
-        List<EngineerCareer> careers = list.stream().map(item -> {
+        // #1692: 4項目（担当工程・OS・DB・フレームワーク）が無い旧形式の申請では、
+        // 対応する現在の経歴の値を引き継いで消さない。対応付けは
+        // (periodFrom, periodTo, projectName) の完全一致だけを使う。並び順では
+        // 対応付けない: 並びが変わると別の案件のOSやDBが入ってしまうため、
+        // 一意に決まらない時は引き継がず、4項目を含めた再申請を求めて止める
+        // （PR #1702 review 低1）。新しい画面は4項目を必ず送るため、影響するのは
+        // 項目を省いた旧形式・API直接呼び出しだけである。
+        List<EngineerCareer> existing = engineerCareerMapper.selectList(
+                new com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper<EngineerCareer>()
+                        .eq(EngineerCareer::getEngineerId, change.getEngineerId())
+                        .orderByDesc(EngineerCareer::getPeriodFrom)
+                        .orderByAsc(EngineerCareer::getId));
+        if (existing == null) {
+            existing = List.of();
+        }
+        List<Map<String, Object>> items = new java.util.ArrayList<>();
+        List<EngineerCareer> careers = new java.util.ArrayList<>();
+        for (Object item : list) {
             @SuppressWarnings("unchecked") Map<String, Object> m = (Map<String, Object>) item;
+            items.add(m);
             EngineerCareer career = new EngineerCareer();
             career.setEngineerId(change.getEngineerId());
             career.setPeriodFrom(asDate(m.get("periodFrom")));
@@ -360,11 +386,103 @@ public class EngineerChangeRequestApprovalAdapter implements ApprovalTargetAdapt
             career.setDescription(str(m.get("description")));
             career.setTechStack(str(m.get("techStack")));
             career.setTeamSize(m.get("teamSize") == null ? null : Integer.valueOf(String.valueOf(m.get("teamSize"))));
-            return career;
-        }).toList();
+            careers.add(career);
+        }
+        // 完全一致の候補を先に全件割り当てる（4項目が揃った行も対応先を消費する。
+        // そうしないと、対応済みの行を「改名された行かもしれない」と誤って数える）。
+        List<List<EngineerCareer>> exactCandidates = new java.util.ArrayList<>();
+        List<EngineerCareer> assigned = new java.util.ArrayList<>();
+        java.util.Set<Long> matchedIds = new java.util.HashSet<>();
+        for (EngineerCareer career : careers) {
+            List<EngineerCareer> candidates = existing.stream()
+                    .filter(candidate -> Objects.equals(candidate.getPeriodFrom(), career.getPeriodFrom())
+                            && Objects.equals(candidate.getPeriodTo(), career.getPeriodTo())
+                            && Objects.equals(candidate.getProjectName(), career.getProjectName()))
+                    .toList();
+            exactCandidates.add(candidates);
+            EngineerCareer match = candidates.stream()
+                    .filter(candidate -> !matchedIds.contains(candidate.getId()))
+                    .findFirst().orElse(null);
+            if (match != null) {
+                matchedIds.add(match.getId());
+            }
+            assigned.add(match);
+        }
+        // 完全一致で対応付かなかった現在の行。旧形式の行が改名・期間変更された
+        // ものかもしれないため、ここに引き継ぐべき値が残っていれば一意に決まらない。
+        List<EngineerCareer> unmatchedExisting = existing.stream()
+                .filter(candidate -> !matchedIds.contains(candidate.getId()))
+                .toList();
+        for (int i = 0; i < careers.size(); i++) {
+            Map<String, Object> m = items.get(i);
+            EngineerCareer career = careers.get(i);
+            List<String> missing = List.of("phases", "os", "db", "framework").stream()
+                    .filter(field -> !m.containsKey(field))
+                    .toList();
+            EngineerCareer inherit = assigned.get(i);
+            if (!missing.isEmpty()) {
+                if (inherit != null) {
+                    // 同じキー（期間・案件名）の現在の行が複数あり、引き継ぐ値が
+                    // 食い違う場合は、どちらが対応先か一意に決まらない。
+                    long distinctValues = exactCandidates.get(i).stream()
+                            .map(candidate -> inheritValues(candidate, missing))
+                            .distinct().count();
+                    if (distinctValues > 1) {
+                        throw ambiguousCareerInherit();
+                    }
+                } else if (hasInheritableValue(exactCandidates.get(i), missing)
+                        || hasInheritableValue(unmatchedExisting, missing)) {
+                    // 完全一致が無い（案件名・期間が変わった、または重複申請で
+                    // 対応先が尽きた）のに、引き継ぐべき現在値が残っている。
+                    // 並び順で別案件の値を入れるより、止めて再申請を求める。
+                    // 対応先が無く、残っている現在値も空なら新規経歴として通す。
+                    throw ambiguousCareerInherit();
+                }
+            }
+            // キーがある項目は申請値（空文字は明示クリア）、無い項目だけ現在値を引き継ぐ。
+            if (m.containsKey("phases")) {
+                String normalized = com.ses.dto.skillsheet.CareerPhases.normalize(str(m.get("phases")));
+                career.setPhases(normalized != null ? normalized : "");
+            } else if (inherit != null) {
+                career.setPhases(inherit.getPhases());
+            }
+            career.setOs(m.containsKey("os") ? blankToNull(str(m.get("os")))
+                    : inherit == null ? null : inherit.getOs());
+            career.setDb(m.containsKey("db") ? blankToNull(str(m.get("db")))
+                    : inherit == null ? null : inherit.getDb());
+            career.setFramework(m.containsKey("framework") ? blankToNull(str(m.get("framework")))
+                    : inherit == null ? null : inherit.getFramework());
+        }
+        engineerCareerMapper.delete(new com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper<EngineerCareer>()
+                .eq(EngineerCareer::getEngineerId, change.getEngineerId()));
         for (EngineerCareer career : careers) {
             engineerCareerMapper.insert(career);
         }
+    }
+
+    /** 旧形式の経歴申請で引き継ぎ先が一意に決まらない時の停止理由（再申請を案内する）。 */
+    private BusinessException ambiguousCareerInherit() {
+        return BusinessException.of(400, "error.changeRequest.careerInheritAmbiguous");
+    }
+
+    /** 引き継ぎ対象項目の現在値（空白は未設定として同じに扱う）。 */
+    private List<String> inheritValues(EngineerCareer candidate, List<String> missing) {
+        return missing.stream().map(field -> switch (field) {
+            case "phases" -> blankToNull(candidate.getPhases());
+            case "os" -> blankToNull(candidate.getOs());
+            case "db" -> blankToNull(candidate.getDb());
+            default -> blankToNull(candidate.getFramework());
+        }).toList();
+    }
+
+    private boolean hasInheritableValue(List<EngineerCareer> candidates, List<String> missing) {
+        return candidates.stream()
+                .anyMatch(candidate -> inheritValues(candidate, missing).stream()
+                        .anyMatch(Objects::nonNull));
+    }
+
+    private String blankToNull(String value) {
+        return value == null || value.isBlank() ? null : value.trim();
     }
 
     private String str(Object value) {
@@ -458,7 +576,13 @@ public class EngineerChangeRequestApprovalAdapter implements ApprovalTargetAdapt
                             .append(lenPrefixed(c.getRole())).append(':')
                             .append(lenPrefixed(c.getDescription())).append(':')
                             .append(lenPrefixed(c.getTechStack())).append(':')
-                            .append(c.getTeamSize() == null ? "" : c.getTeamSize());
+                            .append(c.getTeamSize() == null ? "" : c.getTeamSize()).append(':')
+                            // #1692: 担当工程・OS・DB・フレームワークの変更も競合として検知する。
+                            // この変更前に申請済みの承認待ちはfingerprintが変わり競合（再申請）になる。
+                            .append(lenPrefixed(c.getPhases())).append(':')
+                            .append(lenPrefixed(c.getOs())).append(':')
+                            .append(lenPrefixed(c.getDb())).append(':')
+                            .append(lenPrefixed(c.getFramework()));
                 }
             }
             // 未知の種別は反映自体が拒否される。判定を緩めないよう従来どおりupdated_atで見る。

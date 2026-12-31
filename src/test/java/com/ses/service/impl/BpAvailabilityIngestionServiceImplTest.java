@@ -92,7 +92,7 @@ public class BpAvailabilityIngestionServiceImplTest {
         job.setStatus("要確認");
 
         when(ingestionMapper.selectByIdForTenant(jobId, "default")).thenReturn(job);
-        when(ingestionMapper.confirmForTenant(eq(jobId), eq("default"), eq(999L), any())).thenReturn(1);
+        when(ingestionMapper.confirmForTenant(eq(jobId), eq("default"), eq(999L), any(), eq(0))).thenReturn(1);
         doAnswer(inv -> {
             BpAvailability arg = inv.getArgument(0);
             arg.setId(999L);
@@ -100,13 +100,14 @@ public class BpAvailabilityIngestionServiceImplTest {
         }).when(bpAvailabilityService).save(any(BpAvailability.class));
 
         ReviewedBpAvailabilityDto dto = new ReviewedBpAvailabilityDto();
+        dto.setVersion(0);
         dto.setInitialName("M.M");
 
         Long resultId = ingestionService.confirm(jobId, dto);
 
         assertEquals(999L, resultId);
         verify(bpAvailabilityService, times(1)).save(any(BpAvailability.class));
-        verify(ingestionMapper, times(1)).confirmForTenant(eq(jobId), eq("default"), eq(999L), any());
+        verify(ingestionMapper, times(1)).confirmForTenant(eq(jobId), eq("default"), eq(999L), any(), eq(0));
     }
 
     /** #1188: 解析に失敗した行も手入力した内容で確定できる。 */
@@ -120,7 +121,7 @@ public class BpAvailabilityIngestionServiceImplTest {
         job.setErrorMessage("外部サービスを利用できません。");
 
         when(ingestionMapper.selectByIdForTenant(jobId, "default")).thenReturn(job);
-        when(ingestionMapper.confirmForTenant(eq(jobId), eq("default"), eq(999L), any())).thenReturn(1);
+        when(ingestionMapper.confirmForTenant(eq(jobId), eq("default"), eq(999L), any(), eq(0))).thenReturn(1);
         doAnswer(inv -> {
             BpAvailability arg = inv.getArgument(0);
             arg.setId(999L);
@@ -128,6 +129,7 @@ public class BpAvailabilityIngestionServiceImplTest {
         }).when(bpAvailabilityService).save(any(BpAvailability.class));
 
         ReviewedBpAvailabilityDto dto = new ReviewedBpAvailabilityDto();
+        dto.setVersion(0);
         dto.setInitialName("K.S");
         dto.setUnitPrice(580_000L);
 
@@ -177,6 +179,7 @@ public class BpAvailabilityIngestionServiceImplTest {
         when(ingestionMapper.selectByIdForTenant(jobId, "default")).thenReturn(job);
 
         ReviewedBpAvailabilityDto dto = new ReviewedBpAvailabilityDto();
+        dto.setVersion(0);
         dto.setInitialName("M.M");
 
         BusinessException ex = assertThrows(BusinessException.class, () -> ingestionService.confirm(jobId, dto));
@@ -263,7 +266,7 @@ public class BpAvailabilityIngestionServiceImplTest {
         job.setLegalEntityId(1L);
         job.setStatus("要確認");
         when(ingestionMapper.selectByIdForTenant(jobId, "default")).thenReturn(job);
-        when(ingestionMapper.confirmForTenant(eq(jobId), eq("default"), eq(999L), any())).thenReturn(1);
+        when(ingestionMapper.confirmForTenant(eq(jobId), eq("default"), eq(999L), any(), eq(0))).thenReturn(1);
         com.ses.entity.BpCompany company = new com.ses.entity.BpCompany();
         company.setId(9L);
         company.setTenantId(1L);
@@ -279,6 +282,7 @@ public class BpAvailabilityIngestionServiceImplTest {
         }).when(bpAvailabilityService).save(captor.capture());
 
         ReviewedBpAvailabilityDto dto = new ReviewedBpAvailabilityDto();
+        dto.setVersion(0);
         dto.setInitialName("QA3-Q.A");
         dto.setBpCompanyId(9L);
         dto.setBpCompany("モックBP株式会社");
@@ -299,6 +303,7 @@ public class BpAvailabilityIngestionServiceImplTest {
         when(bpCompanyMapper.selectByIdForTenant(404L, 1L)).thenReturn(null);
 
         ReviewedBpAvailabilityDto dto = new ReviewedBpAvailabilityDto();
+        dto.setVersion(0);
         dto.setInitialName("QA3-Q.A");
         dto.setBpCompanyId(404L);
         dto.setBpCompany("存在しない会社");
@@ -322,6 +327,7 @@ public class BpAvailabilityIngestionServiceImplTest {
         when(bpCompanyMapper.selectByIdForTenant(9L, 1L)).thenReturn(null);
 
         ReviewedBpAvailabilityDto dto = new ReviewedBpAvailabilityDto();
+        dto.setVersion(0);
         dto.setInitialName("QA3-Q.A");
         dto.setBpCompanyId(9L);
         dto.setBpCompany("他tenantの会社名");
@@ -349,6 +355,7 @@ public class BpAvailabilityIngestionServiceImplTest {
         when(bpCompanyMapper.selectByIdForTenant(9L, 1L)).thenReturn(company);
 
         ReviewedBpAvailabilityDto dto = new ReviewedBpAvailabilityDto();
+        dto.setVersion(0);
         dto.setInitialName("QA3-Q.A");
         dto.setBpCompanyId(9L);
         dto.setBpCompany("モックBP株式会社");
@@ -366,6 +373,7 @@ public class BpAvailabilityIngestionServiceImplTest {
         job.setStatus("要確認");
         when(ingestionMapper.selectByIdForTenant(100L, "default")).thenReturn(job);
         ReviewedBpAvailabilityDto dto = new ReviewedBpAvailabilityDto();
+        dto.setVersion(0);
         dto.setInitialName("M.M");
         edit.accept(dto);
         BusinessException ex = assertThrows(BusinessException.class, () -> ingestionService.confirm(100L, dto));
@@ -582,5 +590,89 @@ public class BpAvailabilityIngestionServiceImplTest {
         ingestionService.parseAsync(jobId, "default", 1L, 5L);
 
         return captor.getValue();
+    }
+
+    // #1694: 古い画面からの一時保存は CAS 0 件で 409 になり、成功扱いにしない。
+    @Test
+    void saveReview_古いversionは409になる() throws Exception {
+        BpAvailabilityIngestion job = new BpAvailabilityIngestion();
+        job.setId(100L);
+        job.setLegalEntityId(1L);
+        job.setStatus("要確認");
+        job.setVersion(1);
+        when(ingestionMapper.selectByIdForTenant(100L, "default")).thenReturn(job);
+        when(objectMapper.writeValueAsString(any())).thenReturn("{}");
+        when(ingestionMapper.updateReviewForTenant(eq(100L), eq("default"), any(), any(), eq(0)))
+                .thenReturn(0);
+
+        ReviewedBpAvailabilityDto dto = new ReviewedBpAvailabilityDto();
+        dto.setVersion(0);
+        dto.setInitialName("M.M");
+
+        BusinessException ex = assertThrows(BusinessException.class,
+                () -> ingestionService.saveReview(100L, dto));
+        assertEquals(409, ex.getCode());
+        assertEquals("error.common.optimisticLock", ex.getMessageKey());
+    }
+
+    @Test
+    void saveReview_version無しは409になる() {
+        BpAvailabilityIngestion job = new BpAvailabilityIngestion();
+        job.setId(100L);
+        job.setLegalEntityId(1L);
+        job.setStatus("要確認");
+        job.setVersion(0);
+        when(ingestionMapper.selectByIdForTenant(100L, "default")).thenReturn(job);
+
+        ReviewedBpAvailabilityDto dto = new ReviewedBpAvailabilityDto();
+        dto.setVersion(null);
+        dto.setInitialName("M.M");
+
+        BusinessException ex = assertThrows(BusinessException.class,
+                () -> ingestionService.saveReview(100L, dto));
+        assertEquals(409, ex.getCode());
+        verify(ingestionMapper, never()).updateReviewForTenant(any(), any(), any(), any(), any());
+    }
+
+    // #1694: 確定・却下の後に届いたレビュー保存は成功にならない。
+    @Test
+    void saveReview_確定済と却下済は成功にならない() {
+        for (String status : new String[] {"確定済", "却下"}) {
+            BpAvailabilityIngestion job = new BpAvailabilityIngestion();
+            job.setId(100L);
+            job.setLegalEntityId(1L);
+            job.setStatus(status);
+            job.setVersion(2);
+            when(ingestionMapper.selectByIdForTenant(100L, "default")).thenReturn(job);
+
+            ReviewedBpAvailabilityDto dto = new ReviewedBpAvailabilityDto();
+            dto.setVersion(2);
+            dto.setInitialName("M.M");
+
+            assertThrows(BusinessException.class, () -> ingestionService.saveReview(100L, dto),
+                    status);
+        }
+        verify(ingestionMapper, never()).updateReviewForTenant(any(), any(), any(), any(), any());
+    }
+
+    // #1694: 古い画面からの確定で先の人の一時保存を消さない。
+    @Test
+    void confirm_古いversionは409で在庫を作らない() {
+        BpAvailabilityIngestion job = new BpAvailabilityIngestion();
+        job.setId(100L);
+        job.setLegalEntityId(1L);
+        job.setStatus("要確認");
+        job.setVersion(1);
+        when(ingestionMapper.selectByIdForTenant(100L, "default")).thenReturn(job);
+
+        ReviewedBpAvailabilityDto dto = new ReviewedBpAvailabilityDto();
+        dto.setVersion(0);
+        dto.setInitialName("M.M");
+
+        BusinessException ex = assertThrows(BusinessException.class,
+                () -> ingestionService.confirm(100L, dto));
+        assertEquals(409, ex.getCode());
+        assertEquals("error.common.optimisticLock", ex.getMessageKey());
+        verify(bpAvailabilityService, never()).save(any(BpAvailability.class));
     }
 }

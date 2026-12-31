@@ -3,6 +3,7 @@ package com.ses.entity;
 import com.baomidou.mybatisplus.annotation.IdType;
 import com.baomidou.mybatisplus.annotation.TableId;
 import com.baomidou.mybatisplus.annotation.TableName;
+import com.baomidou.mybatisplus.annotation.Version;
 import jakarta.validation.constraints.Min;
 import jakarta.validation.constraints.Size;
 import lombok.Data;
@@ -47,4 +48,8 @@ public class EngineerCareer {
     /** 環境 フレームワーク（V235） */
     @Size(max = 200, message = "skillSheet.validation.environmentTooLong")
     private String framework;
+
+    /** 楽観ロック（#1696）。編集画面が開いた時の版を送り、古ければ409にする。 */
+    @Version
+    private Integer version;
 }

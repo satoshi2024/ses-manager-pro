@@ -111,6 +111,14 @@ public class AssetServiceImpl implements AssetService {
         if (current == null) {
             throw BusinessException.of(404, "error.asset.notFound");
         }
+        // #1693: 編集開始時の版を必須とし、現在の版と照合する。貸与・返却等で版が
+        // 進んでいたら、古い画面の全項目で上書きせず409にする。
+        if (!asset.getPresentAlwaysFields().contains("version") || asset.getVersion() == null) {
+            throw BusinessException.of(400, "error.common.optimisticLock");
+        }
+        if (!java.util.Objects.equals(asset.getVersion(), current.getVersion())) {
+            throw BusinessException.of(409, "error.common.optimisticLock");
+        }
 
         // タグ変更時の重複確認
         if (StringUtils.hasText(asset.getAssetTag()) && !asset.getAssetTag().trim().equals(current.getAssetTag())) {
@@ -163,7 +171,10 @@ public class AssetServiceImpl implements AssetService {
 
         validateAssetFields(current, categoryChanged, ownerCompanyChanged);
         try {
-            assetMapper.updateById(current);
+            if (assetMapper.updateById(current) != 1) {
+                // 保存できていないのに成功表示・更新履歴を残さない（#1693）。
+                throw BusinessException.of(409, "error.common.optimisticLock");
+            }
         } catch (DuplicateKeyException duplicate) {
             // タグ変更の競合も新規登録と同様に重複として返す（#1162）
             throw BusinessException.of(400, "error.asset.assetTagDuplicate");

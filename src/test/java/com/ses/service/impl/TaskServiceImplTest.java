@@ -116,6 +116,7 @@ class TaskServiceImplTest {
         existing.setRequesterUserId(100L);
         existing.setStatus("NOT_STARTED");
         existing.setPriority("MEDIUM");
+        existing.setVersion(0);
         org.mockito.Mockito.lenient().when(taskMapper.selectOne(org.mockito.ArgumentMatchers.any()))
                 .thenReturn(existing);
         org.mockito.Mockito.lenient().when(taskMapper.selectList(org.mockito.ArgumentMatchers.any()))
@@ -125,7 +126,7 @@ class TaskServiceImplTest {
                 .thenReturn(existing);
 
         BusinessException e = assertThrows(BusinessException.class, () ->
-                taskService.updateTaskDetails(1L, null, null, null, null, false, "INVALID_PRIO", 100L));
+                taskService.updateTaskDetails(1L, null, null, null, null, false, "INVALID_PRIO", 0, 100L));
         assertEquals(400, e.getCode());
         assertEquals("error.task.priorityInvalid", e.getMessageKey());
         assertEquals("MEDIUM", existing.getPriority());

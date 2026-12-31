@@ -91,6 +91,7 @@ class EngineerFollowupServiceTest extends BaseIntegrationTest {
 
         Map<String, Object> update = followupPayload("2026-09-01");
         update.put("topic", "更新後トピック");
+        update.put("version", 0);
         mockMvc.perform(put("/api/engineers/" + engineer1Id + "/followups/" + followupId)
                         .with(csrf())
                         .contentType(MediaType.APPLICATION_JSON)

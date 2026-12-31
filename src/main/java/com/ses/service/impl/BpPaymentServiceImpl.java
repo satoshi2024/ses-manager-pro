@@ -219,6 +219,13 @@ public class BpPaymentServiceImpl implements BpPaymentService {
             throw BusinessException.of("error.bpPayment.notFound");
         }
         assertWorkRecordAllowed(existing.getWorkRecordId());
+        // #1696: 開いた時の版が必須。未送信は400、古い版は409（scope判定の後）。
+        if (bpPayment.getVersion() == null || bpPayment.getVersion() < 0) {
+            throw BusinessException.of(400, "error.common.versionRequired");
+        }
+        if (!bpPayment.getVersion().equals(existing.getVersion())) {
+            throw BusinessException.of(409, "error.common.optimisticLock");
+        }
         WorkRecord workRecord = null;
         if (existing.getWorkRecordId() != null) {
             workRecord = workRecordMapper.selectByIdForTenant(existing.getWorkRecordId(), tenant());
@@ -252,6 +259,7 @@ public class BpPaymentServiceImpl implements BpPaymentService {
         existing.setRemarks(bpPayment.getRemarks());
         UpdateWrapper<BpPayment> update = new UpdateWrapper<BpPayment>()
                 .eq("id", id)
+                .eq("version", bpPayment.getVersion())
                 .eq("status", existing.getStatus())
                 .set(bpPayment.getAmount() != null, "amount", bpPayment.getAmount())
                 .set(amountChanged, "tax_confirmed_flag", 0)
@@ -259,7 +267,7 @@ public class BpPaymentServiceImpl implements BpPaymentService {
                 .setSql("version = version + 1");
         int updated = bpPaymentMapper.update(null, update);
         if (updated == 0) {
-            throw BusinessException.of("error.common.optimisticLock");
+            throw BusinessException.of(409, "error.common.optimisticLock");
         }
         if (amountChanged) {
             enqueueBpAccrualReplace(existing, workRecord);

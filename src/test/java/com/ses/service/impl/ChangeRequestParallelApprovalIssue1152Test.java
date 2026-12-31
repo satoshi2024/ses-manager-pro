@@ -85,6 +85,8 @@ class ChangeRequestParallelApprovalIssue1152Test {
 
         EngineerMapper engineerMapper = mock(EngineerMapper.class);
         when(engineerMapper.selectById(ENGINEER_ID)).thenReturn(engineer);
+        // #1692: 職務経歴の承認は競合確認の前に要員行をロックする。
+        when(engineerMapper.selectByIdForUpdate(ENGINEER_ID)).thenReturn(engineer);
         when(engineerMapper.selectByIdForTenant(eq(ENGINEER_ID), any())).thenReturn(engineer);
 
         EngineerSkillMapper skillMapper = mock(EngineerSkillMapper.class);

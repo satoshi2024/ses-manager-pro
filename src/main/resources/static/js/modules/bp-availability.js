@@ -239,6 +239,9 @@
     // 別レコードを続けて開いたとき、旧レコード向けの詳細・候補応答が
     // 新しい編集内容を上書きしないようリクエスト世代で判定する。
     let editRequestSeq = 0;
+    // 編集画面を開いた時の version（#1690）。保存時に送り、古い画面からの
+    // 保存はサーバーが 409 で断る。
+    let currentVersion = null;
     let bpCompanyOptionsSeq = 0;
 
     // 所属BPの候補を読み込み、現在の所属（bpCompanyId）を選択状態にする（#291）。
@@ -302,6 +305,7 @@
                 if (seq !== editRequestSeq) return;
                 if (res.code !== 200) { Toast.error(res.message); return; }
                 const bpa = res.data;
+                currentVersion = bpa.version != null ? bpa.version : null;
                 $('#frm-id').val(bpa.id);
                 $('#frm-initialName').val(bpa.initialName || '');
                 loadBpCompanyOptions(bpa);
@@ -328,7 +332,8 @@
             availableFrom: $('#frm-availableFrom').val() || null,
             status: $('#frm-status').val(),
             skillsJson: $('#frm-skillsJson').val().trim() || null,
-            remarks: $('#frm-remarks').val().trim() || null
+            remarks: $('#frm-remarks').val().trim() || null,
+            version: currentVersion
         };
         if (!data.initialName) { Toast.error(t('error.bpAvailability.nameRequired', 'イニシャルは必須です。')); return; }
         $('#frm-initialName, #frm-unitPrice, #frm-experienceYears, #frm-remarks').removeClass('is-invalid');

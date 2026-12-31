@@ -195,4 +195,10 @@ public class Asset extends BaseEntity {
         this.note = note;
         markPresent("note");
     }
+
+    /** 版の送信有無を記録する（#1693。既定値0と「送っていない」を区別するため）。 */
+    public void setVersion(Integer version) {
+        this.version = version;
+        markPresent("version");
+    }
 }

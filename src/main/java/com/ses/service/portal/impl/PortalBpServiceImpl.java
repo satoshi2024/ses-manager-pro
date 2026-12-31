@@ -182,6 +182,8 @@ public class PortalBpServiceImpl implements PortalBpService {
         entity.setAvailableFrom(request.getAvailableFrom());
         entity.setExperienceYears(request.getExperienceYears());
         entity.setStatus(AVAILABILITY_PENDING);
+        // #1690: 登録応答でも版を返す（DB既定値と同じ0から始める）。
+        entity.setVersion(0);
         entity.setRemarks(request.getRemarks());
         // portal principalは内部組織scopeを持たないが、NF05書込み境界のため権威法人を刻印する。
         // 1L のハードコードは禁止。bean 欠落は 503、解決不能は LegalEntityContextService 側で fail-closed。
@@ -224,6 +226,12 @@ public class PortalBpServiceImpl implements PortalBpService {
         if (!java.util.Set.of(AVAILABILITY_PENDING, AVAILABILITY_REJECTED).contains(existing.getStatus())) {
             throw BusinessException.of(409, "error.portal.bp.availabilityReviewed");
         }
+        // #1690: 編集画面を開いた時の版が必須。社内画面（BpAvailabilityServiceImpl）と
+        // 同じく未送信・古い版はどちらも409にし、社内で先に編集された未確認の行を
+        // 古いポータル画面から上書きしない。最終判定は下の更新条件（version CAS）でも行う。
+        if (request.getVersion() == null || !request.getVersion().equals(existing.getVersion())) {
+            throw BusinessException.of(409, "error.common.optimisticLock");
+        }
         String previousStatus = existing.getStatus();
         existing.setInitialName(request.getInitialName().trim());
         existing.setSkillsJson(request.getSkillsJson());
@@ -237,12 +245,14 @@ public class PortalBpServiceImpl implements PortalBpService {
         }
         // 編集モーダルは全項目を送る全件更新であり、任意項目のnullは明示クリアである。
         // updateByIdはnot_null戦略でnull列を除外するため、UpdateWrapperで全列を明示的にsetする（#589）。
-        // 条件は取得時と同じid・自社・tenant・statusに固定し、reviewとの競合時は上書きしない。
+        // 条件は取得時と同じid・自社・tenant・status・versionに固定し、reviewや
+        // 社内編集との競合時は上書きしない（#1690）。
         int updated = availabilityMapper.update(null, new UpdateWrapper<BpAvailability>()
                 .eq("id", availabilityId)
                 .eq("bp_company_id", bpCompanyId)
                 .eq("tenant_id", tenantId())
                 .eq("status", previousStatus)
+                .eq("version", request.getVersion())
                 .set("initial_name", existing.getInitialName())
                 .set("skills_json", existing.getSkillsJson())
                 .set("unit_price", existing.getUnitPrice())
@@ -250,10 +260,24 @@ public class PortalBpServiceImpl implements PortalBpService {
                 .set("experience_years", existing.getExperienceYears())
                 .set("remarks", existing.getRemarks())
                 .set("status", existing.getStatus())
+                .setSql("version = version + 1")
                 .set("updated_at", LocalDateTime.now(clock)));
         if (updated == 0) {
-            throw BusinessException.of(409, "error.portal.bp.availabilityReviewed");
+            // CAS敗北の理由を再読して区別する: reviewで状態が変わったのか、
+            // 社内編集で版だけ進んだのか（#1690）。
+            BpAvailability current = availabilityMapper.selectOne(new LambdaQueryWrapper<BpAvailability>()
+                    .eq(BpAvailability::getId, availabilityId)
+                    .eq(BpAvailability::getBpCompanyId, bpCompanyId)
+                    .eq(BpAvailability::getTenantId, tenantId()));
+            if (current == null) {
+                throw BusinessException.of(404, "error.scope.notFound");
+            }
+            if (!java.util.Set.of(AVAILABILITY_PENDING, AVAILABILITY_REJECTED).contains(current.getStatus())) {
+                throw BusinessException.of(409, "error.portal.bp.availabilityReviewed");
+            }
+            throw BusinessException.of(409, "error.common.optimisticLock");
         }
+        existing.setVersion(request.getVersion() + 1);
         if (AVAILABILITY_REJECTED.equals(previousStatus)) {
             // 却下後の再提出も確認待ちとして社内へ知らせる（#1205）
             BpCompany company = bpCompanyMapper.selectByIdForTenant(bpCompanyId, legacyTenantId());
@@ -278,7 +302,8 @@ public class PortalBpServiceImpl implements PortalBpService {
                 .eq("bp_company_id", bpCompanyId)
                 .eq("tenant_id", tenantId())
                 .eq("status", AVAILABILITY_ACTIVE)
-                .set("status", AVAILABILITY_EXPIRED));
+                .set("status", AVAILABILITY_EXPIRED)
+                .setSql("version = version + 1"));
         if (updated == 0) {
             throw BusinessException.of(404, "error.scope.notFound");
         }
@@ -567,6 +592,7 @@ public class PortalBpServiceImpl implements PortalBpService {
                 .status(a.getStatus())
                 .remarks(a.getRemarks())
                 .createdAt(a.getCreatedAt())
+                .version(a.getVersion())
                 .build();
     }
 

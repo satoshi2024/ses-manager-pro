@@ -19,17 +19,10 @@ public interface TaskService extends IService<Task> {
     Task updateStatus(Long taskId, String newStatus, Long operatorUserId);
 
     /**
-     * 担当者・期限・優先度の変更（clearDueDate=true で期限を明示クリア）
+     * 件名・詳細を含む詳細変更（title/description が null の項目は未送信として保持、description 空文字はクリア）。
+     * {@code version} は編集画面を開いた時の版で必須（#1696）。未送信は400、古い版は409。
      */
-    Task updateTaskDetails(Long taskId, Long newAssigneeUserId, LocalDate newDueDate, Boolean clearDueDate, String newPriority, Long operatorUserId);
-
-    /** 件名・詳細を含む詳細変更（title/description が null の項目は未送信として保持、description 空文字はクリア） */
-    Task updateTaskDetails(Long taskId, String newTitle, String newDescription, Long newAssigneeUserId, LocalDate newDueDate, Boolean clearDueDate, String newPriority, Long operatorUserId);
-
-    /**
-     * 担当者・期限・優先度の変更
-     */
-    Task updateTaskDetails(Long taskId, Long newAssigneeUserId, LocalDate newDueDate, String newPriority, Long operatorUserId);
+    Task updateTaskDetails(Long taskId, String newTitle, String newDescription, Long newAssigneeUserId, LocalDate newDueDate, Boolean clearDueDate, String newPriority, Integer version, Long operatorUserId);
 
     /**
      * 特定ユーザーが可視なタスク一覧（担当者または依頼者）

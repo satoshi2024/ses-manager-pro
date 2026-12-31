@@ -286,13 +286,30 @@ class PortalBpApiTest extends PortalTestSupport {
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.data.status").value("却下"));
 
-        // 却下後はBPが編集できる（reject→update→再提出）
+        // #1690: 古い版・版なしの編集は409（社内編集を古いポータル画面から消さない）
+        int version = jdbcTemplate.queryForObject(
+                "SELECT version FROM t_bp_availability WHERE id = ?", Integer.class, id);
+        mockMvc.perform(put("/api/portal/bp/availabilities/" + id).cookie(csrf.cookie()).cookie(session)
+                        .header("X-XSRF-TOKEN-PORTAL", csrf.headerValue())
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"initialName\":\"田中 太郎\",\"unitPrice\":650000,\"experienceYears\":5,\"version\":"
+                                + (version + 99) + "}"))
+                .andExpect(status().isConflict());
         mockMvc.perform(put("/api/portal/bp/availabilities/" + id).cookie(csrf.cookie()).cookie(session)
                         .header("X-XSRF-TOKEN-PORTAL", csrf.headerValue())
                         .contentType(MediaType.APPLICATION_JSON)
                         .content("{\"initialName\":\"田中 太郎\",\"unitPrice\":650000,\"experienceYears\":5}"))
+                .andExpect(status().isConflict());
+
+        // 却下後はBPが編集できる（reject→update→再提出）。開いた時の版を送る。
+        mockMvc.perform(put("/api/portal/bp/availabilities/" + id).cookie(csrf.cookie()).cookie(session)
+                        .header("X-XSRF-TOKEN-PORTAL", csrf.headerValue())
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"initialName\":\"田中 太郎\",\"unitPrice\":650000,\"experienceYears\":5,\"version\":"
+                                + version + "}"))
                 .andExpect(status().isOk())
-                .andExpect(jsonPath("$.data.status").value("未確認"));
+                .andExpect(jsonPath("$.data.status").value("未確認"))
+                .andExpect(jsonPath("$.data.version").value(version + 1));
 
         // 内部review（承認）→ 提案可能
         mockMvc.perform(post("/api/bp-availabilities/" + id + "/review")

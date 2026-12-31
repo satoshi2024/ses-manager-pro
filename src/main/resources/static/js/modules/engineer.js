@@ -955,6 +955,7 @@ function deleteEngineer(id, version) {
 // スキルマスタ管理（#1066。要員一覧のモーダルから登録・変更・削除する）
 // ---------------------------------------------------------------
 let skillTagsCache = [];
+let skillTagEditVersion = null;
 
 function skillCategoryLabel(category) {
     const keys = {
@@ -997,6 +998,7 @@ function loadSkillTags() {
 }
 
 function resetSkillTagForm() {
+    skillTagEditVersion = null;
     $('#skill-tag-id').val('');
     $('#skill-tag-name').val('');
     $('#skill-tag-category').val('言語');
@@ -1006,6 +1008,7 @@ function resetSkillTagForm() {
 function editSkillTag(id) {
     const skill = skillTagsCache.find(function (s) { return s.id === id; });
     if (!skill) return;
+    skillTagEditVersion = (skill.version != null ? skill.version : null);
     $('#skill-tag-id').val(skill.id);
     $('#skill-tag-name').val(skill.skillName || '');
     // 選択肢に無い分類（取込で増えた等）でも保存で消えないよう現在値を補う
@@ -1028,7 +1031,7 @@ function saveSkillTag() {
         url: id ? '/api/skill-tags/' + id : '/api/skill-tags',
         method: id ? 'PUT' : 'POST',
         contentType: 'application/json',
-        data: JSON.stringify({ skillName: name, category: $('#skill-tag-category').val() }),
+        data: JSON.stringify({ skillName: name, category: $('#skill-tag-category').val(), version: id ? skillTagEditVersion : null }),
         success: function (res) {
             if (res.code === 200) {
                 Toast.success(SES.i18n.t('common.saved', '保存しました'));

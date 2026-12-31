@@ -337,7 +337,11 @@ public class LaborNoticeServiceImpl implements LaborNoticeService {
         if (email != null && !email.isBlank()) {
             delivery.setRecipientEmailSnapshot(email.trim());
         }
-        deliveryMapper.updateById(delivery);
+        if (deliveryMapper.updateById(delivery) != 1) {
+            // 版違いで0件（#1697）。交付の記録が保存されていないのにメール送付・
+            // 本人通知だけが進まないよう、送付の前に409で止める。
+            throw BusinessException.of(409, "error.common.optimisticLock");
+        }
 
         if ("EMAIL".equals(method)) {
             if (email == null || email.isBlank()) {

@@ -137,6 +137,7 @@ public class ResumeIngestionServiceImplTest {
         when(baseMapper.confirmForTenant(jobId, "default", 99L, null, 0)).thenReturn(1);
 
         com.ses.dto.resume.ReviewedResumeDto dto = new com.ses.dto.resume.ReviewedResumeDto();
+        dto.setVersion(0);
         com.ses.dto.resume.ReviewedResumeDto.EngineerPart ep = new com.ses.dto.resume.ReviewedResumeDto.EngineerPart();
         ep.setFullName("Test User");
         ep.setEmploymentType("BP");
@@ -197,8 +198,10 @@ public class ResumeIngestionServiceImplTest {
         }).when(engineerService).save(any(Engineer.class));
 
         com.ses.dto.resume.ReviewedResumeDto dto = new com.ses.dto.resume.ReviewedResumeDto();
+        dto.setVersion(0);
         com.ses.dto.resume.ReviewedResumeDto.EngineerPart ep =
                 new com.ses.dto.resume.ReviewedResumeDto.EngineerPart();
+        dto.setVersion(2);
         ep.setFullName("手入力 太郎");
         ep.setEmploymentType("BP");
         dto.setEngineer(ep);
@@ -221,6 +224,7 @@ public class ResumeIngestionServiceImplTest {
         when(baseMapper.selectByIdForTenant(jobId, "default")).thenReturn(job);
 
         com.ses.dto.resume.ReviewedResumeDto dto = new com.ses.dto.resume.ReviewedResumeDto();
+        dto.setVersion(0);
 
         BusinessException ex = assertThrows(BusinessException.class, () -> {
             resumeIngestionService.confirm(jobId, dto);
@@ -240,6 +244,7 @@ public class ResumeIngestionServiceImplTest {
         when(baseMapper.selectByIdForTenant(jobId, "default")).thenReturn(job);
 
         com.ses.dto.resume.ReviewedResumeDto dto = new com.ses.dto.resume.ReviewedResumeDto();
+        dto.setVersion(0);
         com.ses.dto.resume.ReviewedResumeDto.EngineerPart ep = new com.ses.dto.resume.ReviewedResumeDto.EngineerPart();
         ep.setFullName(" ");
         dto.setEngineer(ep);
@@ -260,6 +265,7 @@ public class ResumeIngestionServiceImplTest {
         job.setParsedJson("{}");
         when(baseMapper.selectByIdForTenant(jobId, "default")).thenReturn(job);
         com.ses.dto.resume.ReviewedResumeDto dto = new com.ses.dto.resume.ReviewedResumeDto();
+        dto.setVersion(0);
         com.ses.dto.resume.ReviewedResumeDto.EngineerPart ep = new com.ses.dto.resume.ReviewedResumeDto.EngineerPart();
         ep.setFullName("Test User");
         ep.setEmploymentType(employmentType);
@@ -462,6 +468,7 @@ public class ResumeIngestionServiceImplTest {
                 new ObjectMapper().findAndRegisterModules()
                         .disable(com.fasterxml.jackson.databind.SerializationFeature.WRITE_DATES_AS_TIMESTAMPS));
         com.ses.dto.resume.ReviewedResumeDto dto = new com.ses.dto.resume.ReviewedResumeDto();
+        dto.setVersion(0);
         com.ses.dto.resume.ReviewedResumeDto.EngineerPart ep = new com.ses.dto.resume.ReviewedResumeDto.EngineerPart();
         ep.setFullName("Test User");
         ep.setEmploymentType("BP");
@@ -726,6 +733,7 @@ public class ResumeIngestionServiceImplTest {
     void レビューメモが上限を超えたら保存も確定も拒否する() {
         // 確定時に技能名の寄せを追記する分を空けるため、入力時点で止める（後から切り詰めない）
         com.ses.dto.resume.ReviewedResumeDto dto = new com.ses.dto.resume.ReviewedResumeDto();
+        dto.setVersion(0);
         dto.setReviewNote("あ".repeat(com.ses.service.SkillTagResolver.REVIEW_NOTE_MAX_LENGTH + 1));
 
         BusinessException saveEx = assertThrows(BusinessException.class,
@@ -975,6 +983,44 @@ public class ResumeIngestionServiceImplTest {
         dto.getEngineer().setBirthDate(java.time.LocalDate.now().plusDays(1));
         BusinessException ex = assertThrows(BusinessException.class, () -> resumeIngestionService.confirm(1L, dto));
         assertEquals("error.engineer.validation.birthDateFuture", ex.getMessage());
+        verify(engineerService, never()).save(any(Engineer.class));
+    }
+
+    // #1694: 古い画面（開いた時の version）からの一時保存は画面の版で CAS して 409。
+    @Test
+    void saveReview_古いversionは409になる() {
+        com.ses.dto.resume.ReviewedResumeDto dto = reviewedWithStored(STORED_WITH_NOTE, 5);
+        dto.setVersion(9);
+        when(baseMapper.saveReviewForTenant(eq(1L), eq("default"), any(), any(), eq(9))).thenReturn(0);
+
+        BusinessException ex = assertThrows(BusinessException.class,
+                () -> resumeIngestionService.saveReview(1L, dto));
+        assertEquals(409, ex.getCode());
+        assertEquals("error.common.optimisticLock", ex.getMessage());
+        verify(baseMapper).saveReviewForTenant(eq(1L), eq("default"), any(), any(), eq(9));
+    }
+
+    @Test
+    void saveReview_version無しは409になる() {
+        com.ses.dto.resume.ReviewedResumeDto dto = reviewedWithStored(STORED_WITH_NOTE, 5);
+        dto.setVersion(null);
+
+        BusinessException ex = assertThrows(BusinessException.class,
+                () -> resumeIngestionService.saveReview(1L, dto));
+        assertEquals(409, ex.getCode());
+        verify(baseMapper, never()).saveReviewForTenant(any(), any(), any(), any(), any());
+    }
+
+    // #1694: 古い画面からの確定で先の人の一時保存を消さない。
+    @Test
+    void confirm_古いversionは409で要員を作らない() {
+        com.ses.dto.resume.ReviewedResumeDto dto = reviewedWith("BP");
+        dto.setVersion(9);
+
+        BusinessException ex = assertThrows(BusinessException.class,
+                () -> resumeIngestionService.confirm(1L, dto));
+        assertEquals(409, ex.getCode());
+        assertEquals("error.common.optimisticLock", ex.getMessage());
         verify(engineerService, never()).save(any(Engineer.class));
     }
 }

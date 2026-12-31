@@ -1214,7 +1214,11 @@
                 openAvailabilityModal(null);
             });
 
+            // #1690: 編集画面を開いた時の版。保存時に送り返し、社内で先に編集された行を
+            // 古い画面から上書きしない（サーバーは古い版を409で断る）。
+            let availabilityEditVersion = null;
             function openAvailabilityModal(id) {
+                availabilityEditVersion = null;
                 $('#availabilityModalError').addClass('d-none');
                 $('#availabilityModalTitle').text(portalT(id ? 'portal.bp.availability.editTitle' : 'portal.bp.availability.add'));
                 $('#avName').val('');
@@ -1224,17 +1228,29 @@
                 $('#avExperience').val('');
                 $('#avRemarks').val('');
                 if (id) {
+                    // 版と現在値が届く前に保存させない（版なし保存は409になる）。
+                    $('#availabilitySaveButton').prop('disabled', true);
                     $.get('/api/portal/bp/availabilities?current=1&size=100').done(function (res) {
                         const item = (res.data.records || []).find(function (a) { return a.id === id; });
                         if (item) {
+                            availabilityEditVersion = item.version;
                             $('#avName').val(item.initialName || '');
                             $('#avSkills').val(item.skillsJson || '');
                             $('#avUnitPrice').val(item.unitPrice == null ? '' : item.unitPrice);
                             $('#avAvailableFrom').val(item.availableFrom || '');
                             $('#avExperience').val(item.experienceYears == null ? '' : item.experienceYears);
                             $('#avRemarks').val(item.remarks || '');
+                            $('#availabilitySaveButton').prop('disabled', false);
+                        } else {
+                            $('#availabilityModalError').text(portalT('portal.bp.availability.saveFailed')).removeClass('d-none');
+                        }
+                    }).fail(function (xhr) {
+                        if (!self.handleTermsRequired(xhr)) {
+                            $('#availabilityModalError').text(portalT('portal.common.loadFailed')).removeClass('d-none');
                         }
                     });
+                } else {
+                    $('#availabilitySaveButton').prop('disabled', false);
                 }
                 bootstrap.Modal.getOrCreateInstance('#availabilityModal').show();
                 $('#availabilitySaveButton').off('click').on('click', function () {
@@ -1254,7 +1270,9 @@
                     unitPrice: $('#avUnitPrice').val() ? Number($('#avUnitPrice').val()) : null,
                     availableFrom: $('#avAvailableFrom').val() || null,
                     experienceYears: $('#avExperience').val() ? Number($('#avExperience').val()) : null,
-                    remarks: $('#avRemarks').val().trim() || null
+                    remarks: $('#avRemarks').val().trim() || null,
+                    // #1690: 編集時のみ、画面を開いた時の版を送る（登録時はnullで送らない扱い）。
+                    version: id ? availabilityEditVersion : null
                 };
                 if ((payload.unitPrice != null && (!Number.isInteger(payload.unitPrice) || payload.unitPrice < 0))
                         || (payload.experienceYears != null

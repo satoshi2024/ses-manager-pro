@@ -57,11 +57,19 @@ public class LicenseServiceImpl extends ServiceImpl<LicensePlanMapper, LicensePl
             if (plan.getAllocatedCount() == null) {
                 plan.setAllocatedCount(0);
             }
+            plan.setVersion(0);
             save(plan);
         } else {
             LicensePlan current = getById(plan.getId());
             if (current == null) {
                 throw new BusinessException("指定されたライセンスプランが見つかりません。");
+            }
+            // #1696: 開いた時の版が必須。未送信は400、古い版は409。
+            if (plan.getVersion() == null || plan.getVersion() < 0) {
+                throw BusinessException.of(400, "error.common.versionRequired");
+            }
+            if (!plan.getVersion().equals(current.getVersion())) {
+                throw BusinessException.of(409, "error.common.optimisticLock");
             }
             current.setPlanName(plan.getPlanName());
             current.setSystemId(plan.getSystemId());
@@ -70,7 +78,9 @@ public class LicenseServiceImpl extends ServiceImpl<LicensePlanMapper, LicensePl
             current.setCostCenterId(plan.getCostCenterId());
             current.setExpiryDate(plan.getExpiryDate());
             current.setStatus(plan.getStatus());
-            updateById(current);
+            if (!updateById(current)) {
+                throw BusinessException.of(409, "error.common.optimisticLock");
+            }
             return current;
         }
         return plan;

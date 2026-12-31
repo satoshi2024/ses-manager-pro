@@ -3,6 +3,7 @@ package com.ses.entity;
 import com.baomidou.mybatisplus.annotation.FieldFill;
 import com.baomidou.mybatisplus.annotation.TableField;
 import com.baomidou.mybatisplus.annotation.TableName;
+import com.baomidou.mybatisplus.annotation.Version;
 import com.ses.common.base.BaseEntity;
 import lombok.*;
 
@@ -33,6 +34,10 @@ public class BpAvailability extends BaseEntity {
     private String status;
     private Long promotedEngineerId;
     private String remarks;
+
+    /** 編集・要員化の競合検知用バージョン（#1690）。全ての業務更新で +1 する。 */
+    @Version
+    private Integer version;
 
     @TableField(fill = FieldFill.INSERT)
     private Long createdBy;

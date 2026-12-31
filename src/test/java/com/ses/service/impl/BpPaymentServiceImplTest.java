@@ -172,14 +172,17 @@ class BpPaymentServiceImplTest {
         existing.setId(1L);
         existing.setStatus("未払");
         existing.setAmount(new BigDecimal("500000"));
+        existing.setVersion(0);
         when(bpPaymentMapper.selectById(1L)).thenReturn(existing);
 
         BpPayment negative = new BpPayment();
+        negative.setVersion(0);
         negative.setAmount(new BigDecimal("-1"));
         assertEquals(400, assertThrows(BusinessException.class,
                 () -> bpPaymentService.updateLayer(1L, negative)).getCode());
 
         BpPayment longRemarks = new BpPayment();
+        longRemarks.setVersion(0);
         longRemarks.setRemarks("あ".repeat(501));
         assertEquals("error.bpPayment.remarksTooLong", assertThrows(BusinessException.class,
                 () -> bpPaymentService.updateLayer(1L, longRemarks)).getMessage());
@@ -251,9 +254,11 @@ class BpPaymentServiceImplTest {
         existing.setId(1L);
         existing.setStatus("支払済");
         existing.setAmount(new BigDecimal("500000"));
+        existing.setVersion(0);
         when(bpPaymentMapper.selectById(1L)).thenReturn(existing);
 
         BpPayment request = new BpPayment();
+        request.setVersion(0);
         request.setAmount(new BigDecimal("400000"));
 
         BusinessException ex = assertThrows(BusinessException.class,
@@ -268,9 +273,11 @@ class BpPaymentServiceImplTest {
         BpPayment existing = new BpPayment();
         existing.setId(1L);
         existing.setStatus("未払");
+        existing.setVersion(0);
         when(bpPaymentMapper.selectById(1L)).thenReturn(existing);
 
         BpPayment request = new BpPayment();
+        request.setVersion(0);
         request.setStatus("支払済");
 
         BusinessException ex = assertThrows(BusinessException.class,
@@ -290,6 +297,7 @@ class BpPaymentServiceImplTest {
         existing.setAmount(new BigDecimal("500000"));
         existing.setCompanyBearsPaymentFlag(1);
         existing.setTaxConfirmedFlag(1);
+        existing.setVersion(0);
         com.ses.entity.WorkRecord workRecord = new com.ses.entity.WorkRecord();
         workRecord.setId(7L);
         workRecord.setWorkMonth("2026-08");
@@ -298,6 +306,7 @@ class BpPaymentServiceImplTest {
         when(bpPaymentMapper.update(isNull(), any())).thenReturn(1);
 
         BpPayment request = new BpPayment();
+        request.setVersion(0);
         request.setAmount(new BigDecimal("400000"));
         BpPayment result = bpPaymentService.updateLayer(1L, request);
 
@@ -315,19 +324,45 @@ class BpPaymentServiceImplTest {
         child.setStatus("未払");
         child.setAmount(new BigDecimal("300000"));
         child.setCompanyBearsPaymentFlag(0);
+        child.setVersion(0);
         when(bpPaymentMapper.selectById(2L)).thenReturn(child);
         when(bpPaymentMapper.update(isNull(), any())).thenReturn(1);
 
         BpPayment changed = new BpPayment();
+        changed.setVersion(0);
         changed.setAmount(new BigDecimal("250000"));
         bpPaymentService.updateLayer(2L, changed);
 
         BpPayment same = new BpPayment();
+        same.setVersion(0);
         same.setAmount(new BigDecimal("250000"));
         bpPaymentService.updateLayer(2L, same);
 
         verify(glAutoPostingService, never()).enqueue(anyString(), any(), anyString(), any(),
                 anyString(), any(), any(), any());
+    }
+
+    /** #1696: 版なしは400、古い版は409で金額を上書きしない。 */
+    @Test
+    void updateLayer_版なし400古い版409() {
+        BpPayment existing = new BpPayment();
+        existing.setId(1L);
+        existing.setStatus("未払");
+        existing.setAmount(new BigDecimal("500000"));
+        existing.setVersion(3);
+        when(bpPaymentMapper.selectById(1L)).thenReturn(existing);
+
+        BpPayment noVersion = new BpPayment();
+        noVersion.setAmount(new BigDecimal("400000"));
+        assertEquals(400, assertThrows(BusinessException.class,
+                () -> bpPaymentService.updateLayer(1L, noVersion)).getCode());
+
+        BpPayment stale = new BpPayment();
+        stale.setVersion(2);
+        stale.setAmount(new BigDecimal("400000"));
+        assertEquals(409, assertThrows(BusinessException.class,
+                () -> bpPaymentService.updateLayer(1L, stale)).getCode());
+        verify(bpPaymentMapper, never()).update(any(), any());
     }
 
     @Test
@@ -351,6 +386,7 @@ class BpPaymentServiceImplTest {
         existing.setWorkRecordId(7L);
         existing.setStatus("未払");
         existing.setAmount(new BigDecimal("500000"));
+        existing.setVersion(0);
         com.ses.entity.WorkRecord workRecord = new com.ses.entity.WorkRecord();
         workRecord.setId(7L);
         workRecord.setWorkMonth("2026-07");
@@ -362,7 +398,9 @@ class BpPaymentServiceImplTest {
         when(bpPaymentMapper.update(isNull(), any())).thenReturn(1);
 
         bpPaymentService.getTreeByWorkRecordId(7L);
-        bpPaymentService.updateLayer(1L, new BpPayment());
+        BpPayment layerEdit = new BpPayment();
+        layerEdit.setVersion(0);
+        bpPaymentService.updateLayer(1L, layerEdit);
         bpPaymentService.deleteLayer(1L);
 
         verify(workRecordService, times(3)).assertAllowed(7L);

@@ -353,10 +353,15 @@ public class ResumeIngestionServiceImpl extends com.baomidou.mybatisplus.spring.
         if (dto == null) {
             throw BusinessException.of("error.engineer.nameRequired");
         }
+        // 画面が開いた時の version を条件にする（#1694）。直前に読んだサーバの版を
+        // 使うと古い画面を検知できず、先の人の修正を丸ごと消してしまう。
+        if (dto.getVersion() == null) {
+            throw BusinessException.of(409, "error.common.optimisticLock");
+        }
         try {
             mergeStoredNotesAndWarnings(job, dto);
             String parsedJson = objectMapper.writeValueAsString(dto);
-            if (baseMapper.saveReviewForTenant(id, requireTenant(), parsedJson, dto.getReviewNote(), versionOf(job)) != 1) {
+            if (baseMapper.saveReviewForTenant(id, requireTenant(), parsedJson, dto.getReviewNote(), dto.getVersion()) != 1) {
                 throw BusinessException.of(409, "error.common.optimisticLock");
             }
         } catch (BusinessException e) {
@@ -389,6 +394,10 @@ public class ResumeIngestionServiceImpl extends com.baomidou.mybatisplus.spring.
         ReviewedResumeDto.EngineerPart ep = dto == null ? null : dto.getEngineer();
         if (ep == null || ep.getFullName() == null || ep.getFullName().isBlank()) {
             throw BusinessException.of("error.engineer.nameRequired");
+        }
+        // 古い画面からの確定で先の人の一時保存を消さない（#1694）。
+        if (dto.getVersion() == null || !dto.getVersion().equals(versionOf(job))) {
+            throw BusinessException.of(409, "error.common.optimisticLock");
         }
         if (ep.getEmploymentType() == null || ep.getEmploymentType().isBlank()) {
             // 雇用形態はスキルシートに書かれないことが多い。既定値で入れず、確認者に選んでもらう
@@ -497,7 +506,7 @@ public class ResumeIngestionServiceImpl extends com.baomidou.mybatisplus.spring.
 
         // 確定時の寄せ（確認者が書き直した名前の分）は、ログだけでなくレビューメモに残して見えるようにする
         String reviewNote = com.ses.service.SkillTagResolver.appendMergeNote(dto.getReviewNote(), resolvedSkills, 500);
-        if (baseMapper.confirmForTenant(id, tenantId, engineerId, reviewNote, versionOf(job)) != 1) {
+        if (baseMapper.confirmForTenant(id, tenantId, engineerId, reviewNote, dto.getVersion()) != 1) {
             throw BusinessException.of(409, "error.resume.alreadyConfirmed");
         }
         if (job.getCandidateId() != null) {

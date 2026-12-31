@@ -76,11 +76,35 @@ public class PositionServiceImpl implements PositionService {
             throw BusinessException.of(404, "error.staffing.positionNotFound");
         }
         requirePositionFieldLengths(position);
+        // #1696: 編集画面を開いた時の版が必須。未送信は400、古い版は409。
+        if (position.getVersion() == null || position.getVersion() < 0) {
+            throw BusinessException.of(400, "error.common.versionRequired");
+        }
         ProjectPosition existing = require(position.getId());
+        if (!position.getVersion().equals(existing.getVersion())) {
+            throw BusinessException.of(409, "error.common.optimisticLock");
+        }
         restoreAbsentAlwaysFields(position, existing);
-        position.setProjectId(existing.getProjectId());
-        position.setStatus(existing.getStatus());
-        int rows = positionMapper.updateById(position);
+        // statusは編集の更新から外す（#1696）。読んだstatusを書き戻すと、並行した状態変更が
+        // 元に戻る。状態はchangeStatusだけが変え、ここでは列に触れない。
+        // ALWAYS列（endDate・skillsJson・単価帯）は明示nullのクリアを保つため常にSETし、
+        // それ以外は未送信（null）なら既存値を残す従来の意味を保つ。
+        int rows = positionMapper.update(null, new LambdaUpdateWrapper<ProjectPosition>()
+                .set(position.getPositionNo() != null, ProjectPosition::getPositionNo, position.getPositionNo())
+                .set(position.getRoleName() != null, ProjectPosition::getRoleName, position.getRoleName())
+                .set(position.getRequiredCount() != null, ProjectPosition::getRequiredCount, position.getRequiredCount())
+                .set(ProjectPosition::getSkillsJson, position.getSkillsJson())
+                .set(ProjectPosition::getUnitPriceMin, position.getUnitPriceMin())
+                .set(ProjectPosition::getUnitPriceMax, position.getUnitPriceMax())
+                .set(position.getStartDate() != null, ProjectPosition::getStartDate, position.getStartDate())
+                .set(ProjectPosition::getEndDate, position.getEndDate())
+                .set(position.getLocation() != null, ProjectPosition::getLocation, position.getLocation())
+                .set(position.getAllocationPercent() != null, ProjectPosition::getAllocationPercent, position.getAllocationPercent())
+                .set(position.getPriority() != null, ProjectPosition::getPriority, position.getPriority())
+                .set(ProjectPosition::getVersion, position.getVersion() + 1)
+                .set(ProjectPosition::getUpdatedAt, LocalDateTime.now(clock))
+                .eq(ProjectPosition::getId, position.getId())
+                .eq(ProjectPosition::getVersion, position.getVersion()));
         if (rows == 0) {
             throw BusinessException.of(409, "error.common.optimisticLock");
         }

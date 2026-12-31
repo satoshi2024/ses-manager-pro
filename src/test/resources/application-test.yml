@@ -161,6 +161,10 @@ spring:
         - classpath:sql/schema-general-ledger-h2.sql
         # V292（#1599）: 顧客の登録者
         - classpath:sql/schema-customer-created-by-h2.sql
+        # V306（#1689）: 客先工数差異の確認記録の専用表
+        - classpath:sql/schema-attendance-discrepancy-confirmation-h2.sql
+        # V308（#1696）: 編集画面の楽観ロック版列（全表の作成より後）
+        - classpath:sql/schema-optimistic-lock-edit-h2.sql
       data-locations:
         - classpath:sql/dummy.sql
 

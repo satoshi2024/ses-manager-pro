@@ -146,11 +146,13 @@ class GlobalActorEpochWriterIntegrationTest {
         SysUser rename = new SysUser();
         rename.setRealName("表示名だけ変更");
         rename.setEmail("renamed@example.com");
+        rename.setVersion(0);
         sysUserService.updateUser(renamed, rename, operator);
         assertEquals(renamedBefore, actorEpoch(renamed), "表示名・emailの変更では進めない");
 
         SysUser roleChange = new SysUser();
         roleChange.setRole("HR");
+        roleChange.setVersion(0);
         sysUserService.updateUser(changed, roleChange, operator);
         assertEquals(changedBefore + 1, actorEpoch(changed), "role変更と割当置換で合わせて1回");
         assertEquals("HR", sysUserMapper.selectById(changed).getRole());
@@ -207,11 +209,13 @@ class GlobalActorEpochWriterIntegrationTest {
         SysUser sameTenant = new SysUser();
         sameTenant.setTenantId(TENANT);
         sameTenant.setRealName("同じtenantは受け付ける");
+        sameTenant.setVersion(0);
         sysUserService.updateUser(target, sameTenant, operator);
         assertEquals("同じtenantは受け付ける", sysUserMapper.selectById(target).getRealName());
 
         SysUser otherTenant = new SysUser();
         otherTenant.setTenantId("other-tenant");
+        otherTenant.setVersion(1);
         BusinessException error = assertThrows(BusinessException.class,
                 () -> sysUserService.updateUser(target, otherTenant, operator));
         assertEquals(400, error.getCode());

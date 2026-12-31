@@ -40,4 +40,11 @@ public class PortalBpAvailabilityRequest {
 
     @Size(max = 500, message = "error.portal.bp.remarksTooLong")
     private String remarks;
+
+    /**
+     * 編集画面を開いた時の版（#1690、更新時のみ必須）。社内画面
+     * （BpAvailabilityServiceImpl）と同じく、未送信・古い版はどちらも409で断り、
+     * 社内の編集を古いポータル画面から消さない。登録時は使わない。
+     */
+    private Integer version;
 }

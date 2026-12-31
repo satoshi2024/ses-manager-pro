@@ -79,7 +79,7 @@ public class LicensePlan extends BaseEntity {
     /**
      * 楽観ロック用バージョン
      */
+    // 既定値を置かない: 更新で版が送られていないこと（400）と版0を区別するため（#1696）。新規はserviceが0を入れる。
     @Version
-    @Builder.Default
-    private Integer version = 0;
+    private Integer version;
 }

@@ -9,6 +9,9 @@ const SALES_ORDER_TRANSITIONS = {
     '取消': []
 };
 
+// 編集開始時に取得した版（#1691）。保存時に送り、開いた後に他の人が保存していたら409になる。
+let editingSalesOrderVersion = null;
+
 function showSalesOrderError(error, fallback) {
     console.error(fallback, error);
     // double toast is prevented since SES.api already toasts
@@ -127,6 +130,7 @@ function addLineRow(line) {
 }
 
 async function presetFromQuotation(quotationId) {
+    editingSalesOrderVersion = null;
     try {
         const quotation = await SES.api.get(`/api/quotations/${quotationId}`);
         const form = document.getElementById('salesOrderForm');
@@ -179,6 +183,7 @@ async function presetFromQuotation(quotationId) {
 }
 
 async function openSalesOrderModal(id) {
+    editingSalesOrderVersion = null;
     const form = document.getElementById('salesOrderForm');
     form.reset();
     document.getElementById('poWarningText').style.display = 'none';
@@ -188,6 +193,7 @@ async function openSalesOrderModal(id) {
         title.textContent = SES.i18n.t('salesOrder.edit.title', '注文編集');
         try {
             const detail = await SES.api.get(`/api/sales-orders/${id}`);
+            editingSalesOrderVersion = detail.version != null ? detail.version : null;
             form.id.value = detail.id;
             form.customerId.value = detail.customerId;
             form.contactId.value = detail.contactId || '';
@@ -255,6 +261,7 @@ async function saveSalesOrder() {
         contractType: form.contractType.value || null,
         settlementUnitMinutes: form.settlementUnitMinutes.value === '' ? null : parseInt(form.settlementUnitMinutes.value, 10),
         settlementMethod: form.settlementMethod.value || '上下割',
+        version: editingSalesOrderVersion,
         lines: lines
     };
     const id = form.id.value;

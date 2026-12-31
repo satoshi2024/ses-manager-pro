@@ -7,4 +7,6 @@ import lombok.Data;
 public class InvoiceSubjectUpdateRequest {
     private String subject;
     private String remarks;
+    /** 編集画面を開いた時の請求書の版（#1696）。未送信は400、古ければ409。 */
+    private Integer version;
 }

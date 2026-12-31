@@ -82,7 +82,9 @@ class TestIsolationAuditTest {
             entry("com.ses.config.LocalLoginModeProductionIntegrationTest", "本物の起動時検査が起動の前のDBを読み、緊急の入口が起動の最後にcommitする（テストTXの外）・login・設定コード・commitの後の通知", true, "専用H2 DB（ent_auth_f1_local_mode）を@DirtiesContextで破棄し、試験の時計をresetする。緊急の口座の認証アプリはDELETE FROMで登録し直す", "ent-auth-f1-local-mode"),
             entry("com.ses.config.OidcLoginModeProductionIntegrationTest", "本物の起動時検査が起動の前のDBを読む・OIDCのloginの完了（永続session・監査）と機能の開放のcommit", true, "専用H2 DB（ent_auth_f1_oidc_mode）を@DirtiesContextで破棄し、試験の時計をresetする", "ent-auth-f1-oidc-mode"),
             entry("com.ses.service.gl.GlAutoPostingH2IntegrationTest", "REQUIRES_NEWによる自動仕訳のcommit可視性と再試行検証", true, "テスト固有のGL・請求・BP・経費・マスタ行を@AfterEachでDELETE", "gl-auto-posting-h2"),
-            entry("com.ses.service.gl.GlBankStatementH2IntegrationTest", "入金・支払対応づけの自動仕訳はcommit後のafterCommitで作られるため実commitで検証", true, "テスト固有の銀行明細・GL・請求・BP・経費・マスタ行を@AfterEachでDELETE", "gl-bank-statement-h2")
+            entry("com.ses.service.gl.GlBankStatementH2IntegrationTest", "入金・支払対応づけの自動仕訳はcommit後のafterCommitで作られるため実commitで検証", true, "テスト固有の銀行明細・GL・請求・BP・経費・マスタ行を@AfterEachでDELETE", "gl-bank-statement-h2"),
+            entry("com.ses.concurrent.PrivateNoteFirstSave1695Test", "機密メモ初回保存の同時実行（別threadのcommit可視性。クラスTXでは行lockによる直列化を検証できない）", true, "専用H2 DB（private-note-1695-test）とテスト固有の文書版・文書・1on1・要員・HR利用者を@AfterEachでDELETE FROM", "private-note-1695"),
+            entry("com.ses.attendance.AttendanceDiscrepancyFirstSave1689Test", "差異確認の同時初回保存（別threadのcommit可視性）", true, "専用H2 DBとテスト固有の要員・勤怠月・確認行を@AfterEachでDELETE FROM", "attendance-discrepancy-1689")
     );
 
     /** テストTXの外でcommitする経路の目印。これらで確定した行はテストTXのrollbackでは消えない。 */

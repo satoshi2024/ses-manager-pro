@@ -118,12 +118,15 @@ class Issue1157To1161Test {
                 .systemCode("SLACK").systemName("Slack").systemType("SAAS_COLLAB")
                 .authType("OAUTH2").isActive(1).build();
         current.setId(5L);
+        current.setVersion(0);
         when(systemMapper.selectById(5L)).thenReturn(current);
+        when(systemMapper.updateById(current)).thenReturn(1);
         ExternalAccountServiceImpl service = externalAccountService(systemMapper);
 
         ExternalAccountSystem patch = new ExternalAccountSystem();
         patch.setId(5L);
         patch.setIsActive(0);
+        patch.setVersion(0);
         ExternalAccountSystem saved = service.saveSystem(patch);
         assertEquals(0, saved.getIsActive());
         assertEquals("Slack", saved.getSystemName());

@@ -556,6 +556,8 @@ class ProductionLocalLoginHardeningIntegrationTest {
         SecurityContextHolder.getContext().setAuthentication(operator);
         com.ses.entity.SysUser update = new com.ses.entity.SysUser();
         update.setPassword("Administrator-Set-2026");
+        update.setVersion(jdbc.queryForObject("SELECT version FROM sys_user WHERE id = ?",
+                Integer.class, targetId));
         com.ses.service.accounting.AccountingTenantContextHolder.runWithTenant("default",
                 () -> sysUserService.updateUser(targetId, update, operator));
         SecurityContextHolder.clearContext();

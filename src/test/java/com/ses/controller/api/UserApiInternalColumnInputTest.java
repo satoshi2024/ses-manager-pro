@@ -64,7 +64,7 @@ class UserApiInternalColumnInputTest {
 
         mockMvc.perform(put("/api/users/{id}", targetId).with(operator).with(csrf())
                         .contentType(MediaType.APPLICATION_JSON)
-                        .content("{\"username\":\"" + username + "\",\"realName\":\"更新後\",\"role\":\"管理者\","
+                        .content("{\"username\":\"" + username + "\",\"realName\":\"更新後\",\"role\":\"管理者\",\"version\":0,"
                                 + INTERNAL_COLUMNS + "}"))
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.code").value(200));
@@ -88,7 +88,7 @@ class UserApiInternalColumnInputTest {
 
         mockMvc.perform(put("/api/users/{id}", targetId).with(operator).with(csrf())
                         .contentType(MediaType.APPLICATION_JSON)
-                        .content("{\"username\":\"" + username + "\",\"failedCount\":0,"
+                        .content("{\"username\":\"" + username + "\",\"version\":0,\"failedCount\":0,"
                                 + "\"lockedUntil\":\"2001-01-01T00:00:00\"}"))
                 .andExpect(status().isOk());
 

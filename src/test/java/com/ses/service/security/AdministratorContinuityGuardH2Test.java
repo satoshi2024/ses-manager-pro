@@ -214,6 +214,7 @@ class AdministratorContinuityGuardH2Test {
         linkedAdmin("ops-c");
         SysUser body = new SysUser();
         body.setRole("マネージャー");
+        body.setVersion(0);
 
         assertDoesNotThrow(() -> sysUserService.deleteUser(deleted, authentication()));
         assertDoesNotThrow(() -> sysUserService.updateUser(demoted, body, authentication()));
@@ -239,6 +240,7 @@ class AdministratorContinuityGuardH2Test {
         linkedAdmin("ops-b");
         SysUser body = new SysUser();
         body.setRole("マネージャー");
+        body.setVersion(0);
 
         BusinessException rejected = assertThrows(BusinessException.class,
                 () -> sysUserService.updateUser(first, body, authentication()));
@@ -251,6 +253,7 @@ class AdministratorContinuityGuardH2Test {
         long breakGlass = breakGlassAdmin(BREAK_GLASS_A);
         SysUser body = new SysUser();
         body.setUsername(BREAK_GLASS_A + "-renamed");
+        body.setVersion(0);
 
         BusinessException rejected = assertThrows(BusinessException.class,
                 () -> sysUserService.updateUser(breakGlass, body, authentication()));
@@ -428,6 +431,7 @@ class AdministratorContinuityGuardH2Test {
         member(member, 2L);
         SysUser promote = new SysUser();
         promote.setRole("管理者");
+        promote.setVersion(0);
         assertDoesNotThrow(() -> sysUserService.updateUser(member, promote, authentication()));
         assertEquals("管理者", jdbc.queryForObject("SELECT role FROM sys_user WHERE id = ?", String.class, member));
 
@@ -435,11 +439,14 @@ class AdministratorContinuityGuardH2Test {
         linkedAdmin("promote-d");
         SysUser demote = new SysUser();
         demote.setRole("マネージャー");
+        demote.setVersion(0);
         assertDoesNotThrow(() -> sysUserService.updateUser(third, demote, authentication()), "3名から2名は割らない");
         long second = jdbc.queryForObject("SELECT id FROM sys_user WHERE username = 'rb-guard-h2-promote-b'", Long.class);
+        demote.setVersion(0);
         assertDoesNotThrow(() -> sysUserService.updateUser(second, demote, authentication()),
                 "privacy-admin は2名から1名への降格も割らない（1名でよい）");
         long first = jdbc.queryForObject("SELECT id FROM sys_user WHERE username = 'rb-guard-h2-promote-a'", Long.class);
+        demote.setVersion(0);
         BusinessException rejected = assertThrows(BusinessException.class,
                 () -> sysUserService.updateUser(first, demote, authentication()));
         assertEquals(400, rejected.getCode());

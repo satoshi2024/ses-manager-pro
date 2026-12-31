@@ -1662,6 +1662,7 @@ public class InvoiceServiceImplTest {
         invoice.setLegalEntityId(1L);
         invoice.setBillingMonth("2026-07");
         invoice.setStatus("未送付");
+        invoice.setVersion(0);
         invoice.setTaxRate(new BigDecimal("0.10"));
         invoice.setTaxRoundingMode("DOWN");
         return invoice;
@@ -1763,10 +1764,36 @@ public class InvoiceServiceImplTest {
                 new com.ses.dto.invoice.InvoiceSubjectUpdateRequest();
         request.setSubject("2026年7月分 システム開発支援業務");
         request.setRemarks("振込手数料は貴社にてご負担ください。");
+        request.setVersion(0);
+        when(invoiceMapper.update(any(), any())).thenReturn(1);
         Invoice updated = invoiceService.updateSubject(1L, request);
 
         assertEquals("2026年7月分 システム開発支援業務", updated.getSubject());
         assertEquals("振込手数料は貴社にてご負担ください。", updated.getRemarks());
+    }
+
+    /** #1696: 件名・備考の編集は版なし400、古い版409で先の変更を残す。 */
+    @Test
+    void updateSubject_版なし400古い版409() {
+        Invoice invoice = editableInvoice();
+        invoice.setVersion(2);
+        invoice.setSubject("先の人の件名");
+        when(invoiceMapper.selectOne(any())).thenReturn(invoice);
+        when(invoicePaymentMapper.selectList(any())).thenReturn(List.of());
+
+        com.ses.dto.invoice.InvoiceSubjectUpdateRequest noVersion =
+                new com.ses.dto.invoice.InvoiceSubjectUpdateRequest();
+        noVersion.setSubject("版なし");
+        assertEquals(400, assertThrows(BusinessException.class,
+                () -> invoiceService.updateSubject(1L, noVersion)).getCode());
+
+        com.ses.dto.invoice.InvoiceSubjectUpdateRequest stale =
+                new com.ses.dto.invoice.InvoiceSubjectUpdateRequest();
+        stale.setSubject("後の人の件名");
+        stale.setVersion(1);
+        assertEquals(409, assertThrows(BusinessException.class,
+                () -> invoiceService.updateSubject(1L, stale)).getCode());
+        assertEquals("先の人の件名", invoice.getSubject());
     }
 
     @Test

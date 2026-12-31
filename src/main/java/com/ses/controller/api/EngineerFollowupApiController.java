@@ -42,6 +42,7 @@ public class EngineerFollowupApiController {
         dataScopeService.assertAllowedEngineer(engineerId);
         validate(followup);
         com.ses.common.util.EntityProtectUtil.protectForCreate(followup);
+        followup.setVersion(null);
         followup.setEngineerId(engineerId);
         return ApiResult.success(engineerFollowupService.save(followup));
     }
@@ -50,12 +51,20 @@ public class EngineerFollowupApiController {
     public ApiResult<Boolean> update(@PathVariable Long engineerId, @PathVariable Long id, @Valid @RequestBody EngineerFollowup followup) {
         dataScopeService.assertAllowedEngineer(engineerId);
         // 更新対象が本当にこの要員に属するフォロー記録かを確認する（他要員のIDを指定した書き換えを防止）
-        findOwnedOrThrow(engineerId, id);
+        EngineerFollowup current = findOwnedOrThrow(engineerId, id);
+        // #1696: 編集画面を開いた時の版が必須。未送信は400、古い版は409。
+        if (followup.getVersion() == null || followup.getVersion() < 0) {
+            throw BusinessException.of(400, "error.common.versionRequired");
+        }
+        if (!followup.getVersion().equals(current.getVersion())) {
+            throw BusinessException.of(409, "error.common.optimisticLock");
+        }
         validate(followup);
         followup.setId(id);
         followup.setEngineerId(engineerId);
-        boolean success = engineerFollowupService.updateById(followup);
-        if (!success) throw BusinessException.of(404, "error.scope.notFound");
+        if (!engineerFollowupService.updateById(followup)) {
+            throw BusinessException.of(409, "error.common.optimisticLock");
+        }
         return ApiResult.success(true);
     }
 

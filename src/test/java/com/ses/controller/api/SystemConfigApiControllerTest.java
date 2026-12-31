@@ -8,6 +8,8 @@ import java.util.ArrayList;
 import java.util.List;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertNotEquals;
+import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.when;
 
@@ -29,5 +31,36 @@ class SystemConfigApiControllerTest {
 
         assertEquals(List.of("company.name"),
                 result.stream().map(SystemConfig::getConfigKey).toList());
+    }
+
+    @Test
+    void list_伏せ字項目は値を出さずfingerprintだけを返す() {
+        SystemConfigService service = mock(SystemConfigService.class);
+        when(service.all()).thenReturn(new ArrayList<>(List.of(
+                new SystemConfig("notification.webhook-url",
+                        "https://hooks.example.com/secret", "Webhook"),
+                new SystemConfig("company.name", "SES Manager Pro", "会社名"))));
+
+        List<SystemConfig> result = new SystemConfigApiController(service).list().getData();
+
+        SystemConfig webhook = result.get(0);
+        assertEquals("********", webhook.getConfigValue());
+        assertEquals(SystemConfigService.maskedValueFingerprint("https://hooks.example.com/secret"),
+                webhook.getValueFingerprint());
+        assertNotEquals("https://hooks.example.com/secret", webhook.getValueFingerprint());
+        assertNull(result.get(1).getValueFingerprint(), "伏せ字でない項目にfingerprintは付けない");
+    }
+
+    @Test
+    void list_未設定の伏せ字項目にもfingerprintを返す() {
+        SystemConfigService service = mock(SystemConfigService.class);
+        when(service.all()).thenReturn(new ArrayList<>(List.of(
+                new SystemConfig("notification.webhook-url", "", "Webhook"))));
+
+        List<SystemConfig> result = new SystemConfigApiController(service).list().getData();
+
+        assertEquals("", result.get(0).getConfigValue());
+        assertEquals(SystemConfigService.maskedValueFingerprint(""),
+                result.get(0).getValueFingerprint());
     }
 }

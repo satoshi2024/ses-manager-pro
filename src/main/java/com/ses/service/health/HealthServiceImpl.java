@@ -1954,10 +1954,20 @@ public class HealthServiceImpl {
             report.setWorkplaceId(workplaceId);
             report.setFiscalYear(year);
             report.setSubmittedDate(submitted);
-            checkupReportMapper.insert(report);
+            try {
+                checkupReportMapper.insert(report);
+            } catch (DuplicateKeyException e) {
+                // 同じ年度の報告を並行して初めて記録したとき。成功の監査を残さず
+                // 409で断る（#1697）。
+                throw BusinessException.of(409, "error.common.optimisticLock");
+            }
         } else {
             report.setSubmittedDate(submitted);
-            checkupReportMapper.updateById(report);
+            if (checkupReportMapper.updateById(report) != 1) {
+                // 版違いで0件（#1697）。提出日が保存されていないのに成功の
+                // 監査（下の audit）を残さない。
+                throw BusinessException.of(409, "error.common.optimisticLock");
+            }
         }
         audit("HEALTH_CHECKUP_REPORT_SUBMITTED", "LABOR_WORKPLACE", workplaceId);
     }

@@ -338,7 +338,9 @@
             availableFrom: $('#rv-availableFrom').val() || null,
             remarks: $('#rv-remarks').val().trim() || null,
             skills: skills,
-            reviewNote: $('#rv-reviewNote').val().trim() || null
+            reviewNote: $('#rv-reviewNote').val().trim() || null,
+            // 画面を開いた時の version（#1694）。古い画面からの保存・確定は 409。
+            version: currentJob && currentJob.version != null ? currentJob.version : null
         };
     }
 
@@ -407,7 +409,11 @@
                     data: JSON.stringify(data),
                     headers: SES.csrf.header(),
                     success: function (res) {
-                        if (res.code === 200) Toast.success(t('mailIngestion.msg.draftSaved', '一時保存しました。'));
+                        if (res.code === 200) {
+                            // 一時保存でサーバの version が 1 進むため、続けて確定できるよう合わせる（#1694）
+                            if (currentJob && currentJob.version != null) currentJob.version += 1;
+                            Toast.success(t('mailIngestion.msg.draftSaved', '一時保存しました。'));
+                        }
                         else Toast.error(res.message);
                     },
                     error: function (xhr) { Toast.error(xhrMessage(xhr, t('mailIngestion.msg.draftSaveFailed', '一時保存に失敗しました。'))); }

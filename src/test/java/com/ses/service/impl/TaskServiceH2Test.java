@@ -107,17 +107,19 @@ public class TaskServiceH2Test {
         Task created = taskService.createTask(task, 1L);
 
         Task updated = taskService.updateTaskDetails(created.getId(), "QA3-タスク変更後", "QA3説明変更後",
-                null, null, null, "HIGH", 1L);
+                null, null, null, "HIGH", taskService.getById(created.getId()).getVersion(), 1L);
         assertEquals("QA3-タスク変更後", updated.getTitle());
         assertEquals("QA3説明変更後", updated.getDescription());
         assertEquals("QA3-タスク変更後", taskService.getById(created.getId()).getTitle());
 
         // 未送信（null）は保持、詳細の空文字はクリア
-        Task kept = taskService.updateTaskDetails(created.getId(), null, "", null, null, null, null, 1L);
+        Task kept = taskService.updateTaskDetails(created.getId(), null, "", null, null, null, null,
+                taskService.getById(created.getId()).getVersion(), 1L);
         assertEquals("QA3-タスク変更後", kept.getTitle());
         assertNull(taskService.getById(created.getId()).getDescription());
 
         assertThrows(BusinessException.class, () ->
-                taskService.updateTaskDetails(created.getId(), "  ", null, null, null, null, null, 1L));
+                taskService.updateTaskDetails(created.getId(), "  ", null, null, null, null, null,
+                        taskService.getById(created.getId()).getVersion(), 1L));
     }
 }

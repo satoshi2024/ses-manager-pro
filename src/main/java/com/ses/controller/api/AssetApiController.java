@@ -167,7 +167,7 @@ public class AssetApiController {
                 req.getInsuranceClaimStatus(),
                 req.getInsuranceClaimedAt(),
                 req.getDocumentIds(),
-                currentUserId);
+                currentUserId, req.getVersion());
         return ApiResult.success(updated);
     }
 

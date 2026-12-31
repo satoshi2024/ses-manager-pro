@@ -133,6 +133,7 @@ public class TaskApiController {
                 req.getDueDate(),
                 req.getClearDueDate(),
                 req.getPriority(),
+                req.getVersion(),
                 userId);
         return ApiResult.success(updated);
     }

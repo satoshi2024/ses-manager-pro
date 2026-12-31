@@ -331,7 +331,11 @@ function openQuotationModalById(id) {
     }).catch(err => SES.toast.error(SES.errorText(err)));
 }
 
+// 編集開始時に取得した版（#1691）。保存時に送り、開いた後に他の人が保存していたら409になる。
+let editingQuotationVersion = null;
+
 function openQuotationModal(q) {
+    editingQuotationVersion = q && q.version != null ? q.version : null;
     // 見出しは新規/編集/閲覧（受注・失注済み）で切り替える（#183）。
     const modalTitle = document.getElementById('quotationModalTitle');
     if (modalTitle) {
@@ -457,6 +461,7 @@ function collectForm() {
         showAgeGender: form.showAgeGender.checked ? 1 : 0,
         showPeriodTotal: form.showPeriodTotal.checked ? 1 : 0,
         salesUserId: form.salesUserId.value || null,
+        version: editingQuotationVersion,
         lines: lines
     };
 }

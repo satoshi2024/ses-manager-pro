@@ -430,8 +430,24 @@ public class CandidateServiceImpl extends ServiceImpl<CandidateMapper, Candidate
                                             "LABOR_CONDITION_NOTICE"));
             for (com.ses.entity.DocumentDelivery delivery : deliveries) {
                 if (delivery.getEngineerId() == null) {
+                    // engineer_id の1列だけを、未設定の行に限って書く（#1697）。
+                    // 全列の書き戻しが版違いで0件になると、通知書が要員に
+                    // 紐づかないまま変換が成功と出る。0件は変換ごと409で止める。
+                    com.baomidou.mybatisplus.core.conditions.update.LambdaUpdateWrapper<
+                            com.ses.entity.DocumentDelivery> wrapper =
+                            new com.baomidou.mybatisplus.core.conditions.update.LambdaUpdateWrapper<
+                                    com.ses.entity.DocumentDelivery>()
+                                    .eq(com.ses.entity.DocumentDelivery::getId, delivery.getId())
+                                    .eq(com.ses.entity.DocumentDelivery::getTenantId, tenantId)
+                                    .isNull(com.ses.entity.DocumentDelivery::getEngineerId)
+                                    .set(com.ses.entity.DocumentDelivery::getEngineerId, engineerId)
+                                    .set(com.ses.entity.DocumentDelivery::getUpdatedAt,
+                                            LocalDateTime.now())
+                                    .setSql("version = COALESCE(version, 0) + 1");
+                    if (documentDeliveryMapper.update(null, wrapper) != 1) {
+                        throw BusinessException.of(409, "error.common.optimisticLock");
+                    }
                     delivery.setEngineerId(engineerId);
-                    documentDeliveryMapper.updateById(delivery);
                 }
                 if (documentLinkCommandService != null && delivery.getDocumentId() != null) {
                     // 冪等。文書tenantと一致しない場合は窓口が409で止める（別tenantのlinkを作らない）。

@@ -56,6 +56,7 @@ public class SkillTagApiController {
         SkillTag skillTag = new SkillTag();
         org.springframework.beans.BeanUtils.copyProperties(skillDto, skillTag);
         com.ses.common.util.EntityProtectUtil.protectForCreate(skillTag);
+        skillTag.setVersion(null);
         return ApiResult.success(skillTagService.save(skillTag));
     }
 
@@ -65,11 +66,23 @@ public class SkillTagApiController {
     @PutMapping("/{id}")
     @PreAuthorize("hasAnyRole('管理者', 'HR', 'マネージャー')")
     public ApiResult<Boolean> update(@PathVariable Long id, @Valid @RequestBody com.ses.dto.skill.SkillTagSaveDto skillDto) {
+        // #1696: 開いた時の版が必須。未送信は400、古い版は409。
+        if (skillDto.getVersion() == null || skillDto.getVersion() < 0) {
+            throw com.ses.common.exception.BusinessException.of(400, "error.common.versionRequired");
+        }
+        SkillTag current = skillTagService.getById(id);
+        if (current == null) {
+            throw com.ses.common.exception.BusinessException.of(404, "error.scope.notFound");
+        }
+        if (!skillDto.getVersion().equals(current.getVersion())) {
+            throw com.ses.common.exception.BusinessException.of(409, "error.common.optimisticLock");
+        }
         SkillTag skillTag = new SkillTag();
         org.springframework.beans.BeanUtils.copyProperties(skillDto, skillTag);
         skillTag.setId(id);
-        boolean success = skillTagService.updateById(skillTag);
-        if (!success) throw com.ses.common.exception.BusinessException.of(404, "error.scope.notFound");
+        if (!skillTagService.updateById(skillTag)) {
+            throw com.ses.common.exception.BusinessException.of(409, "error.common.optimisticLock");
+        }
         return ApiResult.success(true);
     }
 
