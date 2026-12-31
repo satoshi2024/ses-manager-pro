@@ -975,7 +975,16 @@ public class GlAutoPostingServiceImpl implements GlAutoPostingService {
             closingService.assertMonthOpenIfEnabled(tenantId, entityId, ex.getExpenseDate());
         }
 
-        expenseRequestMapper.update(null, new UpdateWrapper<ExpenseRequest>()
+        // #1662: 申請中（承認前・未計上）の会計専用項目（確定科目・税区分・税額・
+        // 帳簿のみ特例・取引先・登録番号）の保存でversionを進めると、承認engineの
+        // 対象version検証に当たって「承認対象が変更されたため適用されませんでした」
+        // 競合になり、経理が会計欄を直すたび再申請が要ってしまう。金額・科目・内容
+        // など申請内容はこの経路では変わらず、仕訳は承認時に最新値で生成されるため、
+        // 申請中だけversionを据え置いて競合対象外にする。申請内容の変更（本人編集・
+        // 領収書差替）は従来どおりversionを進め、競合として止まる。
+        // 承認済・計上済みは従来どおりversionを進める（差替依頼と楽観ロックのため）。
+        boolean preApproval = "申請中".equals(ex.getStatus()) && activeEntries.isEmpty();
+        UpdateWrapper<ExpenseRequest> update = new UpdateWrapper<ExpenseRequest>()
                 .eq("id", id)
                 .set("expense_account_code", blankToNull(req.getExpenseAccountCode()))
                 .set("tax_code", blankToNull(req.getTaxCode()))
@@ -983,8 +992,11 @@ public class GlAutoPostingServiceImpl implements GlAutoPostingService {
                 .set("ledger_only_reason", blankToNull(req.getLedgerOnlyReason()))
                 .set(req.getCounterpartyName() != null, "counterparty_name", blankToNull(req.getCounterpartyName()))
                 .set(req.getInvoiceRegNo() != null, "invoice_reg_no", blankToNull(req.getInvoiceRegNo()))
-                .set(req.getHasInvoiceReg() != null, "has_invoice_reg", req.getHasInvoiceReg())
-                .setSql("version = version + 1"));
+                .set(req.getHasInvoiceReg() != null, "has_invoice_reg", req.getHasInvoiceReg());
+        if (!preApproval) {
+            update.setSql("version = version + 1");
+        }
+        expenseRequestMapper.update(null, update);
 
         if (!activeEntries.isEmpty()) {
             enqueue(tenantId, entityId, SRC_EXPENSE_REQUEST, id, EVT_EXPENSE_APPROVAL_REPLACE,

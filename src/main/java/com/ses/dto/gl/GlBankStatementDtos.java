@@ -102,6 +102,8 @@ public final class GlBankStatementDtos {
         private Long glEntryId;
         private boolean duplicate;
         private List<CandidateView> candidates;
+        /** 候補が全体上限（50件）を超えて打ち切られたか。画面で続きがある旨を表示する。 */
+        private boolean candidatesTruncated;
         private List<LinkView> links;
     }
 
@@ -113,7 +115,14 @@ public final class GlBankStatementDtos {
         private Long targetId;
         private String label;
         private BigDecimal amount;
+        /** 支払日・入金日・期日・仕訳日など、候補の代表日（#1663。同額候補の区別に使う）。 */
         private LocalDate date;
+        /** 対象月（BP支払の稼働月・請求書の請求月。yyyy-MM、#1663）。 */
+        private String targetMonth;
+        /** 要員名（BP支払・経費。#1663）。 */
+        private String personName;
+        /** 案件名（BP支払。#1663）。 */
+        private String projectName;
         private int score;
         private boolean amountMatch;
         private boolean nameMatch;

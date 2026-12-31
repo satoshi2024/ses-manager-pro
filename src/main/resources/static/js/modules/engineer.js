@@ -866,6 +866,12 @@ async function exportEngineersCsv() {
 
 function importEngineersCsv(input) {
     if (!input.files || input.files.length === 0) return;
+    // 上限（10MB）超過は送る前に理由と分け方を示す（#1664）
+    if (input.files[0].size > 10 * 1024 * 1024) {
+        Toast.error(SES.i18n.t('error.import.csvTooLarge'));
+        input.value = '';
+        return;
+    }
     const formData = new FormData();
     formData.append('file', input.files[0]);
 

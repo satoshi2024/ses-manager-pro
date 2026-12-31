@@ -1000,6 +1000,31 @@ class GlAutoPostingH2IntegrationTest {
     }
 
     @Test
+    void 経費1662_申請中の会計情報保存はversionを進めず承認競合にしない() {
+        // 申請中（承認前）の経費。承認snapshotはこのversionを保持している想定。
+        jdbcTemplate.update("INSERT INTO t_expense_request (id, engineer_id, expense_no, expense_date, category, amount, "
+                + "description, status, version, deleted_flag) "
+                + "VALUES (9312, 9301, 'EX-9312', '2026-10-20', '交通費', 11000, '移動費', '申請中', 5, 0)");
+        ExpenseAccountingConfirmRequest ec = new ExpenseAccountingConfirmRequest();
+        ec.setExpenseAccountCode("6150");
+        ec.setTaxCode("PUR_10_LEDGER_ONLY");
+        ec.setTaxAmount(new BigDecimal("1000"));
+        ec.setLedgerOnlyReason("PUBLIC_TRANSIT");
+        ec.setCounterpartyName("テスト交通");
+        var saved = autoPostingService.confirmExpenseAccounting(9312L, ec);
+        // 会計専用項目は保存されるが、承認対象versionは据え置き（競合にならない）
+        assertThat(saved.getExpenseAccountCode()).isEqualTo("6150");
+        assertThat(saved.getLedgerOnlyReason()).isEqualTo("PUBLIC_TRANSIT");
+        assertThat(saved.getVersion()).isEqualTo(5);
+        assertThat(saved.getAmount()).isEqualByComparingTo("11000");
+
+        // 承認済（計上前でも）は従来どおりversionを進める
+        jdbcTemplate.update("UPDATE t_expense_request SET status = '承認済' WHERE id = 9312");
+        var afterApproval = autoPostingService.confirmExpenseAccounting(9312L, ec);
+        assertThat(afterApproval.getVersion()).isEqualTo(6);
+    }
+
+    @Test
     void 中6_ledger送信は開始日前を成功対象外とし停止中はPENDINGを返す() {
         jdbcTemplate.update("UPDATE m_gl_setting SET auto_posting_start_date = '2026-10-01' WHERE legal_entity_id = ?", ENTITY_ID);
         jdbcTemplate.update("INSERT INTO t_expense_request (id, engineer_id, expense_no, expense_date, category, amount, "

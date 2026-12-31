@@ -18,6 +18,8 @@ public class InvoiceListDto extends Invoice {
     private java.math.BigDecimal effectiveTotal;
     /** 最新の請求書送付メールの状態（QUEUED/SENT/FAILED/DRY_RUN。送付メールが無ければnull。#1266）。 */
     private String deliveryStatus;
+    /** 閲覧可能な法人にこの請求書の確定仕訳があるか（#1660。無ければ仕訳リンクを出さない）。 */
+    private Boolean glEntryExists;
 
     public static InvoiceListDto from(Invoice invoice, String customerName) {
         InvoiceListDto dto = new InvoiceListDto();

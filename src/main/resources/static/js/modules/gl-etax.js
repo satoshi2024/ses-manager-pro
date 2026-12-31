@@ -176,7 +176,7 @@ $(function () {
             const code = r.codeValid ? GL.esc(r.etaxAccountCode)
                 : GL.esc(r.etaxAccountCode || '') + ' <span class="badge bg-danger">' + GL.esc(t('gl.etax.codeMissing')) + '</span>';
             return '<tr><td>' + GL.esc(r.accountCode) + ' ' + GL.esc(r.accountName) + '</td><td class="font-monospace">' + code + '</td><td>'
-                + GL.esc(r.etaxLabel || '') + '</td><td class="small">' + GL.esc(detailLabel(r.detailStatementType)) + '</td><td><button type="button" '
+                + GL.esc(r.etaxLabel || '') + '</td><td class="small">' + GL.esc(detailLabel(r.detailStatementType)) + '</td><td><button type="button" data-gl-write '
                 + 'class="btn btn-sm btn-outline-secondary btn-etax-edit" data-id="' + r.accountId + '">' + GL.esc(t('common.edit')) + '</button></td></tr>';
         }).join('') || emptyRow(5));
     }

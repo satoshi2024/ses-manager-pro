@@ -18,4 +18,6 @@ public class InvoicePaymentResponse {
     private LocalDateTime cancelledAt;
     private Long cancelledBy;
     private String cancelReason;
+    /** 閲覧可能な法人にこの入金の確定仕訳があるか（#1660。無ければ仕訳リンクを出さない）。 */
+    private Boolean glEntryExists;
 }

@@ -264,8 +264,10 @@ public class GlBankStatementServiceImpl implements GlBankStatementService {
         for (ParsedLine line : parsed.lines()) {
             LineView lv = toLineView(null, account, line);
             lv.setDuplicate(!newSet.contains(line));
-            lv.setCandidates(candidatesFor(ctx, line.txDate(), line.direction(), line.amount(),
-                    line.description(), line.counterpartyName()));
+            CandidateResult result = candidatesFor(ctx, line.txDate(), line.direction(), line.amount(),
+                    line.description(), line.counterpartyName());
+            lv.setCandidates(result.candidates());
+            lv.setCandidatesTruncated(result.truncated());
             lines.add(lv);
         }
         lines.sort(Comparator.comparing((LineView l) -> l.getCandidates().isEmpty() ? 0 : 1)
@@ -633,8 +635,8 @@ public class GlBankStatementServiceImpl implements GlBankStatementService {
         private final Map<String, String> accountNames = new HashMap<>();
         private List<InvoiceBalanceDto> outstandingInvoices;
         private List<Map<String, Object>> invoicePaymentCandidates;
-        private List<BpPayment> bpCandidates;
-        private List<ExpenseRequest> expenseCandidates;
+        private List<Map<String, Object>> bpCandidates;
+        private List<Map<String, Object>> expenseCandidates;
         private List<BankStatementLine> transferPool;
         private final Map<String, List<Map<String, Object>>> existingGlCandidates = new HashMap<>();
 
@@ -687,17 +689,17 @@ public class GlBankStatementServiceImpl implements GlBankStatementService {
             return invoicePaymentCandidates;
         }
 
-        private List<BpPayment> bpCandidates() {
+        private List<Map<String, Object>> bpCandidates() {
             if (bpCandidates == null) {
-                List<BpPayment> rows = lineMapper.selectBpCandidates(tenantId, entityId, 200);
+                List<Map<String, Object>> rows = lineMapper.selectBpCandidates(tenantId, entityId, 200);
                 bpCandidates = rows == null ? List.of() : rows;
             }
             return bpCandidates;
         }
 
-        private List<ExpenseRequest> expenseCandidates() {
+        private List<Map<String, Object>> expenseCandidates() {
             if (expenseCandidates == null) {
-                List<ExpenseRequest> rows = lineMapper.selectExpenseCandidates(tenantId, entityId, 200);
+                List<Map<String, Object>> rows = lineMapper.selectExpenseCandidates(tenantId, entityId, 200);
                 expenseCandidates = rows == null ? List.of() : rows;
             }
             return expenseCandidates;
@@ -736,7 +738,11 @@ public class GlBankStatementServiceImpl implements GlBankStatementService {
      * 対応づけ候補。入金は未入金請求書（金額・名前カナ・日付）、出金は未払BP・経費、
      * どちらも摘要規則と口座間振替の相手明細を出す。候補は提示だけで自動確定しない。
      */
-    private List<CandidateView> candidatesFor(CandidateContext ctx, LocalDate txDate, String direction,
+    /** 候補一覧と、全体上限で打ち切ったかどうか（画面に続きがある旨を出すため）。 */
+    private record CandidateResult(List<CandidateView> candidates, boolean truncated) {
+    }
+
+    private CandidateResult candidatesFor(CandidateContext ctx, LocalDate txDate, String direction,
                                               BigDecimal amount, String description, String counterparty) {
         List<CandidateView> candidates = new ArrayList<>();
 
@@ -793,6 +799,7 @@ public class GlBankStatementServiceImpl implements GlBankStatementService {
                 c.setLabel(inv.getInvoiceNo() + " " + inv.getCustomerName());
                 c.setAmount(inv.getBalance());
                 c.setDate(inv.getDueDate());
+                c.setTargetMonth(inv.getBillingMonth());
                 c.setScore(scored.getScore());
                 c.setAmountMatch(scored.isAmountMatch());
                 c.setNameMatch(scored.isNameMatch());
@@ -820,6 +827,7 @@ public class GlBankStatementServiceImpl implements GlBankStatementService {
                 c.setLabel("既存入金 " + nzText((String) row.get("invoiceno")) + " " + nzText(custName));
                 c.setAmount(payAmt);
                 c.setDate(toLocalDate(row.get("paiddate")));
+                c.setTargetMonth((String) row.get("billingmonth"));
                 c.setScore((amountMatch ? 60 : 0) + (nameMatch ? 30 : 0));
                 c.setAmountMatch(amountMatch);
                 c.setNameMatch(nameMatch);
@@ -830,56 +838,73 @@ public class GlBankStatementServiceImpl implements GlBankStatementService {
                     candidatePaymentIds, Set.of(), Set.of());
         } else {
             Set<Long> candidateBpIds = new HashSet<>();
-            for (BpPayment bp : ctx.bpCandidates()) {
-                BigDecimal gross = bpGross(bp);
+            for (Map<String, Object> rawRow : ctx.bpCandidates()) {
+                Map<String, Object> row = lowerKeys(rawRow);
+                Long bpId = ((Number) row.get("id")).longValue();
+                BigDecimal gross = row.get("taxinclusiveamount") != null
+                        ? new BigDecimal(row.get("taxinclusiveamount").toString())
+                        : nz(toBigDecimal(row.get("amount"))).add(nz(toBigDecimal(row.get("taxamount"))));
+                BigDecimal fee = nz(toBigDecimal(row.get("banktransferfee")));
                 boolean exactAmountMatch = gross.compareTo(amount) == 0
-                        || gross.add(nz(bp.getBankTransferFee())).compareTo(amount) == 0;
+                        || gross.add(fee).compareTo(amount) == 0;
                 boolean withinAmount = gross.signum() > 0 && gross.compareTo(amount) <= 0;
-                String bpName = bp.getBpCompanyNameSnapshot() != null ? bp.getBpCompanyNameSnapshot()
-                        : bp.getPayeeCompanyName();
+                String bpName = row.get("bpcompanynamesnapshot") != null
+                        ? (String) row.get("bpcompanynamesnapshot") : (String) row.get("payeecompanyname");
                 boolean nameMatch = PaymentReconciliationServiceImpl.isNameMatch(bpName, counterparty)
                         || PaymentReconciliationServiceImpl.isKanaNameMatch(bpName, counterparty);
                 if (!exactAmountMatch && !nameMatch && !withinAmount) {
                     continue;
                 }
-                candidateBpIds.add(bp.getId());
+                candidateBpIds.add(bpId);
                 int amountScore = exactAmountMatch ? 50
                         : (withinAmount ? (amount.subtract(gross).compareTo(new BigDecimal("2000")) <= 0 ? 25 : 10) : 0);
                 CandidateView c = new CandidateView();
                 c.setType("BP_PAYMENT");
-                c.setTargetId(bp.getId());
-                c.setLabel("BP支払 " + (bpName == null ? "#" + bp.getId() : bpName));
+                c.setTargetId(bpId);
+                c.setLabel("BP支払 " + (bpName == null ? "#" + bpId : bpName));
                 c.setAmount(gross);
-                c.setDate(bp.getPaidDate());
-                c.setScore(amountScore + (nameMatch ? 30 : 0));
+                c.setDate(toLocalDate(row.get("paiddate")));
+                // 同BP・同額が複数あっても区別できるよう対象月・要員・案件を付ける（#1663）
+                c.setTargetMonth((String) row.get("workmonth"));
+                c.setPersonName((String) row.get("engineername"));
+                c.setProjectName((String) row.get("projectname"));
+                c.setScore(amountScore + (nameMatch ? 30 : 0) + dateProximityScore(txDate, c.getDate(), c.getTargetMonth()));
                 c.setAmountMatch(exactAmountMatch);
                 c.setNameMatch(nameMatch);
-                c.setAlreadyPaid("支払済".equals(bp.getStatus()));
+                c.setAlreadyPaid("支払済".equals(row.get("status")));
                 candidates.add(c);
             }
             Set<Long> candidateExpenseIds = new HashSet<>();
-            for (ExpenseRequest ex : ctx.expenseCandidates()) {
-                BigDecimal exAmt = nz(ex.getAmount());
+            for (Map<String, Object> rawRow : ctx.expenseCandidates()) {
+                Map<String, Object> row = lowerKeys(rawRow);
+                Long expenseId = ((Number) row.get("id")).longValue();
+                BigDecimal exAmt = nz(toBigDecimal(row.get("amount")));
                 boolean exactAmountMatch = exAmt.compareTo(amount) == 0;
                 boolean withinAmount = exAmt.signum() > 0 && exAmt.compareTo(amount) <= 0;
+                String engineerName = (String) row.get("engineername");
                 boolean nameMatch = PaymentReconciliationServiceImpl.isNameMatch(
-                        ex.getCounterpartyName(), counterparty);
+                        (String) row.get("counterpartyname"), counterparty)
+                        || PaymentReconciliationServiceImpl.isNameMatch(engineerName, counterparty);
                 if (!exactAmountMatch && !nameMatch && !withinAmount) {
                     continue;
                 }
-                candidateExpenseIds.add(ex.getId());
+                candidateExpenseIds.add(expenseId);
                 int amountScore = exactAmountMatch ? 50
                         : (withinAmount ? (amount.subtract(exAmt).compareTo(new BigDecimal("2000")) <= 0 ? 25 : 10) : 0);
                 CandidateView c = new CandidateView();
                 c.setType("EXPENSE_REQUEST");
-                c.setTargetId(ex.getId());
-                c.setLabel("経費 " + nzText(ex.getExpenseNo()) + " " + nzText(ex.getCategory()));
+                c.setTargetId(expenseId);
+                String counterpartyName = (String) row.get("counterpartyname");
+                c.setLabel("経費 " + nzText((String) row.get("expenseno")) + " " + nzText((String) row.get("category"))
+                        + (counterpartyName == null || counterpartyName.isBlank() ? "" : " " + counterpartyName));
                 c.setAmount(exAmt);
-                c.setDate(ex.getPaidDate() != null ? ex.getPaidDate() : ex.getExpenseDate());
-                c.setScore(amountScore + (nameMatch ? 30 : 0));
+                LocalDate paidDate = toLocalDate(row.get("paiddate"));
+                c.setDate(paidDate != null ? paidDate : toLocalDate(row.get("expensedate")));
+                c.setPersonName(engineerName);
+                c.setScore(amountScore + (nameMatch ? 30 : 0) + dateProximityScore(txDate, c.getDate(), null));
                 c.setAmountMatch(exactAmountMatch);
                 c.setNameMatch(nameMatch);
-                c.setAlreadyPaid("支払済".equals(ex.getStatus()));
+                c.setAlreadyPaid("支払済".equals(row.get("status")));
                 candidates.add(c);
             }
             addExistingGlEntryCandidates(candidates, ctx, txDate, "CREDIT", amount,
@@ -911,8 +936,18 @@ public class GlBankStatementServiceImpl implements GlBankStatementService {
             }
         }
 
-        candidates.sort(Comparator.comparingInt(CandidateView::getScore).reversed());
-        return candidates.size() > 50 ? candidates.subList(0, 50) : candidates;
+        // 金額一致を先に並べ、金額不一致は合算・一部支払の可能性として後ろに分ける（#1663）。
+        // 不一致候補は画面で折りたたんで分離表示するため少数に絞らず、変更前の全体上限50件まで残す。
+        // 10件で打ち切ると11件以上の合算振込が対応づけできず、BP支払と経費で枠を奪い合う。
+        // 金額一致が先に並ぶので、不一致候補が同額の正しい候補を上限の外へ押し出すことはない。
+        candidates.sort(Comparator
+                .comparing((CandidateView c) -> !c.isAmountMatch() && !"ACCOUNT".equals(c.getType()))
+                .thenComparing(Comparator.comparingInt(CandidateView::getScore).reversed())
+                .thenComparing(c -> c.getDate() == null ? LocalDate.MAX : c.getDate())
+                .thenComparing(c -> c.getTargetId() == null ? Long.MAX_VALUE : c.getTargetId()));
+        boolean truncated = candidates.size() > 50;
+        List<CandidateView> result = truncated ? new ArrayList<>(candidates.subList(0, 50)) : candidates;
+        return new CandidateResult(result, truncated);
     }
 
     /** 同じ口座・借貸・金額の既存確定仕訳をリンク専用候補として追加する（#1573）。 */
@@ -2074,6 +2109,38 @@ public class GlBankStatementServiceImpl implements GlBankStatementService {
         return row;
     }
 
+    private static BigDecimal toBigDecimal(Object value) {
+        return value == null ? null : new BigDecimal(value.toString());
+    }
+
+    /**
+     * 候補の日付（支払日等）や対象月が明細日に近いほど少しだけ上位にする（#1663）。
+     * 金額・名前の一致（50/30点）を覆さない範囲の補助点で、同額候補の並びを安定させる。
+     */
+    private static int dateProximityScore(LocalDate txDate, LocalDate candidateDate, String targetMonth) {
+        if (txDate == null) {
+            return 0;
+        }
+        LocalDate ref = candidateDate;
+        if (ref == null && targetMonth != null && targetMonth.matches("\\d{4}-\\d{2}")) {
+            ref = java.time.YearMonth.parse(targetMonth).atEndOfMonth();
+        }
+        if (ref == null) {
+            return 0;
+        }
+        long days = Math.abs(java.time.temporal.ChronoUnit.DAYS.between(txDate, ref));
+        if (days <= 7) {
+            return 5;
+        }
+        if (days <= 31) {
+            return 3;
+        }
+        if (days <= 62) {
+            return 1;
+        }
+        return 0;
+    }
+
     private static LocalDate toLocalDate(Object value) {
         if (value instanceof LocalDate d) {
             return d;
@@ -2443,8 +2510,10 @@ public class GlBankStatementServiceImpl implements GlBankStatementService {
             return lv;
         }).toList());
         if (withCandidates && ctx != null && BankStatementLine.UNPROCESSED.equals(line.getStatus())) {
-            view.setCandidates(candidatesFor(ctx, line.getTxDate(), line.getDirection(),
-                    line.getAmount(), line.getDescription(), line.getCounterpartyName()));
+            CandidateResult result = candidatesFor(ctx, line.getTxDate(), line.getDirection(),
+                    line.getAmount(), line.getDescription(), line.getCounterpartyName());
+            view.setCandidates(result.candidates());
+            view.setCandidatesTruncated(result.truncated());
         } else {
             view.setCandidates(List.of());
         }

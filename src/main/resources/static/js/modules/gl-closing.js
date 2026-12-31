@@ -32,7 +32,7 @@ $(function () {
         const filedText = currentPeriod.taxFiledDate ? (' / 申告日: ' + GL.esc(currentPeriod.taxFiledDate)) : '';
         $('#glPeriodSummary').html('<strong>' + GL.esc(currentPeriod.name) + '</strong> '
             + GL.esc(currentPeriod.startDate) + ' 〜 ' + GL.esc(currentPeriod.endDate)
-            + ' <span class="badge bg-secondary ms-1">' + GL.esc(currentPeriod.status) + '</span>' + filedText);
+            + ' <span class="badge bg-secondary ms-1">' + GL.esc(GL.label('periodStatus', currentPeriod.status)) + '</span>' + filedText);
         $('#btnReopenPeriod').prop('disabled', currentPeriod.status !== 'FINALIZED' || Boolean(currentPeriod.taxFiledDate));
         $('#btnRecordTaxFiled').prop('disabled', currentPeriod.status !== 'FINALIZED' || Boolean(currentPeriod.taxFiledDate));
 
@@ -51,15 +51,15 @@ $(function () {
                     if (checks.length === 0) checks.push('<span class="text-success small">OK</span>');
                     let action = '';
                     if (m.glStatus === 'OPEN') {
-                        action = '<button type="button" class="btn btn-sm btn-primary btn-close-month" data-month="' + m.workMonth + '">月を締める</button>';
+                        action = '<button type="button" data-gl-write class="btn btn-sm btn-primary btn-close-month" data-month="' + m.workMonth + '">月を締める</button>';
                     } else if (m.glStatus === 'CLOSED') {
-                        action = '<button type="button" class="btn btn-sm btn-outline-warning btn-reopen-month" data-month="' + m.workMonth + '">解除</button>';
+                        action = '<button type="button" data-gl-write class="btn btn-sm btn-outline-warning btn-reopen-month" data-month="' + m.workMonth + '">解除</button>';
                     } else {
                         action = '<span class="text-muted small">期確定済</span>';
                     }
                     $b.append('<tr><td>' + GL.esc(m.workMonth) + '</td>'
                         + '<td>' + (m.businessMonthClosed ? '<span class="badge bg-success">確定済</span>' : '<span class="badge bg-light text-dark">未確定</span>') + '</td>'
-                        + '<td><span class="badge bg-secondary">' + GL.esc(m.glStatus) + '</span></td>'
+                        + '<td><span class="badge bg-secondary">' + GL.esc(GL.label('periodStatus', m.glStatus)) + '</span></td>'
                         + '<td>' + checks.join('') + '</td><td>' + action + '</td></tr>');
                 });
             }).fail(GL.notifyError);
@@ -74,8 +74,8 @@ $(function () {
                 events.forEach(function (ev) {
                     $b.append('<tr><td class="small text-nowrap">' + GL.esc((ev.eventAt || '').replace('T', ' ').slice(0, 19)) + '</td>'
                         + '<td>' + GL.esc(ev.workMonth || '期全体') + '</td>'
-                        + '<td>' + GL.esc(ev.eventType) + '</td>'
-                        + '<td class="small">' + GL.esc(ev.fromStatus || '') + ' → ' + GL.esc(ev.toStatus) + '</td>'
+                        + '<td>' + GL.esc(GL.label('closingEventType', ev.eventType)) + '</td>'
+                        + '<td class="small">' + GL.esc(GL.label('periodStatus', ev.fromStatus)) + ' → ' + GL.esc(GL.label('periodStatus', ev.toStatus)) + '</td>'
                         + '<td>' + GL.esc(ev.actorName || '') + '</td>'
                         + '<td>' + GL.esc(ev.reason || '') + '</td></tr>');
                 });

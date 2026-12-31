@@ -70,7 +70,7 @@ $(function () {
     function renderSection(f, s) {
         const shown = s.columns.slice(2);
         return '<div class="d-flex justify-content-between align-items-center mt-2 mb-1"><span class="small fw-bold">' + GL.esc(s.code) + ' ' + GL.esc(s.name)
-            + '</span>' + (s.manual ? '<button type="button" class="btn btn-sm btn-outline-secondary btn-etax-row-add" data-form="' + f.code
+            + '</span>' + (s.manual ? '<button type="button" data-gl-write class="btn btn-sm btn-outline-secondary btn-etax-row-add" data-form="' + f.code
             + '" data-section="' + s.code + '"><i class="bi bi-plus me-1"></i>' + GL.esc(t('gl.etax.addRow')) + '</button>' : '') + '</div>'
             + '<div class="table-responsive"><table class="table table-sm table-bordered small mb-0"><thead><tr><th></th>'
             + shown.map(function (c) { return '<th>' + GL.esc(c.name) + '</th>'; }).join('') + '<th></th></tr></thead><tbody>'
@@ -81,7 +81,7 @@ $(function () {
                         const value = r.values[k + 2];
                         return c.type === 'AMOUNT' || c.type === 'RATE' ? '<td class="text-end text-nowrap">' + GL.esc(comma(value)) + '</td>'
                             : '<td>' + GL.esc(choice(c, value)) + '</td>';
-                    }).join('') + '<td>' + (editable ? '<button type="button" class="btn btn-sm btn-outline-secondary text-nowrap btn-etax-row-edit" data-form="' + f.code
+                    }).join('') + '<td>' + (editable ? '<button type="button" data-gl-write class="btn btn-sm btn-outline-secondary text-nowrap btn-etax-row-edit" data-form="' + f.code
                     + '" data-section="' + s.code + '" data-index="' + i + '">' + GL.esc(t('common.edit')) + '</button>' : '') + '</td></tr>';
             }).join('') || '<tr><td colspan="' + (shown.length + 2) + '" class="text-center text-muted">' + GL.esc(t('gl.etax.noRows')) + '</td></tr>')
             + '</tbody></table></div>';

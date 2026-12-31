@@ -86,7 +86,7 @@ $(function () {
             + reasonOptions(shownCode) + '</select>'
             + '<input type="text" class="form-control form-control-sm cmp-reason-memo" maxlength="1000" value="'
             + GL.esc(shownMemo || '') + '" placeholder="' + GL.esc(t('gl.comparison.memo', 'メモ')) + '">'
-            + '<button type="button" class="btn btn-sm btn-outline-primary text-nowrap cmp-save-reason"'
+            + '<button type="button" data-gl-write class="btn btn-sm btn-outline-primary text-nowrap cmp-save-reason"'
             + ' data-target-type="' + targetType + '" data-target-key="' + GL.esc(targetKey) + '">'
             + GL.esc(t('gl.comparison.saveReason', '理由を保存')) + '</button></div>' + stale;
     }
@@ -209,7 +209,7 @@ $(function () {
             // 取込済みの値や集計途中のAPI取込を誤って0件で置き換えないよう、未取込の区分にだけ出す
             const showEmptyBtn = !found;
             const btn = showEmptyBtn
-                ? ' <button type="button" class="btn btn-outline-secondary btn-sm py-0 px-2 ms-2 cmp-record-empty"'
+                ? ' <button type="button" data-gl-write class="btn btn-outline-secondary btn-sm py-0 px-2 ms-2 cmp-record-empty"'
                     + ' data-report-type="' + type + '">'
                     + GL.esc(t('gl.comparison.recordEmpty', '0件として記録')) + '</button>'
                 : '';
@@ -229,7 +229,7 @@ $(function () {
                 + '<td class="text-end">' + GL.yen(u.freee.closing) + '</td>'
                 + '<td><select class="form-select form-select-sm cmp-unmapped-account" data-index="' + i + '">'
                 + accountOptions(unmappedDrafts[unmappedDraftKey(u)] || null) + '</select></td>'
-                + '<td><button type="button" class="btn btn-sm btn-outline-primary text-nowrap cmp-map-unmapped" data-index="' + i + '">'
+                + '<td><button type="button" data-gl-write class="btn btn-sm btn-outline-primary text-nowrap cmp-map-unmapped" data-index="' + i + '">'
                 + GL.esc(t('gl.comparison.mappingAdd', '対応を追加')) + '</button></td></tr>';
         }).join(''));
 
@@ -330,7 +330,7 @@ $(function () {
                     return '<tr><td>' + GL.esc(m.freeeAccountName) + '</td>'
                         + '<td>' + GL.esc(m.freeeAccountItemId || '') + '</td>'
                         + '<td>' + GL.esc((m.glAccountCode || '') + ' ' + (m.glAccountName || '')) + '</td>'
-                        + '<td><button type="button" class="btn btn-sm btn-outline-danger cmp-delete-mapping" data-id="' + m.id + '">'
+                        + '<td><button type="button" data-gl-write class="btn btn-sm btn-outline-danger cmp-delete-mapping" data-id="' + m.id + '">'
                         + GL.esc(t('gl.comparison.delete', '削除')) + '</button></td></tr>';
                 }).join(''));
             });
@@ -370,6 +370,13 @@ $(function () {
     function upload(input, path) {
         const file = input.files && input.files[0];
         if (!file) return;
+        // 上限（10MB）超過は送る前に理由と分け方を示す（#1664）
+        if (file.size > 10 * 1024 * 1024) {
+            GL.notifyError({ message: t('error.import.csvTooLarge',
+                'CSVファイルが大きすぎます（10MBまで）。期間や対象を分けて、10MB以内のCSVで取り込んでください。') });
+            input.value = '';
+            return;
+        }
         const form = new FormData();
         form.append('legalEntityId', entityId);
         form.append('targetMonth', month());

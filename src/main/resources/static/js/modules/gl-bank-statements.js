@@ -20,7 +20,7 @@
     }
 
     function directionLabel(direction) {
-        return direction === 'DEPOSIT' ? t('gl.bank.deposit', '入金') : t('gl.bank.withdrawal', '出金');
+        return GL.label('bankDirection', direction);
     }
 
     function statusLabel(status) {
@@ -29,15 +29,62 @@
         return t('gl.bank.statusUnprocessed', '未処理');
     }
 
-    function candidateHtml(candidates) {
+    // 同BP・同額が複数あっても区別できるよう対象月・要員・案件・日付・IDを出す（#1663）
+    function candidateDetail(c) {
+        var parts = [];
+        if (c.targetMonth) parts.push(t('gl.bank.candidateTargetMonth', '対象月') + ' ' + c.targetMonth);
+        if (c.personName) parts.push(t('gl.bank.candidatePerson', '要員') + ' ' + c.personName);
+        if (c.projectName) parts.push(t('gl.bank.candidateProject', '案件') + ' ' + c.projectName);
+        if (c.date) {
+            var dateLabel = t('gl.bank.date', '日付');
+            if (c.type === 'BP_PAYMENT' || c.type === 'EXPENSE_REQUEST') dateLabel = t('gl.bank.candidatePaidDate', '支払日');
+            else if (c.type === 'INVOICE_PAYMENT') dateLabel = t('gl.bank.candidateReceivedDate', '入金日');
+            else if (c.type === 'INVOICE') dateLabel = t('gl.bank.candidateDueDate', '期日');
+            else if (c.type === 'GL_ENTRY') dateLabel = t('gl.bank.candidateEntryDate', '仕訳日');
+            parts.push(dateLabel + ' ' + c.date);
+        }
+        if (c.targetId != null && c.type !== 'ACCOUNT') parts.push('#' + c.targetId);
+        return parts.join(' / ');
+    }
+
+    function isAmountMismatch(c) {
+        return !c.amountMatch && c.type !== 'ACCOUNT';
+    }
+
+    function candidateLineHtml(c) {
+        var label = GL.esc(c.label || GL.label('sourceType', c.type)) + ' ' + GL.yen(c.amount);
+        var detail = candidateDetail(c);
+        if (detail) label += ' <span class="text-muted">（' + GL.esc(detail) + '）</span>';
+        if (c.type !== 'ACCOUNT') {
+            label += c.amountMatch
+                ? ' <span class="badge bg-success">' + GL.esc(t('gl.bank.amountMatch', '金額一致')) + '</span>'
+                : ' <span class="badge bg-warning text-dark">' + GL.esc(t('gl.bank.amountMismatch', '金額不一致')) + '</span>';
+        }
+        if (c.alreadyPaid) label += '（' + GL.esc(t('gl.bank.alreadyPaid', '支払済（つなぐだけ）')) + '）';
+        return '<div class="small">' + label + '</div>';
+    }
+
+    function candidateHtml(candidates, truncated) {
         if (!candidates || candidates.length === 0) {
             return '<span class="text-muted">' + GL.esc(t('gl.bank.noCandidates', '候補なし')) + '</span>';
         }
-        return candidates.map(function (c) {
-            var label = GL.esc(c.label || c.type) + ' ' + GL.yen(c.amount);
-            if (c.alreadyPaid) label += '（' + GL.esc(t('gl.bank.alreadyPaid', '支払済（つなぐだけ）')) + '）';
-            return '<div class="small">' + label + '</div>';
-        }).join('');
+        var matched = candidates.filter(function (c) { return !isAmountMismatch(c); });
+        var mismatched = candidates.filter(isAmountMismatch);
+        var html = matched.map(candidateLineHtml).join('');
+        if (mismatched.length > 0) {
+            // 金額不一致は合算・一部支払の可能性として分けて畳む（誤対応づけ防止、#1663）
+            html += '<details class="small mt-1"><summary class="text-warning">'
+                + GL.esc(t('gl.bank.amountMismatchCandidates', '金額が一致しない候補（合算・一部支払の可能性）'))
+                + ' (' + mismatched.length + ')</summary>'
+                + mismatched.map(candidateLineHtml).join('') + '</details>';
+        }
+        if (truncated) {
+            // 上限で打ち切ったことを黙って隠さない（続きの候補は表示されていない）
+            html += '<div class="small text-warning mt-1">'
+                + GL.esc(t('gl.bank.candidatesTruncated', '候補が多いため先頭50件だけ表示しています（続きは表示されません）'))
+                + '</div>';
+        }
+        return html;
     }
 
     function loadAccounts(entityId) {
@@ -102,49 +149,59 @@
     function lineRow(line) {
         var actions = '';
         if (line.status === 'UNPROCESSED') {
-            (line.candidates || []).forEach(function (c) {
+            var orderedCandidates = (line.candidates || []).filter(function (c) { return !isAmountMismatch(c); })
+                .concat((line.candidates || []).filter(isAmountMismatch));
+            var mismatchHeadingShown = false;
+            orderedCandidates.forEach(function (c) {
+                if (isAmountMismatch(c) && !mismatchHeadingShown) {
+                    mismatchHeadingShown = true;
+                    actions += '<div class="small text-warning mt-1">'
+                        + GL.esc(t('gl.bank.amountMismatchCandidates', '金額が一致しない候補（合算・一部支払の可能性）')) + '</div>';
+                }
+                var detail = candidateDetail(c);
+                var detailText = detail ? '（' + GL.esc(detail) + '）' : '';
                 if (c.type === 'INVOICE') {
-                    actions += '<button type="button" class="btn btn-sm btn-outline-primary me-1 mb-1 btn-match-invoice" data-line="'
+                    actions += '<button type="button" data-gl-write class="btn btn-sm btn-outline-primary me-1 mb-1 btn-match-invoice" data-line="'
                         + line.lineId + '" data-invoice="' + c.targetId + '">'
-                        + GL.esc(t('gl.bank.matchInvoice', '請求書へ対応づける')) + ' #' + GL.esc(c.targetId) + '</button>';
+                        + GL.esc(t('gl.bank.matchInvoice', '請求書へ対応づける')) + ' ' + GL.esc(c.label || '') + ' ' + GL.yen(c.amount) + detailText + '</button>';
                 } else if (c.type === 'INVOICE_PAYMENT') {
-                    actions += '<button type="button" class="btn btn-sm btn-outline-primary me-1 mb-1 btn-match-existing" data-line="'
+                    actions += '<button type="button" data-gl-write class="btn btn-sm btn-outline-primary me-1 mb-1 btn-match-existing" data-line="'
                         + line.lineId + '" data-link-type="INVOICE_PAYMENT" data-target="' + c.targetId + '">'
-                        + GL.esc(t('gl.bank.matchExistingPayment', '既存入金につなぐ')) + ' #' + GL.esc(c.targetId) + '</button>';
+                        + GL.esc(t('gl.bank.matchExistingPayment', '既存入金につなぐ')) + ' ' + GL.esc(c.label || '') + ' ' + GL.yen(c.amount) + detailText + '</button>';
                 } else if (c.type === 'GL_ENTRY') {
-                    actions += '<button type="button" class="btn btn-sm btn-outline-secondary me-1 mb-1 btn-match-existing" data-line="'
+                    actions += '<button type="button" data-gl-write class="btn btn-sm btn-outline-secondary me-1 mb-1 btn-match-existing" data-line="'
                         + line.lineId + '" data-link-type="GL_ENTRY" data-target="' + c.targetId + '">'
-                        + GL.esc(t('gl.bank.matchExistingEntry', '既存仕訳につなぐ')) + ' #' + GL.esc(c.targetId) + '</button>';
+                        + GL.esc(t('gl.bank.matchExistingEntry', '既存仕訳につなぐ')) + ' ' + GL.esc(c.label || '') + ' ' + GL.yen(c.amount) + detailText + '</button>';
                 } else if (c.type === 'BP_PAYMENT' || c.type === 'EXPENSE_REQUEST') {
                     actions += '<label class="small me-2"><input type="checkbox" class="bank-pay-check" data-line="'
                         + line.lineId + '" data-type="' + c.type + '" data-id="' + c.targetId
                         + '" data-amount="' + GL.esc(c.amount || 0)
                         + '" data-label="' + GL.esc(c.label || '')
                         + '" data-already-paid="' + (c.alreadyPaid ? '1' : '0') + '"> '
-                        + GL.esc(c.label) + ' ' + GL.yen(c.amount) + '</label>';
+                        + GL.esc(c.label) + ' ' + GL.yen(c.amount) + detailText + '</label>';
                 } else if (c.type === 'ACCOUNT') {
-                    actions += '<button type="button" class="btn btn-sm btn-outline-success me-1 mb-1 btn-match-account" data-line="'
+                    actions += '<button type="button" data-gl-write class="btn btn-sm btn-outline-success me-1 mb-1 btn-match-account" data-line="'
                         + line.lineId + '" data-code="' + GL.esc(c.accountCode) + '" data-tax="' + GL.esc(c.taxCode || '') + '">'
                         + GL.esc(c.label) + '</button>';
                 } else if (c.type === 'TRANSFER') {
-                    actions += '<button type="button" class="btn btn-sm btn-outline-info me-1 mb-1 btn-match-transfer" data-line="'
+                    actions += '<button type="button" data-gl-write class="btn btn-sm btn-outline-info me-1 mb-1 btn-match-transfer" data-line="'
                         + line.lineId + '" data-other="' + c.targetId + '">'
-                        + GL.esc(t('gl.bank.matchTransfer', '口座間振替にする')) + '</button>';
+                        + GL.esc(t('gl.bank.matchTransfer', '口座間振替にする')) + ' ' + GL.yen(c.amount) + detailText + '</button>';
                 }
             });
             if (line.direction === 'WITHDRAWAL') {
-                actions += '<button type="button" class="btn btn-sm btn-primary me-1 mb-1 btn-match-payments" data-line="'
+                actions += '<button type="button" data-gl-write class="btn btn-sm btn-primary me-1 mb-1 btn-match-payments" data-line="'
                     + line.lineId + '" data-amount="' + GL.esc(line.amount || 0) + '">'
                     + GL.esc(t('gl.bank.matchPayments', 'BP支払・経費へ対応づける')) + '</button>';
             }
             actions += '<span class="d-inline-flex gap-1 mb-1"><input class="form-control form-control-sm bank-account-code" data-line="'
                 + line.lineId + '" style="width:90px;" placeholder="6200">'
-                + '<button type="button" class="btn btn-sm btn-outline-secondary btn-match-account-manual" data-line="'
+                + '<button type="button" data-gl-write class="btn btn-sm btn-outline-secondary btn-match-account-manual" data-line="'
                 + line.lineId + '">' + GL.esc(t('gl.bank.matchAccount', '科目を選んで仕訳にする')) + '</button></span>'
-                + '<button type="button" class="btn btn-sm btn-outline-warning ms-1 mb-1 btn-exclude-line" data-line="'
+                + '<button type="button" data-gl-write class="btn btn-sm btn-outline-warning ms-1 mb-1 btn-exclude-line" data-line="'
                 + line.lineId + '">' + GL.esc(t('gl.bank.exclude', '対象外にする')) + '</button>';
         } else {
-            actions += '<button type="button" class="btn btn-sm btn-outline-danger mb-1 btn-unlink-line" data-line="'
+            actions += '<button type="button" data-gl-write class="btn btn-sm btn-outline-danger mb-1 btn-unlink-line" data-line="'
                 + line.lineId + '">' + GL.esc(t('gl.bank.unlink', '解除（未処理へ戻す）')) + '</button>';
         }
         return '<tr><td>' + GL.esc(line.txDate) + '</td>'
@@ -153,7 +210,7 @@
             + '<td class="text-end">' + GL.yen(line.balanceAfter) + '</td>'
             + '<td>' + GL.esc(line.description || '') + '</td>'
             + '<td>' + GL.esc(statusLabel(line.status)) + '</td>'
-            + '<td>' + candidateHtml(line.candidates) + '</td>'
+            + '<td>' + candidateHtml(line.candidates, line.candidatesTruncated) + '</td>'
             + '<td>' + actions + '</td></tr>';
     }
 
@@ -168,7 +225,7 @@
                         + '<td class="text-end">' + GL.yen(imp.openingBalance) + '</td>'
                         + '<td class="text-end">' + GL.yen(imp.closingBalance) + '</td>'
                         + '<td class="text-end">' + GL.esc(imp.lineCount) + '</td>'
-                        + '<td>' + GL.esc(imp.importedAt || '') + '</td>'
+                        + '<td>' + GL.esc(GL.dateTime(imp.importedAt)) + '</td>'
                         + '<td><a class="btn btn-sm btn-outline-secondary" href="/api/general-ledger/bank-statements/imports/'
                         + imp.importId + '/original">' + GL.esc(t('gl.bank.downloadOriginal', '元のfileを落とす')) + '</a></td></tr>');
                 });
@@ -183,8 +240,8 @@
                 var html = (rules || []).map(function (r) {
                     return '<div class="d-flex justify-content-between border-bottom py-1"><span>'
                         + GL.esc(r.pattern) + ' → ' + GL.esc(r.accountCode) + ' ' + GL.esc(r.accountName || '')
-                        + '（' + GL.esc(r.direction) + '）</span>'
-                        + '<button type="button" class="btn btn-sm btn-outline-danger btn-delete-rule" data-id="'
+                        + '（' + GL.esc(directionLabel(r.direction)) + '）</span>'
+                        + '<button type="button" data-gl-write class="btn btn-sm btn-outline-danger btn-delete-rule" data-id="'
                         + r.ruleId + '">' + GL.esc(t('common.delete', '削除')) + '</button></div>';
                 }).join('');
                 $('#glBankRulesList').html(html);
@@ -209,13 +266,13 @@
                 }).join(''));
                 $('#glGlOnlyList').html((r.glOnly || []).map(function (g) {
                     return '<div>' + GL.esc(g.txDate || '') + ' #' + GL.esc(g.entryNumber || '')
-                        + ' ' + GL.esc(g.side) + ' ' + GL.yen(g.amount) + ' ' + GL.esc(g.summary || '') + '</div>';
+                        + ' ' + GL.esc(GL.label('normalBalance', g.side)) + ' ' + GL.yen(g.amount) + ' ' + GL.esc(g.summary || '') + '</div>';
                 }).join(''));
                 var unassigned = r.unassignedGl || [];
                 $('#glUnassignedGlWrap').toggleClass('d-none', !(r.unassignedGlCount > 0));
                 $('#glUnassignedGlList').html(unassigned.map(function (g) {
                     return '<div>' + GL.esc(g.txDate || '') + ' #' + GL.esc(g.entryNumber || '')
-                        + ' ' + GL.esc(g.side) + ' ' + GL.yen(g.amount) + ' ' + GL.esc(g.summary || '') + '</div>';
+                        + ' ' + GL.esc(GL.label('normalBalance', g.side)) + ' ' + GL.yen(g.amount) + ' ' + GL.esc(g.summary || '') + '</div>';
                 }).join(''));
             }).catch(GL.notifyError);
     }
@@ -226,6 +283,11 @@
     }
 
     function postFile(url, file) {
+        // 上限（サーバーの max-file-size=10MB）超過は送る前に理由と分け方を示す（#1664）
+        if (file && file.size > 10 * 1024 * 1024) {
+            return $.Deferred().reject({ message: t('error.import.csvTooLarge',
+                'CSVファイルが大きすぎます（10MBまで）。期間や対象を分けて、10MB以内のCSVで取り込んでください。') }).promise();
+        }
         var form = new FormData();
         form.append('file', file);
         return GL.api(url + '?bankAccountId=' + accountId(), {
@@ -262,7 +324,7 @@
                     + '<td class="text-end">' + GL.yen(line.balanceAfter) + '</td>'
                     + '<td>' + GL.esc(line.description || '')
                     + (line.duplicate ? ' <span class="badge bg-secondary">' + GL.esc(t('gl.bank.duplicateBadge', '重なり')) + '</span>' : '')
-                    + '</td><td>' + candidateHtml(line.candidates) + '</td></tr>');
+                    + '</td><td>' + candidateHtml(line.candidates, line.candidatesTruncated) + '</td></tr>');
             });
         }).catch(GL.notifyError);
     }

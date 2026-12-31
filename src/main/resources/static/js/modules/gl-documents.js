@@ -39,7 +39,7 @@ $(function () {
                     : '<span class="badge bg-danger">' + GL.esc(t('gl.audit.missing', '未作成')) + '</span>';
                 const action = p.archive
                     ? '<a class="btn btn-sm btn-outline-secondary" href="/api/general-ledger/audit-exports/' + p.archive.id + '/file">ZIP</a>'
-                    : '<button type="button" class="btn btn-sm btn-outline-primary btn-archive-period" data-id="' + p.periodId + '">'
+                    : '<button type="button" data-gl-write class="btn btn-sm btn-outline-primary btn-archive-period" data-id="' + p.periodId + '">'
                         + GL.esc(t('gl.audit.create', '保存を作る')) + '</button>';
                 return '<tr><td>' + GL.esc(p.periodName) + '<div class="small text-muted">' + GL.esc(p.startDate) + ' 〜 ' + GL.esc(p.endDate)
                     + '</div></td><td>' + dateTime(p.finalizedAt) + '</td><td>' + archived + '</td><td>' + GL.esc(p.disposableFrom)
@@ -94,6 +94,7 @@ $(function () {
 
     $('#glAuditExportForm').on('submit', function (e) {
         e.preventDefault();
+        if (!GL.requireEntityId(entityId)) return;
         downloadZip('/api/general-ledger/audit-exports/download?legalEntityId=' + entityId
             + '&dateFrom=' + encodeURIComponent($('#glAuditFrom').val())
             + '&dateTo=' + encodeURIComponent($('#glAuditTo').val()), $('#btnGlAuditExport'));

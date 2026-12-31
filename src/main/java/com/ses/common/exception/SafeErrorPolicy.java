@@ -157,7 +157,7 @@ public final class SafeErrorPolicy {
             "error.contract.bpComplianceFailed", "error.contract.bpComplianceEditFailed",
             "error.bpOrder.complianceBlocked");
     private static final Set<String> KNOWN_BP_COMPLIANCE_FINDING_CODES = Set.of(
-            "MISSING_BP_AFFILIATION", "INVALID_BP_COMPANY", "UNCHECKED_COMPLIANCE_APPLICABILITY", "MISSING_CONTRACT",
+            "MISSING_BP_AFFILIATION", "BP_AFFILIATION_NOT_EFFECTIVE", "INVALID_BP_COMPANY", "UNCHECKED_COMPLIANCE_APPLICABILITY", "MISSING_CONTRACT",
             "MISSING_CONTRACT_DATE", "MISSING_SERVICE_PERIOD", "MISSING_JOB_DESCRIPTION",
             "MISSING_WORK_LOCATION", "MISSING_INSPECTION_DUE_DATE", "MISSING_PAYMENT_METHOD",
             "MISSING_REMUNERATION", "VAGUE_PAYMENT_DAY", "MISSING_TERMS",
@@ -266,7 +266,8 @@ public final class SafeErrorPolicy {
      * それ以外（メール形式・長い数字列など）は「入力値」に倒す。
      */
     private static final Set<String> ENGINEER_NAME_ARG_KEYS = Set.of(
-            "error.bpOrder.noBpAffiliation", "error.bpPayment.noBpAffiliation");
+            "error.bpOrder.noBpAffiliation", "error.bpPayment.noBpAffiliation",
+            "error.bpOrder.noBpAffiliationAsOf", "error.bpPayment.noBpAffiliationForMonth");
     private static final Pattern ENGINEER_NAME = Pattern.compile("[\\p{L}\\p{N}\\p{M}.\\-・'’ \u3000]{1,100}");
     private static final Pattern TERMS_VERSION = Pattern.compile("[0-9]{1,10}");
 

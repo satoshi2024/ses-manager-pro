@@ -54,7 +54,7 @@
         <div class="card-body">
             <p class="small text-muted mb-2" th:text="#{gl.switch.executeHelp}">切り替えると、このシステムが正式な帳簿になり、freeeへの送信は止まります。切り替えは期首にだけ行ってください（期の途中では切り替えません）。</p>
             <div class="d-flex flex-wrap align-items-center gap-2">
-                <button type="button" class="btn btn-danger" id="btnSwitchExecute" disabled>
+                <button type="button" class="btn btn-danger" data-gl-write id="btnSwitchExecute" disabled>
                     <i class="bi bi-arrow-left-right me-1"></i><span th:text="#{gl.switch.execute}">freeeへの送信を止めて切り替える</span>
                 </button>
                 <span class="small text-muted" id="switchExecuteHint"></span>
@@ -73,7 +73,7 @@
                            th:placeholder="#{gl.switch.revertReasonPlaceholder}" placeholder="戻す理由を入力してください">
                 </div>
                 <div class="col-md-4">
-                    <button type="button" class="btn btn-sm btn-outline-warning" id="btnSwitchRevert" disabled>
+                    <button type="button" class="btn btn-sm btn-outline-warning" data-gl-write id="btnSwitchRevert" disabled>
                         <i class="bi bi-arrow-counterclockwise me-1"></i><span th:text="#{gl.switch.revert}">切り替えを戻す</span>
                     </button>
                 </div>

@@ -158,7 +158,7 @@ class ApprovalEngineReturnedResubmitTest {
         assertEquals(403, lowBand.getCode());
         service.approve(request.getId(), 30L, "再承認");
         assertEquals("approved", request.getStatus());
-        verify(adapter).applyApproved(any());
+        verify(adapter).applyApproved(any(), any());
     }
 
     @Test
@@ -177,7 +177,7 @@ class ApprovalEngineReturnedResubmitTest {
 
         service.approve(request.getId(), 20L, "再承認");
         assertEquals("approved", request.getStatus());
-        verify(adapter).applyApproved(any());
+        verify(adapter).applyApproved(any(), any());
     }
 
     @Test

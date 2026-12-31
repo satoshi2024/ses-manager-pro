@@ -61,6 +61,13 @@ class BpCompanyUpdateScopeUnitTest {
 
     @BeforeEach
     void setUp() {
+        // LambdaUpdateWrapper の列解決に必要なTableInfoを初期化する（mock単体のため）。
+        var assistant = new org.apache.ibatis.builder.MapperBuilderAssistant(
+                new com.baomidou.mybatisplus.core.MybatisConfiguration(), "");
+        com.baomidou.mybatisplus.core.metadata.TableInfoHelper.initTableInfo(
+                assistant, com.ses.entity.BpTerms.class);
+        com.baomidou.mybatisplus.core.metadata.TableInfoHelper.initTableInfo(
+                assistant, BpCompany.class);
         service = new BpCompanyServiceImpl(bankAccountMapper, termsMapper, termsResolver,
                 sysUserMapper, dataScopeService);
         ReflectionTestUtils.setField(service, "baseMapper", bpCompanyMapper);
@@ -214,7 +221,7 @@ class BpCompanyUpdateScopeUnitTest {
     void scopedSalesCanAddTermsToOwnCompany() {
         when(dataScopeService.isSalesDataScoped()).thenReturn(true);
         authenticateAs(10L, "営業");
-        when(termsMapper.selectCount(any())).thenReturn(0L);
+        when(termsMapper.selectList(any())).thenReturn(List.of());
 
         com.ses.entity.BpTerms terms = new com.ses.entity.BpTerms();
         terms.setEffectiveFrom(java.time.LocalDate.of(2026, 1, 1));
@@ -233,6 +240,186 @@ class BpCompanyUpdateScopeUnitTest {
         terms.setEffectiveFrom(java.time.LocalDate.of(2026, 1, 1));
         assertEquals(404, assertThrows(BusinessException.class,
                 () -> service.addTerms(999L, terms)).getCode());
+        verify(termsMapper, never()).insert(any(com.ses.entity.BpTerms.class));
+    }
+
+    @Test
+    @DisplayName("取引条件の値域外は400で保存しない（#1658）")
+    void addTermsRejectsInvalidValues() {
+        when(dataScopeService.isSalesDataScoped()).thenReturn(false);
+        authenticateAs(1L, "管理者");
+
+        com.ses.entity.BpTerms badDay = new com.ses.entity.BpTerms();
+        badDay.setEffectiveFrom(java.time.LocalDate.of(2026, 1, 1));
+        badDay.setClosingDay(32);
+        assertEquals("error.bpTerms.validation.closingDayInvalid", assertThrows(BusinessException.class,
+                () -> service.addTerms(100L, badDay)).getMessageKey());
+
+        com.ses.entity.BpTerms badBearer = new com.ses.entity.BpTerms();
+        badBearer.setEffectiveFrom(java.time.LocalDate.of(2026, 1, 1));
+        badBearer.setFeeBearer("UNKNOWN");
+        assertEquals("error.bpTerms.validation.feeBearerInvalid", assertThrows(BusinessException.class,
+                () -> service.addTerms(100L, badBearer)).getMessageKey());
+
+        com.ses.entity.BpTerms badOffset = new com.ses.entity.BpTerms();
+        badOffset.setEffectiveFrom(java.time.LocalDate.of(2026, 1, 1));
+        badOffset.setPaymentMonthOffset(-1);
+        assertEquals("error.bpTerms.validation.paymentMonthOffsetInvalid", assertThrows(BusinessException.class,
+                () -> service.addTerms(100L, badOffset)).getMessageKey());
+        verify(termsMapper, never()).insert(any(com.ses.entity.BpTerms.class));
+    }
+
+    @Test
+    @DisplayName("無期限の現行条件は新条件の開始日の前日で終わり、変更できる（#1658）")
+    void addTermsSupersedesOpenEndedCurrentTerms() {
+        when(dataScopeService.isSalesDataScoped()).thenReturn(false);
+        authenticateAs(1L, "管理者");
+        com.ses.entity.BpTerms current = com.ses.entity.BpTerms.builder()
+                .bpCompanyId(100L)
+                .effectiveFrom(java.time.LocalDate.of(2025, 4, 1))
+                .effectiveTo(null)
+                .closingDay(31).paymentMonthOffset(1).paymentDay(31).feeBearer("PAYER")
+                .build();
+        current.setId(7L);
+        when(termsMapper.selectList(any())).thenReturn(List.of(current));
+        when(termsMapper.update(any(), any())).thenReturn(1);
+
+        com.ses.entity.BpTerms next = com.ses.entity.BpTerms.builder()
+                .effectiveFrom(java.time.LocalDate.of(2026, 4, 1))
+                .closingDay(20).paymentMonthOffset(1).paymentDay(10).feeBearer("PAYEE")
+                .build();
+        service.addTerms(100L, next);
+
+        assertEquals(java.time.LocalDate.of(2026, 3, 31), current.getEffectiveTo());
+        verify(termsMapper).update(any(), any());
+        verify(termsMapper, never()).updateById(any(com.ses.entity.BpTerms.class));
+        verify(termsMapper).insert(next);
+    }
+
+    @Test
+    @DisplayName("期間付き条件と重なる登録は409のまま（#1658）")
+    void addTermsStillRejectsOverlapWithBoundedTerms() {
+        when(dataScopeService.isSalesDataScoped()).thenReturn(false);
+        authenticateAs(1L, "管理者");
+        com.ses.entity.BpTerms bounded = com.ses.entity.BpTerms.builder()
+                .bpCompanyId(100L)
+                .effectiveFrom(java.time.LocalDate.of(2026, 1, 1))
+                .effectiveTo(java.time.LocalDate.of(2026, 12, 31))
+                .build();
+        bounded.setId(8L);
+        when(termsMapper.selectList(any())).thenReturn(List.of(bounded));
+
+        com.ses.entity.BpTerms next = new com.ses.entity.BpTerms();
+        next.setEffectiveFrom(java.time.LocalDate.of(2026, 6, 1));
+        assertEquals(409, assertThrows(BusinessException.class,
+                () -> service.addTerms(100L, next)).getCode());
+        verify(termsMapper, never()).insert(any(com.ses.entity.BpTerms.class));
+    }
+
+    @Test
+    @DisplayName("変更時に画面に無い項目（支払期限日数・例外理由と承認）は引き継ぐ（#1658）")
+    void addTermsInheritsUnsetFieldsFromCurrentTerms() {
+        when(dataScopeService.isSalesDataScoped()).thenReturn(false);
+        authenticateAs(1L, "管理者");
+        com.ses.entity.BpTerms current = com.ses.entity.BpTerms.builder()
+                .bpCompanyId(100L)
+                .effectiveFrom(java.time.LocalDate.of(2025, 4, 1))
+                .closingDay(31).paymentMonthOffset(1).paymentDay(31).feeBearer("PAYEE")
+                .feeBearerExceptionReason("書面合意あり").feeBearerApprovedBy(9L)
+                .maxPaymentDays(45)
+                .build();
+        current.setId(7L);
+        when(termsMapper.selectList(any())).thenReturn(List.of(current));
+        when(termsMapper.update(any(), any())).thenReturn(1);
+
+        // 画面は締め日だけ変えて送る想定（他は未指定）。
+        com.ses.entity.BpTerms next = com.ses.entity.BpTerms.builder()
+                .effectiveFrom(java.time.LocalDate.of(2026, 4, 1))
+                .closingDay(20).feeBearer("PAYEE")
+                .build();
+        service.addTerms(100L, next);
+
+        assertEquals(45, next.getMaxPaymentDays());
+        assertEquals("書面合意あり", next.getFeeBearerExceptionReason());
+        assertEquals(9L, next.getFeeBearerApprovedBy());
+        assertEquals(31, next.getPaymentDay());
+    }
+
+    @Test
+    @DisplayName("開始日が同じ無期限条件は同じ行を書き換えて修正できる（#1658）")
+    void addTermsSameDayStartRewritesCurrentTerms() {
+        when(dataScopeService.isSalesDataScoped()).thenReturn(false);
+        authenticateAs(1L, "管理者");
+        com.ses.entity.BpTerms current = com.ses.entity.BpTerms.builder()
+                .bpCompanyId(100L)
+                .effectiveFrom(java.time.LocalDate.of(2026, 4, 1))
+                .closingDay(31).paymentMonthOffset(1).paymentDay(31).feeBearer("PAYER")
+                .maxPaymentDays(45)
+                .build();
+        current.setId(7L);
+        when(termsMapper.selectList(any())).thenReturn(List.of(current));
+        when(termsMapper.update(any(), any())).thenReturn(1);
+
+        com.ses.entity.BpTerms fixed = com.ses.entity.BpTerms.builder()
+                .effectiveFrom(java.time.LocalDate.of(2026, 4, 1))
+                .closingDay(20).paymentMonthOffset(2).paymentDay(10).feeBearer("PAYER")
+                .build();
+        com.ses.entity.BpTerms saved = service.addTerms(100L, fixed);
+
+        assertEquals(7L, saved.getId());
+        assertEquals(20, saved.getClosingDay());
+        assertEquals(45, saved.getMaxPaymentDays());
+        verify(termsMapper).update(any(), any());
+        verify(termsMapper, never()).updateById(any(com.ses.entity.BpTerms.class));
+        verify(termsMapper, never()).insert(any(com.ses.entity.BpTerms.class));
+    }
+
+    @Test
+    @DisplayName("現行条件を閉じる更新が0件なら409で新条件を登録しない（#1658）")
+    void addTermsSupersedeUpdateZeroRowsIs409() {
+        when(dataScopeService.isSalesDataScoped()).thenReturn(false);
+        authenticateAs(1L, "管理者");
+        com.ses.entity.BpTerms current = com.ses.entity.BpTerms.builder()
+                .bpCompanyId(100L)
+                .effectiveFrom(java.time.LocalDate.of(2025, 4, 1))
+                .closingDay(31).paymentMonthOffset(1).paymentDay(31).feeBearer("PAYER")
+                .version(2)
+                .build();
+        current.setId(7L);
+        when(termsMapper.selectList(any())).thenReturn(List.of(current));
+        when(termsMapper.update(any(), any())).thenReturn(0);
+
+        com.ses.entity.BpTerms next = com.ses.entity.BpTerms.builder()
+                .effectiveFrom(java.time.LocalDate.of(2026, 4, 1))
+                .closingDay(20).paymentMonthOffset(1).paymentDay(10).feeBearer("PAYER")
+                .build();
+        assertEquals(409, assertThrows(BusinessException.class,
+                () -> service.addTerms(100L, next)).getCode());
+        verify(termsMapper, never()).insert(any(com.ses.entity.BpTerms.class));
+    }
+
+    @Test
+    @DisplayName("同日修正の更新が0件なら409になる（#1658）")
+    void addTermsSameDayUpdateZeroRowsIs409() {
+        when(dataScopeService.isSalesDataScoped()).thenReturn(false);
+        authenticateAs(1L, "管理者");
+        com.ses.entity.BpTerms current = com.ses.entity.BpTerms.builder()
+                .bpCompanyId(100L)
+                .effectiveFrom(java.time.LocalDate.of(2026, 4, 1))
+                .closingDay(31).paymentMonthOffset(1).paymentDay(31).feeBearer("PAYEE")
+                .feeBearerExceptionReason("書面合意あり").feeBearerApprovedBy(9L)
+                .version(2)
+                .build();
+        current.setId(7L);
+        when(termsMapper.selectList(any())).thenReturn(List.of(current));
+        when(termsMapper.update(any(), any())).thenReturn(0);
+
+        com.ses.entity.BpTerms fixed = com.ses.entity.BpTerms.builder()
+                .effectiveFrom(java.time.LocalDate.of(2026, 4, 1))
+                .closingDay(20).paymentMonthOffset(1).paymentDay(10).feeBearer("PAYER")
+                .build();
+        assertEquals(409, assertThrows(BusinessException.class,
+                () -> service.addTerms(100L, fixed)).getCode());
         verify(termsMapper, never()).insert(any(com.ses.entity.BpTerms.class));
     }
 }

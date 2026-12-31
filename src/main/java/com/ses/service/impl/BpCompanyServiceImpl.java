@@ -525,11 +525,28 @@ public class BpCompanyServiceImpl extends ServiceImpl<BpCompanyMapper, BpCompany
         if (existing == null) {
             throw new BusinessException(404, "対象BP会社が見つかりません");
         }
-        existing.setComplianceApplicability(normalizedApplicability);
-        existing.setApplicabilityNote(note);
-        existing.setApplicabilityCheckedBy(operatorUserId);
-        existing.setApplicabilityCheckedAt(LocalDateTime.now());
-        this.updateById(existing);
+        // 未確認（null）・メモ空欄への戻しも保存できるよう、null を明示する
+        // LambdaUpdateWrapper で書く（updateById は not_null 戦略で null を書けない）。
+        // version 条件＋加算で並行更新は409にする。
+        LocalDateTime checkedAt = LocalDateTime.now();
+        com.baomidou.mybatisplus.core.conditions.update.LambdaUpdateWrapper<BpCompany> wrapper =
+                new com.baomidou.mybatisplus.core.conditions.update.LambdaUpdateWrapper<BpCompany>()
+                        .eq(BpCompany::getId, id);
+        if (existing.getVersion() == null) {
+            wrapper.isNull(BpCompany::getVersion);
+        } else {
+            wrapper.eq(BpCompany::getVersion, existing.getVersion());
+        }
+        wrapper.set(BpCompany::getComplianceApplicability, normalizedApplicability)
+                .set(BpCompany::getApplicabilityNote, note)
+                .set(BpCompany::getApplicabilityCheckedBy, operatorUserId)
+                .set(BpCompany::getApplicabilityCheckedAt, checkedAt)
+                .set(BpCompany::getUpdatedAt, checkedAt)
+                .set(BpCompany::getVersion,
+                        existing.getVersion() == null ? 1 : existing.getVersion() + 1);
+        if (!this.update(wrapper)) {
+            throw BusinessException.of(409, "error.common.optimisticLock");
+        }
     }
 
     @Override
@@ -643,13 +660,14 @@ public class BpCompanyServiceImpl extends ServiceImpl<BpCompanyMapper, BpCompany
     @Transactional(rollbackFor = Exception.class)
     public BpTerms addTerms(Long bpCompanyId, BpTerms terms) {
         assertBpCompanyInSalesDataScope(bpCompanyId);
+        validateTerms(terms);
         terms.setTenantId(1L);
         terms.setBpCompanyId(bpCompanyId);
         if (terms.getEffectiveFrom() == null) {
             terms.setEffectiveFrom(LocalDate.now());
         }
         if (terms.getEffectiveTo() != null && terms.getEffectiveFrom().isAfter(terms.getEffectiveTo())) {
-            throw new BusinessException(400, "条件の有効期間が不正です（開始日は終了日以前）");
+            throw BusinessException.of(400, "error.bpTerms.validation.periodInvalid");
         }
         LambdaQueryWrapper<BpTerms> overlapWrapper = new LambdaQueryWrapper<>();
         overlapWrapper.eq(BpTerms::getBpCompanyId, bpCompanyId);
@@ -657,11 +675,157 @@ public class BpCompanyServiceImpl extends ServiceImpl<BpCompanyMapper, BpCompany
             overlapWrapper.le(BpTerms::getEffectiveFrom, terms.getEffectiveTo());
         }
         overlapWrapper.and(w -> w.isNull(BpTerms::getEffectiveTo).or().ge(BpTerms::getEffectiveTo, terms.getEffectiveFrom()));
-        if (termsMapper.selectCount(overlapWrapper) > 0) {
-            throw new BusinessException(409, "同一BP会社に重複する有効期間の支払条件が存在します");
+        List<BpTerms> overlapping = termsMapper.selectList(overlapWrapper);
+        // 変更の通常経路（#1658）: 無期限の現行条件だけが重なり、新条件がその開始日より
+        // 後に始まる場合は、現行条件を新条件の開始日の前日で終わらせて履歴を残す。
+        // 開始日が同じ無期限条件は、その日の登録ミスの修正として同じ行を書き換える
+        // （前日で閉じると開始日より前に終わってしまうため）。
+        // それ以外の重なり（期間付き条件との衝突・遡及）は従来どおり409。
+        BpTerms superseded = null;
+        BpTerms sameDayCurrent = null;
+        if (overlapping.size() == 1) {
+            BpTerms current = overlapping.get(0);
+            if (current.getEffectiveTo() == null && current.getEffectiveFrom() != null
+                    && terms.getEffectiveFrom().isAfter(current.getEffectiveFrom())) {
+                superseded = current;
+            } else if (current.getEffectiveTo() == null
+                    && terms.getEffectiveFrom().equals(current.getEffectiveFrom())) {
+                sameDayCurrent = current;
+            }
+        }
+        if (!overlapping.isEmpty() && superseded == null && sameDayCurrent == null) {
+            throw BusinessException.of(409, "error.bpTerms.validation.periodOverlap");
+        }
+        if (sameDayCurrent != null) {
+            inheritUnsetTermsFields(terms, sameDayCurrent);
+            sameDayCurrent.setEffectiveTo(terms.getEffectiveTo());
+            sameDayCurrent.setClosingDay(terms.getClosingDay());
+            sameDayCurrent.setPaymentMonthOffset(terms.getPaymentMonthOffset());
+            sameDayCurrent.setPaymentDay(terms.getPaymentDay());
+            sameDayCurrent.setFeeBearer(terms.getFeeBearer());
+            sameDayCurrent.setPaymentMethod(terms.getPaymentMethod());
+            sameDayCurrent.setFeeBearerExceptionReason(terms.getFeeBearerExceptionReason());
+            sameDayCurrent.setFeeBearerApprovedBy(terms.getFeeBearerApprovedBy());
+            sameDayCurrent.setFeeBearerApprovedAt(terms.getFeeBearerApprovedAt());
+            sameDayCurrent.setMaxPaymentDays(terms.getMaxPaymentDays());
+            // 負担区分の変更で例外理由・承認者・承認日時を外す場合、updateById は
+            // not_null 戦略で null を書けず旧承認が残るため、3列を含む全項目を
+            // LambdaUpdateWrapper で明示する。version 条件＋加算で並行更新は409。
+            int updated = termsMapper.update(null, termsUpdateWrapper(sameDayCurrent)
+                    .set(BpTerms::getEffectiveTo, sameDayCurrent.getEffectiveTo())
+                    .set(BpTerms::getClosingDay, sameDayCurrent.getClosingDay())
+                    .set(BpTerms::getPaymentMonthOffset, sameDayCurrent.getPaymentMonthOffset())
+                    .set(BpTerms::getPaymentDay, sameDayCurrent.getPaymentDay())
+                    .set(BpTerms::getFeeBearer, sameDayCurrent.getFeeBearer())
+                    .set(BpTerms::getPaymentMethod, sameDayCurrent.getPaymentMethod())
+                    .set(BpTerms::getFeeBearerExceptionReason, sameDayCurrent.getFeeBearerExceptionReason())
+                    .set(BpTerms::getFeeBearerApprovedBy, sameDayCurrent.getFeeBearerApprovedBy())
+                    .set(BpTerms::getFeeBearerApprovedAt, sameDayCurrent.getFeeBearerApprovedAt())
+                    .set(BpTerms::getMaxPaymentDays, sameDayCurrent.getMaxPaymentDays()));
+            if (updated == 0) {
+                throw BusinessException.of(409, "error.common.optimisticLock");
+            }
+            sameDayCurrent.setVersion(nextTermsVersion(sameDayCurrent));
+            return sameDayCurrent;
+        }
+        if (superseded != null) {
+            // 画面に無い項目（支払期限日数・手数料負担の例外理由と承認）は現行条件から
+            // 引き継ぐ。引き継がないと締め日だけの変更でDB既定値へ戻ってしまう。
+            inheritUnsetTermsFields(terms, superseded);
+            superseded.setEffectiveTo(terms.getEffectiveFrom().minusDays(1));
+            // 0件（並行更新・削除）で新条件だけ登録すると期間が重なるため409にする。
+            int updated = termsMapper.update(null, termsUpdateWrapper(superseded)
+                    .set(BpTerms::getEffectiveTo, superseded.getEffectiveTo()));
+            if (updated == 0) {
+                throw BusinessException.of(409, "error.common.optimisticLock");
+            }
+            superseded.setVersion(nextTermsVersion(superseded));
         }
         termsMapper.insert(terms);
         return terms;
+    }
+
+    /**
+     * 取引条件の更新用Wrapper（#1658）。id＋version条件で並行更新を検出し、
+     * version加算と更新日時を明示する。nullクリア対象列は呼び出し側で set する。
+     */
+    private static com.baomidou.mybatisplus.core.conditions.update.LambdaUpdateWrapper<BpTerms>
+            termsUpdateWrapper(BpTerms current) {
+        com.baomidou.mybatisplus.core.conditions.update.LambdaUpdateWrapper<BpTerms> wrapper =
+                new com.baomidou.mybatisplus.core.conditions.update.LambdaUpdateWrapper<BpTerms>()
+                        .eq(BpTerms::getId, current.getId());
+        if (current.getVersion() == null) {
+            wrapper.isNull(BpTerms::getVersion);
+        } else {
+            wrapper.eq(BpTerms::getVersion, current.getVersion());
+        }
+        return wrapper.set(BpTerms::getUpdatedAt, LocalDateTime.now())
+                .set(BpTerms::getVersion, nextTermsVersion(current));
+    }
+
+    private static int nextTermsVersion(BpTerms current) {
+        return current.getVersion() == null ? 1 : current.getVersion() + 1;
+    }
+
+    /** 新条件で未指定の項目を現行条件から引き継ぐ（#1658）。 */
+    private static void inheritUnsetTermsFields(BpTerms terms, BpTerms current) {
+        if (terms.getClosingDay() == null) terms.setClosingDay(current.getClosingDay());
+        if (terms.getPaymentMonthOffset() == null) terms.setPaymentMonthOffset(current.getPaymentMonthOffset());
+        if (terms.getPaymentDay() == null) terms.setPaymentDay(current.getPaymentDay());
+        if (terms.getPaymentMethod() == null) terms.setPaymentMethod(current.getPaymentMethod());
+        if (terms.getMaxPaymentDays() == null) terms.setMaxPaymentDays(current.getMaxPaymentDays());
+        boolean bearerUnchanged = terms.getFeeBearer() == null
+                || terms.getFeeBearer().equalsIgnoreCase(current.getFeeBearer());
+        if (terms.getFeeBearer() == null) terms.setFeeBearer(current.getFeeBearer());
+        if (bearerUnchanged && terms.getFeeBearerExceptionReason() == null) {
+            // 負担区分が同じで例外理由も未指定なら、承認記録ごと引き継ぐ。
+            terms.setFeeBearerExceptionReason(current.getFeeBearerExceptionReason());
+            terms.setFeeBearerApprovedBy(current.getFeeBearerApprovedBy());
+            terms.setFeeBearerApprovedAt(current.getFeeBearerApprovedAt());
+        }
+        // 負担区分の変更・例外理由の明示指定では承認を引き継がない（再承認が必要）。
+    }
+
+    /**
+     * 取引条件の値域検証（#1658）。画面・APIのどちらから来ても、支払期日を計算できない
+     * 値や未知の負担区分を保存しない。未指定（null）はDB既定値に委ねる従来動作を保つ。
+     */
+    private static void validateTerms(BpTerms terms) {
+        if (terms == null) {
+            throw BusinessException.of(400, "error.bpTerms.validation.required");
+        }
+        if (terms.getClosingDay() != null && (terms.getClosingDay() < 1 || terms.getClosingDay() > 31)) {
+            throw BusinessException.of(400, "error.bpTerms.validation.closingDayInvalid");
+        }
+        if (terms.getPaymentDay() != null && (terms.getPaymentDay() < 1 || terms.getPaymentDay() > 31)) {
+            throw BusinessException.of(400, "error.bpTerms.validation.paymentDayInvalid");
+        }
+        if (terms.getPaymentMonthOffset() != null
+                && (terms.getPaymentMonthOffset() < 0 || terms.getPaymentMonthOffset() > 12)) {
+            throw BusinessException.of(400, "error.bpTerms.validation.paymentMonthOffsetInvalid");
+        }
+        if (terms.getFeeBearer() != null) {
+            String feeBearer = terms.getFeeBearer().trim().toUpperCase(java.util.Locale.ROOT);
+            if (!"PAYEE".equals(feeBearer) && !"PAYER".equals(feeBearer)) {
+                throw BusinessException.of(400, "error.bpTerms.validation.feeBearerInvalid");
+            }
+            terms.setFeeBearer(feeBearer);
+        }
+        if (terms.getPaymentMethod() != null) {
+            String paymentMethod = terms.getPaymentMethod().trim().toUpperCase(java.util.Locale.ROOT);
+            if (!"BANK_TRANSFER".equals(paymentMethod)) {
+                throw BusinessException.of(400, "error.bpTerms.validation.paymentMethodInvalid");
+            }
+            terms.setPaymentMethod(paymentMethod);
+        }
+        if (terms.getMaxPaymentDays() != null
+                && (terms.getMaxPaymentDays() < 1 || terms.getMaxPaymentDays() > 365)) {
+            throw BusinessException.of(400, "error.bpTerms.validation.maxPaymentDaysInvalid");
+        }
+        if (terms.getFeeBearerExceptionReason() != null
+                && terms.getFeeBearerExceptionReason().length() > 500) {
+            throw BusinessException.of(400, "error.bpTerms.validation.feeBearerExceptionReasonTooLong");
+        }
     }
 
     @Override

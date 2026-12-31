@@ -319,10 +319,12 @@ $(function () {
     });
 
     $('#btnExportStmtCsv').on('click', function () {
+        if (!GL.requireEntityId(entityId)) return;
         const sid = $('#yeVersionSelect').val();
         window.location.href = '/api/general-ledger/year-end/statements/export/csv?legalEntityId=' + entityId + '&periodId=' + periodId + (sid ? '&statementId=' + sid : '');
     });
     $('#btnExportStmtPdf').on('click', function () {
+        if (!GL.requireEntityId(entityId)) return;
         const sid = $('#yeVersionSelect').val();
         window.location.href = '/api/general-ledger/year-end/statements/export/pdf?legalEntityId=' + entityId + '&periodId=' + periodId + (sid ? '&statementId=' + sid : '');
     });

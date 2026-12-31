@@ -3394,3 +3394,10 @@ html:not([data-bs-theme="light"]) tr.labor-deadline-overdue .btn-outline-success
     --bs-btn-color: #34d399;
     --bs-btn-border-color: #34d399;
 }
+
+/* 会計閲覧専用（gl-viewer）の利用者には登録・変更・確定のボタンを出さない（#1656）。
+   書き込み操作の要素には data-gl-write を付ける。サーバー側の 403 が本判定で、
+   ここは「押せるように見える」こと自体を無くすための表示制御。 */
+body[data-gl-can-write="false"] [data-gl-write] {
+    display: none !important;
+}

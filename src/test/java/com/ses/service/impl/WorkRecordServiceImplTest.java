@@ -756,6 +756,62 @@ class WorkRecordServiceImplTest {
                         && "株式会社テストBP".equals(bp.getBpCompanyNameSnapshot())));
     }
 
+    /**
+     * #1659: 所属の開始日が対象月より後だと月次確定が止まる。その際は「未設定」ではなく
+     * 対象月と所属期間の確認を案内する。
+     */
+    @Test
+    void testConfirmMonth_所属開始日が対象月より後なら対象月を案内する() {
+        String workMonth = "2026-09";
+        WorkRecord record = new WorkRecord();
+        record.setId(1L);
+        record.setContractId(10L);
+        record.setWorkMonth(workMonth);
+        record.setStatus("入力中");
+        record.setPaymentAmount(new BigDecimal("600000"));
+        when(workRecordMapper.selectList(any())).thenReturn(Collections.singletonList(record));
+        when(workRecordMapper.selectByIdForUpdate(1L)).thenReturn(record);
+        when(workRecordMapper.update(isNull(), any())).thenReturn(1);
+        Contract contract = new Contract();
+        contract.setId(10L);
+        contract.setEngineerId(20L);
+        when(contractMapper.selectByIdForUpdate(10L)).thenReturn(contract);
+        when(contractMapper.selectById(10L)).thenReturn(contract);
+        lenient().when(contractMapper.selectByIdForTenant(10L, "default")).thenReturn(contract);
+        WorkRecordGridDto dto = new WorkRecordGridDto();
+        dto.setWorkRecordId(1L);
+        dto.setEmploymentType("BP");
+        when(workRecordMapper.selectMonthlyGrid(eq(workMonth), any())).thenReturn(Collections.singletonList(dto));
+        when(workRecordMapper.selectEmploymentTypeByContractId(any())).thenReturn("BP");
+        when(bpPaymentMapper.selectCount(any())).thenReturn(0L);
+
+        com.ses.service.EngineerBpAffiliationService affiliationService =
+                mock(com.ses.service.EngineerBpAffiliationService.class);
+        com.ses.mapper.BpCompanyMapper bpCompanyMapper = mock(com.ses.mapper.BpCompanyMapper.class);
+        ReflectionTestUtils.setField(workRecordService, "engineerBpAffiliationService", affiliationService);
+        ReflectionTestUtils.setField(workRecordService, "bpCompanyMapper", bpCompanyMapper);
+        // 2026-09 時点では所属なし（開始日は2026-10-01）。
+        when(affiliationService.getActiveAffiliationAsOf(eq(20L), any())).thenReturn(null);
+        com.ses.entity.EngineerBpAffiliation future = new com.ses.entity.EngineerBpAffiliation();
+        future.setBpCompanyId(30L);
+        future.setValidFrom(java.time.LocalDate.of(2026, 10, 1));
+        when(affiliationService.getAffiliationHistory(20L)).thenReturn(Collections.singletonList(future));
+        com.ses.entity.Engineer engineer = new com.ses.entity.Engineer();
+        engineer.setId(20L);
+        engineer.setFullName("対象 要員");
+        lenient().when(engineerMapper.selectByIdForTenant(20L, "default")).thenReturn(engineer);
+
+        assertThatThrownBy(() -> workRecordService.confirmMonth(workMonth))
+                .isInstanceOf(BusinessException.class)
+                .satisfies(e -> {
+                    BusinessException be = (BusinessException) e;
+                    org.junit.jupiter.api.Assertions.assertEquals(
+                            "error.bpPayment.noBpAffiliationForMonth", be.getMessageKey());
+                    org.junit.jupiter.api.Assertions.assertEquals(
+                            "2026-09", String.valueOf(be.getArgs()[1]));
+                });
+    }
+
     @Test
     void testReopenMonth_支払済BP支払ありで例外() {
         String workMonth = "2026-07";
