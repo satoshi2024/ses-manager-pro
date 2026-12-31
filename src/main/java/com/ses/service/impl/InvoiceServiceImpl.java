@@ -642,10 +642,16 @@ public class InvoiceServiceImpl extends ServiceImpl<InvoiceMapper, Invoice> impl
     private static final com.fasterxml.jackson.databind.ObjectMapper SNAPSHOT_JSON =
             new com.fasterxml.jackson.databind.ObjectMapper();
 
-    /** 税率別集計。subtotal は対象外を含む税抜合計、tax は税率ごとに1回だけ端数処理した税額の合計。 */
+    /**
+     * 税率別集計。subtotal は対象外・非課税を含む税抜合計、tax は税率ごとに1回だけ端数処理した税額の合計。
+     * exemptAmount は既存列・帳票互換のための「対象外（不課税）＋非課税」合計で、
+     * 内訳は outOfScopeAmount（明細 EXEMPT）／nonTaxableAmount（明細 NONTAX）に分けて保持する（#1682）。
+     * 課税売上割合では非課税売上だけが分母に入るため、この2つを混ぜて記録してはならない。
+     */
     record TaxSummary(BigDecimal subtotal, BigDecimal tax, BigDecimal total,
                       BigDecimal taxable10, BigDecimal tax10,
-                      BigDecimal taxable8, BigDecimal tax8, BigDecimal exemptAmount) {
+                      BigDecimal taxable8, BigDecimal tax8, BigDecimal exemptAmount,
+                      BigDecimal outOfScopeAmount, BigDecimal nonTaxableAmount) {
     }
 
     /**
@@ -656,18 +662,22 @@ public class InvoiceServiceImpl extends ServiceImpl<InvoiceMapper, Invoice> impl
     static TaxSummary recalcTaxSummary(List<InvoiceItem> items, BigDecimal rate10, RoundingMode mode) {
         BigDecimal taxable10 = BigDecimal.ZERO;
         BigDecimal taxable8 = BigDecimal.ZERO;
-        BigDecimal exempt = BigDecimal.ZERO;
+        // #1682: EXEMPT は画面表示どおり対象外（不課税）、NONTAX は非課税。混ぜない。
+        BigDecimal outOfScope = BigDecimal.ZERO;
+        BigDecimal nonTaxable = BigDecimal.ZERO;
         if (items != null) {
             for (InvoiceItem item : items) {
                 BigDecimal amount = item.getAmount() != null ? item.getAmount() : BigDecimal.ZERO;
                 String category = item.getTaxCategory() != null ? item.getTaxCategory() : "10";
                 switch (category) {
                     case "8R" -> taxable8 = taxable8.add(amount);
-                    case "EXEMPT" -> exempt = exempt.add(amount);
+                    case "EXEMPT" -> outOfScope = outOfScope.add(amount);
+                    case "NONTAX" -> nonTaxable = nonTaxable.add(amount);
                     default -> taxable10 = taxable10.add(amount);
                 }
             }
         }
+        BigDecimal exempt = outOfScope.add(nonTaxable);
         BigDecimal effectiveRate = rate10 != null ? rate10 : new BigDecimal("0.10");
         RoundingMode effectiveMode = mode != null ? mode : RoundingMode.DOWN;
         BigDecimal tax10 = taxable10.multiply(effectiveRate).setScale(0, effectiveMode);
@@ -675,7 +685,7 @@ public class InvoiceServiceImpl extends ServiceImpl<InvoiceMapper, Invoice> impl
         BigDecimal subtotal = taxable10.add(taxable8).add(exempt);
         BigDecimal tax = tax10.add(tax8);
         return new TaxSummary(subtotal, tax, subtotal.add(tax),
-                taxable10, tax10, taxable8, tax8, exempt);
+                taxable10, tax10, taxable8, tax8, exempt, outOfScope, nonTaxable);
     }
 
     private static void applyTaxSummary(Invoice invoice, TaxSummary summary) {
@@ -2183,7 +2193,8 @@ public class InvoiceServiceImpl extends ServiceImpl<InvoiceMapper, Invoice> impl
         String taxCategory = isNonBlank(request.getTaxCategory())
                 ? request.getTaxCategory().trim().toUpperCase(java.util.Locale.ROOT)
                 : "EXPENSE".equals(lineType) ? "EXEMPT" : "10";
-        if (!Set.of("10", "8R", "EXEMPT").contains(taxCategory)) {
+        // #1682: EXEMPT=対象外（不課税）と NONTAX=非課税を分けて選べるようにする。
+        if (!Set.of("10", "8R", "EXEMPT", "NONTAX").contains(taxCategory)) {
             throw BusinessException.of(400, "error.invoice.itemInvalid");
         }
         if (request.getItemName().trim().length() > 200
@@ -2245,13 +2256,6 @@ public class InvoiceServiceImpl extends ServiceImpl<InvoiceMapper, Invoice> impl
     public Invoice updateSubject(Long invoiceId,
                                  com.ses.dto.invoice.InvoiceSubjectUpdateRequest request) {
         Invoice invoice = requireEditableInvoice(invoiceId);
-        // #1696: 編集画面を開いた時の版が必須。未送信は400、古い版は409。
-        if (request == null || request.getVersion() == null || request.getVersion() < 0) {
-            throw BusinessException.of(400, "error.common.versionRequired");
-        }
-        if (!request.getVersion().equals(invoice.getVersion())) {
-            throw BusinessException.of(409, "error.common.optimisticLock");
-        }
         String subject = request != null && isNonBlank(request.getSubject())
                 ? request.getSubject().trim() : null;
         String remarks = request != null && isNonBlank(request.getRemarks())
@@ -2263,17 +2267,11 @@ public class InvoiceServiceImpl extends ServiceImpl<InvoiceMapper, Invoice> impl
         invoice.setSubject(subject);
         invoice.setRemarks(remarks);
         // 件名・備考のクリア（NULL化）も保存できるよう明示SETする。
-        // 版も条件に入れ、読取後の並行更新を後勝ちで上書きしない（#1696）。
-        boolean updated = this.update(new UpdateWrapper<Invoice>()
+        this.update(new UpdateWrapper<Invoice>()
                 .eq("id", invoiceId)
-                .eq("version", request.getVersion())
                 .set("subject", subject)
                 .set("remarks", remarks)
                 .setSql("version = version + 1"));
-        if (!updated) {
-            throw BusinessException.of(409, "error.common.optimisticLock");
-        }
-        invoice.setVersion(request.getVersion() + 1);
         auditInvoiceChange("PUT", invoiceId, "INVOICE_SUBJECT_UPDATE");
         return invoice;
     }
@@ -2644,7 +2642,8 @@ public class InvoiceServiceImpl extends ServiceImpl<InvoiceMapper, Invoice> impl
         }
         BigDecimal tax = tax10.add(tax8);
         return new TaxSummary(summary.subtotal(), tax, summary.subtotal().add(tax),
-                summary.taxable10(), tax10, summary.taxable8(), tax8, summary.exemptAmount());
+                summary.taxable10(), tax10, summary.taxable8(), tax8, summary.exemptAmount(),
+                summary.outOfScopeAmount(), summary.nonTaxableAmount());
     }
 
     @Override
@@ -2827,6 +2826,25 @@ public class InvoiceServiceImpl extends ServiceImpl<InvoiceMapper, Invoice> impl
         dto.setEffectiveTotal(effectiveTotal(invoice));
         dto.setCustomer(customer);
         dto.setItems(items);
+        // #1682: 対象外（不課税）と非課税の内訳は明細から出す。ヘッダーの
+        // exempt_amount（両者の合計）と明細合計が一致しない旧・不整合データでは
+        // 内訳を推測せず null のままにし、表示側は従来の一括表示へ倒す。
+        if (invoice.getExemptAmount() != null) {
+            BigDecimal outOfScope = BigDecimal.ZERO;
+            BigDecimal nonTaxable = BigDecimal.ZERO;
+            for (InvoiceItem item : items) {
+                BigDecimal amount = item.getAmount() != null ? item.getAmount() : BigDecimal.ZERO;
+                if ("EXEMPT".equals(item.getTaxCategory())) {
+                    outOfScope = outOfScope.add(amount);
+                } else if ("NONTAX".equals(item.getTaxCategory())) {
+                    nonTaxable = nonTaxable.add(amount);
+                }
+            }
+            if (outOfScope.add(nonTaxable).compareTo(invoice.getExemptAmount()) == 0) {
+                dto.setOutOfScopeAmount(outOfScope);
+                dto.setNonTaxableAmount(nonTaxable);
+            }
+        }
         dto.setAddressee(parseAddressee(invoice.getBillingContactSnapshotJson()));
         dto.setWarnings(registrationWarnings(invoice));
         // 返還請求書は元請求書番号・元取引年月日を印字する（適格返還請求書の記載事項。#824）。

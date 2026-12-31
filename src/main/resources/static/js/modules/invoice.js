@@ -296,7 +296,7 @@ function loadInvoices(page = window.invoiceCurrentPage) {
         }
     }).catch(error => {
         console.error(error);
-        SES.toast.error(error.message || SES.i18n.t('invoice.msg.listFetchFailed'));
+        SES.toast.error(SES.errorText(error, SES.i18n.t('invoice.msg.listFetchFailed')));
         // 空の表のままにせず失敗と再試行を残す（#1232）
         SES.listLoadError.show('#invoiceTable tbody', 13, function() { loadInvoices(page); }, failureReason);
     });
@@ -487,7 +487,7 @@ function loadBpPayments() {
         }
     }).catch(error => {
         console.error(error);
-        SES.toast.error(error.message || SES.i18n.t('error.getDataFailed', 'BP支払一覧の取得に失敗しました。'));
+        SES.toast.error(SES.errorText(error, SES.i18n.t('error.getDataFailed', 'BP支払一覧の取得に失敗しました。')));
     });
 }
 
@@ -691,7 +691,7 @@ async function updateBpPaymentStatus(id, status) {
         }
     }).catch(error => {
         console.error(error);
-        SES.toast.error(error.message || SES.i18n.t('error.getDataFailed', '支払状態の変更申請に失敗しました。'));
+        SES.toast.error(SES.errorText(error, SES.i18n.t('error.getDataFailed', '支払状態の変更申請に失敗しました。')));
     });
 }
 
@@ -914,7 +914,7 @@ function showAgingDetail(customerId, bucket) {
         html += '</tbody></table></div>';
         if (rows.length === 0) html = '<div class="text-muted">' + SES.escapeHtml(SES.i18n.t('invoice.empty')) + '</div>';
         Swal.fire({ title: '請求明細', html: html, width: 640, ...(SES.swal && typeof SES.swal.themeConfig === 'function' ? SES.swal.themeConfig() : {}) });
-    }).catch(err => SES.toast.error(err.message));
+    }).catch(err => SES.toast.error(SES.errorText(err)));
 }
 
 function exportAging() {
@@ -1276,7 +1276,7 @@ function loadGenerateCustomerOptions() {
         })
         .catch(error => {
             console.error(error);
-            SES.toast.error(error.message || SES.i18n.t('invoice.msg.customerListFetchFailed'));
+            SES.toast.error(SES.errorText(error, SES.i18n.t('invoice.msg.customerListFetchFailed')));
         });
 }
 
@@ -1309,7 +1309,7 @@ function openDigitalInvoiceModal(invoiceId) {
         });
     }).catch(error => {
         console.error(error);
-        SES.toast.error(error.message || SES.i18n.t('invoice.digital.previewFailed', '請求書送付情報の取得に失敗しました。'));
+        SES.toast.error(SES.errorText(error, SES.i18n.t('invoice.digital.previewFailed', '請求書送付情報の取得に失敗しました。')));
     });
 }
 
@@ -1322,17 +1322,17 @@ function dispatchDigitalInvoice(invoiceId) {
         return loadInvoices();
     }).catch(error => {
         console.error(error);
-        SES.toast.error(error.message || SES.i18n.t('invoice.digital.dispatchFailed', '請求書の送付処理に失敗しました。'));
+        SES.toast.error(SES.errorText(error, SES.i18n.t('invoice.digital.dispatchFailed', '請求書の送付処理に失敗しました。')));
     });
 }
 
 // ===== #824 請求書編集（未送付のみ: 件名・備考・手入力行）と返還請求書 =====
 let invoiceEditId = null;
-let invoiceEditVersion = null; // 編集画面を開いた時の版（#1696）
 
 function invoiceTaxCategoryLabel(category) {
     if (category === '8R') return SES.i18n.t('invoice.print.taxReduced', '8%（軽減）');
     if (category === 'EXEMPT') return SES.i18n.t('invoice.edit.taxExempt', '対象外');
+    if (category === 'NONTAX') return SES.i18n.t('invoice.edit.taxNonTaxable', '非課税');
     return '10%';
 }
 
@@ -1378,7 +1378,6 @@ function invoiceItemMeta(item) {
 }
 
 function renderInvoiceEdit(data) {
-    invoiceEditVersion = data.version;
     document.getElementById('invoiceEditNo').textContent = data.invoiceNo || '';
     document.getElementById('invoiceEditSubject').value = data.subject || '';
     document.getElementById('invoiceEditRemarks').value = data.remarks || '';
@@ -1421,7 +1420,15 @@ function renderInvoiceEdit(data) {
     if (data.taxable8 != null && Number(data.taxable8) !== 0) {
         totals.push(`${SES.i18n.t('invoice.print.taxableSubtotal', ['8'], '{0}%対象 小計')}: ${invoiceEditYen(data.taxable8)} / ${SES.i18n.t('invoice.print.taxWithRate', ['8'], '消費税({0}%)')}: ${invoiceEditYen(data.tax8)}`);
     }
-    if (data.exemptAmount != null && Number(data.exemptAmount) !== 0) {
+    // #1682: 対象外（不課税）と非課税は分けて出す。内訳が無い旧データは従来の一括表示。
+    if (data.outOfScopeAmount != null || data.nonTaxableAmount != null) {
+        if (Number(data.outOfScopeAmount || 0) !== 0) {
+            totals.push(`${SES.i18n.t('invoice.edit.taxExempt', '対象外')}: ${invoiceEditYen(data.outOfScopeAmount)}`);
+        }
+        if (Number(data.nonTaxableAmount || 0) !== 0) {
+            totals.push(`${SES.i18n.t('invoice.edit.taxNonTaxable', '非課税')}: ${invoiceEditYen(data.nonTaxableAmount)}`);
+        }
+    } else if (data.exemptAmount != null && Number(data.exemptAmount) !== 0) {
         totals.push(`${SES.i18n.t('invoice.edit.taxExempt', '対象外')}: ${invoiceEditYen(data.exemptAmount)}`);
     }
     totals.push(`${SES.i18n.t('invoice.table.total', '合計')}: ${invoiceEditYen(data.total)}`);
@@ -1466,14 +1473,11 @@ document.addEventListener('DOMContentLoaded', () => {
         if (!invoiceEditId) return;
         invoiceEditRequest(`/api/invoices/${encodeURIComponent(invoiceEditId)}/subject`, 'PUT', {
             subject: document.getElementById('invoiceEditSubject').value,
-            remarks: document.getElementById('invoiceEditRemarks').value,
-            version: invoiceEditVersion
-        }).then((data) => {
-            // 続けて保存できるよう、保存後の版へ進める（#1696）。
-            if (data && data.data && data.data.version != null) invoiceEditVersion = data.data.version;
+            remarks: document.getElementById('invoiceEditRemarks').value
+        }).then(() => {
             SES.toast.success(SES.i18n.t('common.msg.saveSuccess', '保存しました'));
             loadInvoices();
-        }).catch(error => SES.toast.error(error.message));
+        }).catch(error => SES.toast.error(SES.errorText(error)));
     });
     document.getElementById('btnAddInvoiceItem')?.addEventListener('click', () => {
         if (!invoiceEditId) return;
@@ -1497,7 +1501,7 @@ document.addEventListener('DOMContentLoaded', () => {
             form.querySelector('[name="unit"]').value = '式';
             return reloadInvoiceEdit();
         }).then(() => loadInvoices())
-            .catch(error => SES.toast.error(error.message));
+            .catch(error => SES.toast.error(SES.errorText(error)));
     });
 });
 
@@ -1507,7 +1511,7 @@ function deleteInvoiceItem(itemId) {
         `/api/invoices/${encodeURIComponent(invoiceEditId)}/items/${encodeURIComponent(itemId)}`, 'DELETE')
         .then(() => reloadInvoiceEdit())
         .then(() => loadInvoices())
-        .catch(error => SES.toast.error(error.message));
+        .catch(error => SES.toast.error(SES.errorText(error)));
 }
 
 let invoiceReturnId = null;
@@ -1559,7 +1563,7 @@ function createReturnInvoice(invoiceId, invoiceNo) {
             });
             bootstrap.Modal.getOrCreateInstance(document.getElementById('invoiceReturnModal')).show();
         })
-        .catch(error => SES.toast.error(error.message));
+        .catch(error => SES.toast.error(SES.errorText(error)));
 }
 
 document.addEventListener('DOMContentLoaded', () => {
@@ -1595,6 +1599,6 @@ document.addEventListener('DOMContentLoaded', () => {
             SES.toast.success(SES.i18n.t('invoice.alert.returnSuccess', '返還請求書を発行しました。')
                 + (data.data && data.data.invoiceNo ? ' ' + data.data.invoiceNo : ''));
             loadInvoices();
-        }).catch(error => SES.toast.error(error.message));
+        }).catch(error => SES.toast.error(SES.errorText(error)));
     });
 });
