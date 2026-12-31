@@ -1,4 +1,4 @@
--- V305（#1689）: 客先工数差異の確認記録（tenant×要員×月で1行）。
+-- V306（#1689）: 客先工数差異の確認記録（tenant×要員×月で1行）。
 -- 本番migrationはJSON移行とENGINE・COMMENTを含むためH2変種を使う。
 CREATE TABLE IF NOT EXISTS t_attendance_discrepancy_confirmation (
   id BIGINT AUTO_INCREMENT PRIMARY KEY,

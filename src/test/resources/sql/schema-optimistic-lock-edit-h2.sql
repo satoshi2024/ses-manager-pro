@@ -1,4 +1,4 @@
--- V307（#1696）: 編集画面の楽観ロック版列。Flyway無効のH2でも揃える。
+-- V308（#1696）: 編集画面の楽観ロック版列。Flyway無効のH2でも揃える。
 ALTER TABLE t_proposal ADD COLUMN IF NOT EXISTS version INT NOT NULL DEFAULT 0;
 ALTER TABLE m_email_template ADD COLUMN IF NOT EXISTS version INT NOT NULL DEFAULT 0;
 ALTER TABLE t_engineer_career ADD COLUMN IF NOT EXISTS version INT NOT NULL DEFAULT 0;

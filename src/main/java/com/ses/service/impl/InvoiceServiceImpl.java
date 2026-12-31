@@ -2256,6 +2256,13 @@ public class InvoiceServiceImpl extends ServiceImpl<InvoiceMapper, Invoice> impl
     public Invoice updateSubject(Long invoiceId,
                                  com.ses.dto.invoice.InvoiceSubjectUpdateRequest request) {
         Invoice invoice = requireEditableInvoice(invoiceId);
+        // #1696: 編集画面を開いた時の版が必須。未送信は400、古い版は409。
+        if (request == null || request.getVersion() == null || request.getVersion() < 0) {
+            throw BusinessException.of(400, "error.common.versionRequired");
+        }
+        if (!request.getVersion().equals(invoice.getVersion())) {
+            throw BusinessException.of(409, "error.common.optimisticLock");
+        }
         String subject = request != null && isNonBlank(request.getSubject())
                 ? request.getSubject().trim() : null;
         String remarks = request != null && isNonBlank(request.getRemarks())
@@ -2267,11 +2274,17 @@ public class InvoiceServiceImpl extends ServiceImpl<InvoiceMapper, Invoice> impl
         invoice.setSubject(subject);
         invoice.setRemarks(remarks);
         // 件名・備考のクリア（NULL化）も保存できるよう明示SETする。
-        this.update(new UpdateWrapper<Invoice>()
+        // 版も条件に入れ、読取後の並行更新を後勝ちで上書きしない（#1696）。
+        boolean updated = this.update(new UpdateWrapper<Invoice>()
                 .eq("id", invoiceId)
+                .eq("version", request.getVersion())
                 .set("subject", subject)
                 .set("remarks", remarks)
                 .setSql("version = version + 1"));
+        if (!updated) {
+            throw BusinessException.of(409, "error.common.optimisticLock");
+        }
+        invoice.setVersion(request.getVersion() + 1);
         auditInvoiceChange("PUT", invoiceId, "INVOICE_SUBJECT_UPDATE");
         return invoice;
     }

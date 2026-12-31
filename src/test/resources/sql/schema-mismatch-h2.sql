@@ -4,7 +4,7 @@
 --   t_ai_log          : updated_at / deleted_flag 列を持たない
 --   m_skill_tag       : updated_at / deleted_flag 列を持たない
 --   m_email_template  : deleted_flag 列を持たない
--- version 列は V307 で追加された実列のため、3表とも持つ（楽観ロック）。
+-- version 列は V308 で追加された実列のため、3表とも持つ（楽観ロック）。
 -- H2(MySQLモード)が解釈できない ENUM / ENGINE / インライン INDEX は使用しない。
 SET REFERENTIAL_INTEGRITY FALSE;
 DROP TABLE IF EXISTS t_mail_delivery CASCADE;

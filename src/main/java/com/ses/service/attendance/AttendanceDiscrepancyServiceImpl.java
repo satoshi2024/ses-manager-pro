@@ -43,7 +43,7 @@ import java.util.stream.Collectors;
  *
  * <p>理由の保存先は専用表 {@code t_attendance_discrepancy_confirmation}（tenant×要員×月で1行）。
  * 以前はm_system_configのJSON全体を読んで書き戻していたため、同時保存で片方の確認記録が
- * 消えた（#1689）。V305で既存JSONを移行し、旧キーは参照しない。work record系テーブルへの
+ * 消えた（#1689）。V306で既存JSONを移行し、旧キーは参照しない。work record系テーブルへの
  * 書込みは「請求ロジックへの接続」と見なされるため避ける。</p>
  */
 @Slf4j

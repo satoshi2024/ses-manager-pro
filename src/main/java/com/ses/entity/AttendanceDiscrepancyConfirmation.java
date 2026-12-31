@@ -16,7 +16,7 @@ import java.time.LocalDateTime;
  *
  * <p>以前は全要員・全月の確認が {@code m_system_config} の
  * {@code attendance.discrepancy.confirmed} 1行のJSONに入っており、確認のたびに
- * 全体を読んで書き戻すため、同時保存で片方の記録が消えた。V305で専用表へ移した。</p>
+ * 全体を読んで書き戻すため、同時保存で片方の記録が消えた。V306で専用表へ移した。</p>
  */
 @Data
 @Builder

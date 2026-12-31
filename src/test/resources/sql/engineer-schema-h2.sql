@@ -1456,7 +1456,7 @@ CREATE TABLE t_monthly_closing (
 CREATE INDEX IF NOT EXISTS idx_monthly_closing_tenant_confirmed
   ON t_monthly_closing (tenant_id, confirmed_at, work_month);
 
--- V305相当（#1689）。客先工数差異の確認記録（tenant×要員×月で1行）。
+-- V306相当（#1689）。客先工数差異の確認記録（tenant×要員×月で1行）。
 DROP TABLE IF EXISTS t_attendance_discrepancy_confirmation CASCADE;
 CREATE TABLE t_attendance_discrepancy_confirmation (
   id BIGINT AUTO_INCREMENT PRIMARY KEY,
@@ -6668,7 +6668,7 @@ CREATE TABLE IF NOT EXISTS t_gl_direct_post_request (
     CONSTRAINT uk_gl_direct_post_request UNIQUE (tenant_id, legal_entity_id, request_key)
 );
 
--- V307（#1696）: 編集画面の楽観ロック版列（m_external_account_system はこのschemaに無い）
+-- V308（#1696）: 編集画面の楽観ロック版列（m_external_account_system はこのschemaに無い）
 ALTER TABLE t_proposal ADD COLUMN IF NOT EXISTS version INT NOT NULL DEFAULT 0;
 ALTER TABLE m_email_template ADD COLUMN IF NOT EXISTS version INT NOT NULL DEFAULT 0;
 ALTER TABLE t_engineer_career ADD COLUMN IF NOT EXISTS version INT NOT NULL DEFAULT 0;
