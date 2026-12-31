@@ -264,8 +264,10 @@ public class GlBankStatementServiceImpl implements GlBankStatementService {
         for (ParsedLine line : parsed.lines()) {
             LineView lv = toLineView(null, account, line);
             lv.setDuplicate(!newSet.contains(line));
-            lv.setCandidates(candidatesFor(ctx, line.txDate(), line.direction(), line.amount(),
-                    line.description(), line.counterpartyName()));
+            CandidateResult result = candidatesFor(ctx, line.txDate(), line.direction(), line.amount(),
+                    line.description(), line.counterpartyName());
+            lv.setCandidates(result.candidates());
+            lv.setCandidatesTruncated(result.truncated());
             lines.add(lv);
         }
         lines.sort(Comparator.comparing((LineView l) -> l.getCandidates().isEmpty() ? 0 : 1)
@@ -736,7 +738,11 @@ public class GlBankStatementServiceImpl implements GlBankStatementService {
      * 対応づけ候補。入金は未入金請求書（金額・名前カナ・日付）、出金は未払BP・経費、
      * どちらも摘要規則と口座間振替の相手明細を出す。候補は提示だけで自動確定しない。
      */
-    private List<CandidateView> candidatesFor(CandidateContext ctx, LocalDate txDate, String direction,
+    /** 候補一覧と、全体上限で打ち切ったかどうか（画面に続きがある旨を出すため）。 */
+    private record CandidateResult(List<CandidateView> candidates, boolean truncated) {
+    }
+
+    private CandidateResult candidatesFor(CandidateContext ctx, LocalDate txDate, String direction,
                                               BigDecimal amount, String description, String counterparty) {
         List<CandidateView> candidates = new ArrayList<>();
 
@@ -930,26 +936,18 @@ public class GlBankStatementServiceImpl implements GlBankStatementService {
             }
         }
 
-        // 金額一致を先に並べ、金額不一致は合算・一部支払の可能性として少数だけ後ろに残す（#1663）。
-        // 不一致候補で一覧が埋まると同額の正しい候補を見落とし、誤対応づけにつながる。
+        // 金額一致を先に並べ、金額不一致は合算・一部支払の可能性として後ろに分ける（#1663）。
+        // 不一致候補は画面で折りたたんで分離表示するため少数に絞らず、変更前の全体上限50件まで残す。
+        // 10件で打ち切ると11件以上の合算振込が対応づけできず、BP支払と経費で枠を奪い合う。
+        // 金額一致が先に並ぶので、不一致候補が同額の正しい候補を上限の外へ押し出すことはない。
         candidates.sort(Comparator
                 .comparing((CandidateView c) -> !c.isAmountMatch() && !"ACCOUNT".equals(c.getType()))
                 .thenComparing(Comparator.comparingInt(CandidateView::getScore).reversed())
                 .thenComparing(c -> c.getDate() == null ? LocalDate.MAX : c.getDate())
                 .thenComparing(c -> c.getTargetId() == null ? Long.MAX_VALUE : c.getTargetId()));
-        List<CandidateView> result = new ArrayList<>();
-        int mismatchCount = 0;
-        for (CandidateView c : candidates) {
-            boolean mismatch = !c.isAmountMatch() && !"ACCOUNT".equals(c.getType());
-            if (mismatch && ++mismatchCount > 10) {
-                continue;
-            }
-            result.add(c);
-            if (result.size() >= 50) {
-                break;
-            }
-        }
-        return result;
+        boolean truncated = candidates.size() > 50;
+        List<CandidateView> result = truncated ? new ArrayList<>(candidates.subList(0, 50)) : candidates;
+        return new CandidateResult(result, truncated);
     }
 
     /** 同じ口座・借貸・金額の既存確定仕訳をリンク専用候補として追加する（#1573）。 */
@@ -2512,8 +2510,10 @@ public class GlBankStatementServiceImpl implements GlBankStatementService {
             return lv;
         }).toList());
         if (withCandidates && ctx != null && BankStatementLine.UNPROCESSED.equals(line.getStatus())) {
-            view.setCandidates(candidatesFor(ctx, line.getTxDate(), line.getDirection(),
-                    line.getAmount(), line.getDescription(), line.getCounterpartyName()));
+            CandidateResult result = candidatesFor(ctx, line.getTxDate(), line.getDirection(),
+                    line.getAmount(), line.getDescription(), line.getCounterpartyName());
+            view.setCandidates(result.candidates());
+            view.setCandidatesTruncated(result.truncated());
         } else {
             view.setCandidates(List.of());
         }

@@ -32,7 +32,8 @@ templateIds.forEach(function (id) {
 const jsClasses = [
     'btn-edit-draft', 'btn-post-draft', 'btn-del-draft', 'btn-close-month', 'cmp-record-empty',
     'cmp-delete-mapping', 'btn-archive-period', 'btn-etax-edit', 'btn-edit-fa', 'btn-del-fa',
-    'btn-edit-period', 'btn-del-acct', 'btn-save-rule', 'btn-switch-save', 'btn-delete-rule'
+    'btn-edit-period', 'btn-del-acct', 'btn-save-rule', 'btn-switch-save', 'btn-delete-rule',
+    'btn-eltax-csv'
 ];
 const js = fs.readdirSync('src/main/resources/static/js/modules')
     .filter(function (f) { return f.startsWith('gl-') && f.endsWith('.js'); })

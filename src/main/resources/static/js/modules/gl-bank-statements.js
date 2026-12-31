@@ -20,7 +20,7 @@
     }
 
     function directionLabel(direction) {
-        return direction === 'DEPOSIT' ? t('gl.bank.deposit', '入金') : t('gl.bank.withdrawal', '出金');
+        return GL.label('bankDirection', direction);
     }
 
     function statusLabel(status) {
@@ -52,7 +52,7 @@
     }
 
     function candidateLineHtml(c) {
-        var label = GL.esc(c.label || c.type) + ' ' + GL.yen(c.amount);
+        var label = GL.esc(c.label || GL.label('sourceType', c.type)) + ' ' + GL.yen(c.amount);
         var detail = candidateDetail(c);
         if (detail) label += ' <span class="text-muted">（' + GL.esc(detail) + '）</span>';
         if (c.type !== 'ACCOUNT') {
@@ -64,7 +64,7 @@
         return '<div class="small">' + label + '</div>';
     }
 
-    function candidateHtml(candidates) {
+    function candidateHtml(candidates, truncated) {
         if (!candidates || candidates.length === 0) {
             return '<span class="text-muted">' + GL.esc(t('gl.bank.noCandidates', '候補なし')) + '</span>';
         }
@@ -77,6 +77,12 @@
                 + GL.esc(t('gl.bank.amountMismatchCandidates', '金額が一致しない候補（合算・一部支払の可能性）'))
                 + ' (' + mismatched.length + ')</summary>'
                 + mismatched.map(candidateLineHtml).join('') + '</details>';
+        }
+        if (truncated) {
+            // 上限で打ち切ったことを黙って隠さない（続きの候補は表示されていない）
+            html += '<div class="small text-warning mt-1">'
+                + GL.esc(t('gl.bank.candidatesTruncated', '候補が多いため先頭50件だけ表示しています（続きは表示されません）'))
+                + '</div>';
         }
         return html;
     }
@@ -204,7 +210,7 @@
             + '<td class="text-end">' + GL.yen(line.balanceAfter) + '</td>'
             + '<td>' + GL.esc(line.description || '') + '</td>'
             + '<td>' + GL.esc(statusLabel(line.status)) + '</td>'
-            + '<td>' + candidateHtml(line.candidates) + '</td>'
+            + '<td>' + candidateHtml(line.candidates, line.candidatesTruncated) + '</td>'
             + '<td>' + actions + '</td></tr>';
     }
 
@@ -234,7 +240,7 @@
                 var html = (rules || []).map(function (r) {
                     return '<div class="d-flex justify-content-between border-bottom py-1"><span>'
                         + GL.esc(r.pattern) + ' → ' + GL.esc(r.accountCode) + ' ' + GL.esc(r.accountName || '')
-                        + '（' + GL.esc(r.direction) + '）</span>'
+                        + '（' + GL.esc(directionLabel(r.direction)) + '）</span>'
                         + '<button type="button" data-gl-write class="btn btn-sm btn-outline-danger btn-delete-rule" data-id="'
                         + r.ruleId + '">' + GL.esc(t('common.delete', '削除')) + '</button></div>';
                 }).join('');
@@ -260,13 +266,13 @@
                 }).join(''));
                 $('#glGlOnlyList').html((r.glOnly || []).map(function (g) {
                     return '<div>' + GL.esc(g.txDate || '') + ' #' + GL.esc(g.entryNumber || '')
-                        + ' ' + GL.esc(g.side) + ' ' + GL.yen(g.amount) + ' ' + GL.esc(g.summary || '') + '</div>';
+                        + ' ' + GL.esc(GL.label('normalBalance', g.side)) + ' ' + GL.yen(g.amount) + ' ' + GL.esc(g.summary || '') + '</div>';
                 }).join(''));
                 var unassigned = r.unassignedGl || [];
                 $('#glUnassignedGlWrap').toggleClass('d-none', !(r.unassignedGlCount > 0));
                 $('#glUnassignedGlList').html(unassigned.map(function (g) {
                     return '<div>' + GL.esc(g.txDate || '') + ' #' + GL.esc(g.entryNumber || '')
-                        + ' ' + GL.esc(g.side) + ' ' + GL.yen(g.amount) + ' ' + GL.esc(g.summary || '') + '</div>';
+                        + ' ' + GL.esc(GL.label('normalBalance', g.side)) + ' ' + GL.yen(g.amount) + ' ' + GL.esc(g.summary || '') + '</div>';
                 }).join(''));
             }).catch(GL.notifyError);
     }
@@ -318,7 +324,7 @@
                     + '<td class="text-end">' + GL.yen(line.balanceAfter) + '</td>'
                     + '<td>' + GL.esc(line.description || '')
                     + (line.duplicate ? ' <span class="badge bg-secondary">' + GL.esc(t('gl.bank.duplicateBadge', '重なり')) + '</span>' : '')
-                    + '</td><td>' + candidateHtml(line.candidates) + '</td></tr>');
+                    + '</td><td>' + candidateHtml(line.candidates, line.candidatesTruncated) + '</td></tr>');
             });
         }).catch(GL.notifyError);
     }

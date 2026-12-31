@@ -8,6 +8,7 @@ import com.ses.entity.BpCompany;
 import com.ses.entity.BpTerms;
 import com.ses.mapper.BpBankAccountMapper;
 import com.ses.mapper.BpCompanyMapper;
+import com.ses.mapper.BpTermsMapper;
 import com.ses.service.BpCompanyService;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
@@ -34,6 +35,9 @@ class BpCompanyServiceImplTest {
 
     @Autowired
     private BpCompanyMapper bpCompanyMapper;
+
+    @Autowired
+    private BpTermsMapper bpTermsMapper;
 
     @Test
     @DisplayName("BP会社の作成・取得とcomplianceApplicabilityがnullの時『未確認』であることの検証")
@@ -295,6 +299,63 @@ class BpCompanyServiceImplTest {
         assertEquals(LocalDate.of(2025, 5, 31), before.getEffectiveTo());
         BpTermsDto after = bpCompanyService.getActiveTermsAsOf(company.getId(), LocalDate.of(2025, 6, 1));
         assertEquals(30, after.getPaymentDay());
+    }
+
+    @Test
+    @DisplayName("同日修正で負担区分を変えると例外理由・承認者・承認日時がDBから消えること（#1658）")
+    void addTerms_sameDayBearerChange_clearsExceptionApprovalInDb() {
+        BpCompany company = BpCompany.builder()
+                .legalName("同日修正クリアテスト株式会社")
+                .entityType("CORPORATE")
+                .status("ACTIVE")
+                .build();
+        bpCompanyService.createBpCompany(company);
+
+        BpTerms payee = BpTerms.builder()
+                .effectiveFrom(LocalDate.of(2026, 4, 1))
+                .closingDay(31).paymentMonthOffset(1).paymentDay(31)
+                .feeBearer("PAYEE").paymentMethod("BANK_TRANSFER")
+                .feeBearerExceptionReason("書面合意あり").feeBearerApprovedBy(9L)
+                .feeBearerApprovedAt(java.time.LocalDateTime.of(2026, 3, 1, 10, 0))
+                .maxPaymentDays(60)
+                .build();
+        BpTerms saved = bpCompanyService.addTerms(company.getId(), payee);
+        Integer versionBefore = bpTermsMapper.selectById(saved.getId()).getVersion();
+
+        // 開始日が同じ修正で発注者負担へ戻す。旧例外・承認が残ってはいけない。
+        BpTerms payer = BpTerms.builder()
+                .effectiveFrom(LocalDate.of(2026, 4, 1))
+                .closingDay(31).paymentMonthOffset(1).paymentDay(31)
+                .feeBearer("PAYER").paymentMethod("BANK_TRANSFER")
+                .maxPaymentDays(60)
+                .build();
+        bpCompanyService.addTerms(company.getId(), payer);
+
+        BpTerms reread = bpTermsMapper.selectById(saved.getId());
+        assertEquals("PAYER", reread.getFeeBearer());
+        assertNull(reread.getFeeBearerExceptionReason());
+        assertNull(reread.getFeeBearerApprovedBy());
+        assertNull(reread.getFeeBearerApprovedAt());
+        assertEquals(versionBefore + 1, reread.getVersion());
+    }
+
+    @Test
+    @DisplayName("法適用区分を未確認・メモ空欄へ戻すとDBから消えること（#1658横掃）")
+    void updateComplianceApplicability_clearingWritesNullInDb() {
+        BpCompany company = BpCompany.builder()
+                .legalName("法適用クリアテスト株式会社")
+                .entityType("CORPORATE")
+                .status("ACTIVE")
+                .build();
+        bpCompanyService.createBpCompany(company);
+        bpCompanyService.updateComplianceApplicability(company.getId(), "EXEMPT", "対象外の根拠", 10L);
+        assertEquals("EXEMPT", bpCompanyMapper.selectById(company.getId()).getComplianceApplicability());
+
+        bpCompanyService.updateComplianceApplicability(company.getId(), null, null, 10L);
+
+        BpCompany reread = bpCompanyMapper.selectById(company.getId());
+        assertNull(reread.getComplianceApplicability());
+        assertNull(reread.getApplicabilityNote());
     }
 
     @Test

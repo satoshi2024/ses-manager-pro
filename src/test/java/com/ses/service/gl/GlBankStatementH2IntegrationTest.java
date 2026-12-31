@@ -419,7 +419,7 @@ class GlBankStatementH2IntegrationTest {
     }
 
     @Test
-    void 同BP同額の出金候補は対象月と要員と案件と支払日で区別でき金額不一致は後ろに少数だけ出る() {
+    void 同BP同額の出金候補は対象月と要員と案件と支払日で区別でき金額不一致は後ろに分けて出る() {
         // #1663: 同じBP会社・同じ金額の支払が対象月違いで複数ある
         jdbcTemplate.update("INSERT INTO t_work_record (id, contract_id, work_month, actual_hours, billing_amount, payment_amount, status) "
                 + "VALUES (9402, 9401, '2026-08', 160, 800000, 300000, '確定')");
@@ -433,7 +433,7 @@ class GlBankStatementH2IntegrationTest {
                 + "company_bears_payment_flag, status, bank_transfer_fee, deleted_flag, version) "
                 + "VALUES (9411, 9402, 1, '架空BP株式会社', '架空BP株式会社', 300000, 30000, 330000, 1, 1, "
                 + "'未払', 0, 0, 0)");
-        // 金額の合わない経費を多数置いても不一致候補で埋まらない
+        // 金額の合わない経費を多数置いても金額一致候補が先に出る（不一致は折りたたみ分離）
         for (int i = 0; i < 12; i++) {
             jdbcTemplate.update("INSERT INTO t_expense_request (id, engineer_id, expense_no, expense_date, category, "
                     + "amount, counterparty_name, status, deleted_flag, version) "
@@ -459,7 +459,7 @@ class GlBankStatementH2IntegrationTest {
         assertThat(bpCandidates.stream()
                 .filter(c -> Long.valueOf(9410L).equals(c.getTargetId())).findFirst().orElseThrow().getDate())
                 .isEqualTo(LocalDate.of(2026, 10, 30));
-        // 金額一致が金額不一致より前に並び、不一致は最大10件
+        // 金額一致が金額不一致より前に並び、不一致12件は10件で打ち切られず全て出る
         int firstMismatch = -1;
         for (int i = 0; i < line330.getCandidates().size(); i++) {
             if (!line330.getCandidates().get(i).isAmountMatch()
@@ -471,7 +471,8 @@ class GlBankStatementH2IntegrationTest {
         assertThat(firstMismatch).isGreaterThanOrEqualTo(2);
         assertThat(line330.getCandidates().stream()
                 .filter(c -> !c.isAmountMatch() && !"ACCOUNT".equals(c.getType())).count())
-                .isLessThanOrEqualTo(10);
+                .isEqualTo(12);
+        assertThat(line330.isCandidatesTruncated()).isFalse();
 
         // 550,000円の明細では330,000円のBPも5,500円台の経費も金額不一致として後ろに分けて出る
         LineView line550 = lines.stream()
@@ -482,6 +483,49 @@ class GlBankStatementH2IntegrationTest {
                 && "2026-09".equals(c.getTargetMonth()) && "架空 太郎".equals(c.getPersonName()));
         assertThat(line550.getCandidates()).anyMatch(c -> "EXPENSE_REQUEST".equals(c.getType())
                 && "架空 太郎".equals(c.getPersonName()) && c.getDate() != null);
+    }
+
+    @Test
+    void 合算振込11件分のBP支払が全て金額不一致候補に出て上限超過時は打ち切りが分かる() {
+        // #1663 review: 1件10,000円のBP支払11件を110,000円へ合算振込する想定。
+        // 金額不一致候補を10件で打ち切ると11件目が対応づけできない。
+        for (int i = 0; i < 11; i++) {
+            insertBpPaymentForCandidate(9500L + i, i);
+        }
+        bankService.importStatement(MAIN_ACCOUNT, csvFile("combined.csv",
+                mainRow("2026-10-1", "2026-10-31", "", "", "", "", "", "¥1,000,000"),
+                mainRow("2026-10-1", "2026-10-31", "10", "30", "", "¥110,000", "振込　カクウBP", "¥890,000")));
+
+        LineView line = bankService.listLines(MAIN_ACCOUNT, "UNPROCESSED", null, null, 50).stream()
+                .filter(l -> l.getAmount().compareTo(new BigDecimal("110000")) == 0).findFirst().orElseThrow();
+        var bpCandidates = line.getCandidates().stream()
+                .filter(c -> "BP_PAYMENT".equals(c.getType())).toList();
+        assertThat(bpCandidates).hasSize(11);
+        assertThat(bpCandidates).allMatch(c -> !c.isAmountMatch());
+        assertThat(bpCandidates.stream().map(c -> c.getTargetId()).toList())
+                .containsExactlyInAnyOrder(9500L, 9501L, 9502L, 9503L, 9504L, 9505L,
+                        9506L, 9507L, 9508L, 9509L, 9510L);
+        assertThat(line.isCandidatesTruncated()).isFalse();
+
+        // 全体上限50件を超えたら50件で打ち切り、続きがあることをDTOで知らせる
+        for (int i = 11; i < 51; i++) {
+            insertBpPaymentForCandidate(9500L + i, i);
+        }
+        LineView truncatedLine = bankService.listLines(MAIN_ACCOUNT, "UNPROCESSED", null, null, 50).stream()
+                .filter(l -> l.getAmount().compareTo(new BigDecimal("110000")) == 0).findFirst().orElseThrow();
+        assertThat(truncatedLine.getCandidates()).hasSize(50);
+        assertThat(truncatedLine.isCandidatesTruncated()).isTrue();
+    }
+
+    private void insertBpPaymentForCandidate(long id, int monthOffset) {
+        String workMonth = java.time.YearMonth.of(2020, 1).plusMonths(monthOffset).toString();
+        jdbcTemplate.update("INSERT INTO t_work_record (id, contract_id, work_month, actual_hours, billing_amount, payment_amount, status) "
+                + "VALUES (?, 9401, ?, 160, 10000, 10000, '確定')", id, workMonth);
+        jdbcTemplate.update("INSERT INTO t_bp_payment (id, work_record_id, layer_order, payee_company_name, "
+                + "bp_company_name_snapshot, amount, tax_amount, tax_inclusive_amount, tax_confirmed_flag, "
+                + "company_bears_payment_flag, status, bank_transfer_fee, deleted_flag, version) "
+                + "VALUES (?, ?, 1, '架空BP株式会社', '架空BP株式会社', 10000, 0, 10000, 1, 1, "
+                + "'未払', 0, 0, 0)", id, id);
     }
 
     @Test

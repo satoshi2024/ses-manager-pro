@@ -102,6 +102,8 @@ public final class GlBankStatementDtos {
         private Long glEntryId;
         private boolean duplicate;
         private List<CandidateView> candidates;
+        /** 候補が全体上限（50件）を超えて打ち切られたか。画面で続きがある旨を表示する。 */
+        private boolean candidatesTruncated;
         private List<LinkView> links;
     }
 

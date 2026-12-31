@@ -436,7 +436,7 @@ $(function () {
             }
             list.forEach(function (r) {
                 $b.append('<tr><td><code>' + GL.esc(r.ruleCode) + '</code></td>'
-                    + '<td>' + GL.esc(r.name) + ' <span class="text-muted small">(' + GL.esc(r.eventType) + ')</span></td>'
+                    + '<td>' + GL.esc(r.name) + ' <span class="text-muted small">(' + GL.esc(GL.label('postingEventType', r.eventType)) + ')</span></td>'
                     + '<td><input type="text" class="form-control form-control-sm rule-debit" style="width:100px" value="' + GL.esc(r.debitAccountCode || '') + '" aria-label="' + GL.esc(r.ruleCode + ' debit') + '"></td>'
                     + '<td><input type="text" class="form-control form-control-sm rule-credit" style="width:100px" value="' + GL.esc(r.creditAccountCode || '') + '" aria-label="' + GL.esc(r.ruleCode + ' credit') + '"></td>'
                     + '<td class="small">' + GL.esc(r.taxCode || '—') + '</td>'

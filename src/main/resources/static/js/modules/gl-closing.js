@@ -74,8 +74,8 @@ $(function () {
                 events.forEach(function (ev) {
                     $b.append('<tr><td class="small text-nowrap">' + GL.esc((ev.eventAt || '').replace('T', ' ').slice(0, 19)) + '</td>'
                         + '<td>' + GL.esc(ev.workMonth || '期全体') + '</td>'
-                        + '<td>' + GL.esc(ev.eventType) + '</td>'
-                        + '<td class="small">' + GL.esc(ev.fromStatus || '') + ' → ' + GL.esc(ev.toStatus) + '</td>'
+                        + '<td>' + GL.esc(GL.label('closingEventType', ev.eventType)) + '</td>'
+                        + '<td class="small">' + GL.esc(GL.label('periodStatus', ev.fromStatus)) + ' → ' + GL.esc(GL.label('periodStatus', ev.toStatus)) + '</td>'
                         + '<td>' + GL.esc(ev.actorName || '') + '</td>'
                         + '<td>' + GL.esc(ev.reason || '') + '</td></tr>');
                 });

@@ -286,7 +286,7 @@
                     + '</div>'
                     + '<div class="d-flex flex-wrap align-items-center gap-2">'
                     + (gate.ok ? '' : '<span class="small text-danger">' + esc(t(gate.reasonKey)) + '</span>')
-                    + '<button type="button" class="btn btn-sm btn-primary btn-eltax-csv" data-group="' + gi + '"'
+                    + '<button type="button" data-gl-write class="btn btn-sm btn-primary btn-eltax-csv" data-group="' + gi + '"'
                     + (gate.ok ? '' : ' disabled') + '><i class="bi bi-download me-1"></i>' + esc(t('gl.eltax.downloadCsv')) + '</button>'
                     + '</div></div>'
                     + issueListHtml(issues);

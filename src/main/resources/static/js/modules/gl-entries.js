@@ -1,6 +1,47 @@
 /* 仕訳・下書き・取消・訂正・証憑 */
-$(function () {
+(function (root) {
     'use strict';
+
+    /* 元データからの逆リンクで開く仕訳の選び方。
+       請求書は売上計上（sourceType=INVOICE）を開く。入金・返還・振替が後から付いても
+       最新の1件に化けないよう、取消されていない計上のうち最新のものを選ぶ。
+       計上が無ければ（返還請求書だけ等）取消されていない最新の仕訳に落とす。 */
+    function isActiveEntry(e) {
+        return !!e && !e.reversed && e.entryType !== 'REVERSAL';
+    }
+
+    function lastOf(list) {
+        return list.length ? list[list.length - 1] : null;
+    }
+
+    function pickInvoiceEntry(list) {
+        const entries = Array.isArray(list) ? list : [];
+        const accruals = entries.filter(function (e) { return e.sourceType === 'INVOICE'; });
+        return lastOf(accruals.filter(isActiveEntry)) || lastOf(accruals)
+            || lastOf(entries.filter(isActiveEntry)) || lastOf(entries);
+    }
+
+    /* 逆リンク先の仕訳の種類（選択一覧・関連リンクの表示名）。
+       BP支払は計上と支払で sourceType が同じため sourceEvent で分ける。 */
+    function sourceEntryKind(e) {
+        if (!e) return '';
+        if (e.entryType === 'REVERSAL') return 'REVERSAL';
+        if (e.sourceType === 'BP_PAYMENT') {
+            if (e.sourceEvent === 'BP_PAYMENT_ACCRUED') return 'BP_ACCRUED';
+            if (e.sourceEvent === 'BP_PAYMENT_PAID') return 'BP_PAID';
+        }
+        return e.sourceType || '';
+    }
+
+    root.GLEntries = {
+        pickInvoiceEntry: pickInvoiceEntry,
+        sourceEntryKind: sourceEntryKind,
+        isActiveEntry: isActiveEntry
+    };
+
+    if (typeof $ === 'undefined') return;
+
+    $(function () {
 
     let entityId = null;
     let accounts = [];
@@ -8,6 +49,8 @@ $(function () {
     let taxCodes = [];
     let templates = [];
     let activeEntry = null;
+    /* 逆リンクで来たときの同じ元データの仕訳一覧。詳細から他の仕訳へ辿れるようにする。 */
+    let relatedSourceEntries = [];
     let directPost = null;
     let correctMode = false;
     let postedPage = 1;
@@ -151,9 +194,9 @@ $(function () {
                     ? retryBtn + '<button type="button" data-gl-write class="btn btn-sm btn-outline-secondary btn-ignore-pending" data-id="' + p.id + '">' + GL.esc(SES.i18n.t('gl.pending.ignore', '無視する')) + '</button>'
                     : '';
                 $b.append('<tr><td>' + GL.esc(p.workMonth) + '</td>'
-                    + '<td>' + GL.esc(p.sourceType) + ' #' + GL.esc(p.sourceId) + '</td>'
+                    + '<td>' + GL.esc(GL.label('sourceType', p.sourceType)) + ' #' + GL.esc(p.sourceId) + '</td>'
                     + '<td>' + GL.esc(p.reasonMessage) + '</td>'
-                    + '<td><span class="badge ' + badgeCls + '">' + GL.esc(p.status) + '</span></td>'
+                    + '<td><span class="badge ' + badgeCls + '">' + GL.esc(GL.label('pendingStatus', p.status)) + '</span></td>'
                     + '<td class="small">' + GL.esc(p.resolutionNote || '') + '</td>'
                     + '<td>' + actionHtml + '</td></tr>');
             });
@@ -302,6 +345,45 @@ $(function () {
         });
     }
 
+    function sourceEntryKindLabel(e) {
+        const kind = sourceEntryKind(e);
+        if (kind === 'BP_ACCRUED') return SES.i18n.t('gl.entry.kind.bpAccrued', 'BP支払の計上');
+        if (kind === 'BP_PAID') return SES.i18n.t('gl.entry.kind.bpPaid', 'BP支払の支払');
+        if (kind === 'REVERSAL') return GL.label('entryType', 'REVERSAL');
+        return GL.label('sourceType', kind);
+    }
+
+    function sourceEntryChoiceLabel(e) {
+        return sourceEntryKindLabel(e) + ' #' + e.entryNumber + ' ' + (e.transactionDate || '')
+            + ' ' + (e.summary || '') + ' ¥' + GL.yen(e.totalDebit)
+            + (e.reversed ? '（' + SES.i18n.t('gl.entry.reversed', '取消済') + '）' : '');
+    }
+
+    /* BP支払・入金のように計上と支払など複数の仕訳がある元データは、
+       最新の1件を勝手に開かず、一覧から選んでもらう。 */
+    function chooseSourceEntry(list) {
+        const html = '<div class="d-grid gap-2 text-start">'
+            + list.map(function (e) {
+                return '<button type="button" class="btn btn-outline-primary text-start btn-source-entry-choice" data-id="'
+                    + e.id + '">' + GL.esc(sourceEntryChoiceLabel(e)) + '</button>';
+            }).join('') + '</div>';
+        Swal.fire({
+            title: SES.i18n.t('gl.entry.chooseSourceEntry', '開く仕訳を選んでください'),
+            html: html,
+            showConfirmButton: false,
+            showCancelButton: true,
+            cancelButtonText: SES.i18n.t('common.cancel', 'キャンセル'),
+            didOpen: function () {
+                document.querySelectorAll('.btn-source-entry-choice').forEach(function (btn) {
+                    btn.addEventListener('click', function () {
+                        Swal.close();
+                        openEntryDetail(Number(btn.getAttribute('data-id')));
+                    });
+                });
+            }
+        });
+    }
+
     function openEntryDetail(id) {
         GL.api('/api/general-ledger/entries/' + id).then(function (e) {
             activeEntry = e;
@@ -321,6 +403,13 @@ $(function () {
             if (e.sourceType === 'EXPENSE_REQUEST' && e.sourceId && GL.canOpenMenu('expenseManagement')) {
                 links.push('<a href="/expenses?openId=' + e.sourceId + '" class="me-2">' + GL.esc(SES.i18n.t('gl.entry.sourceExpense', '経費')) + ' #' + e.sourceId + '</a>');
             }
+            /* 同じ元データの他の仕訳（請求書なら入金・返還・振替、BP支払なら計上と支払）。 */
+            relatedSourceEntries.forEach(function (rel) {
+                if (rel.id !== e.id) {
+                    links.push('<a href="#" class="btn-jump-entry me-2" data-id="' + rel.id + '">'
+                        + GL.esc(sourceEntryChoiceLabel(rel)) + '</a>');
+                }
+            });
 
             let html = '<div class="row g-2 mb-3 small">'
                 + '<div class="col-md-3"><strong>番号:</strong> ' + GL.esc(e.entryNumber) + '</div>'
@@ -570,7 +659,13 @@ $(function () {
             });
     });
 
-    $(document).on('click', '.btn-view-entry, .btn-jump-entry', function (e) {
+    $(document).on('click', '.btn-view-entry', function (e) {
+        e.preventDefault();
+        /* 一覧から開くときは逆リンクの関連仕訳を持ち越さない。 */
+        relatedSourceEntries = [];
+        openEntryDetail(Number($(this).data('id')));
+    });
+    $(document).on('click', '.btn-jump-entry', function (e) {
         e.preventDefault();
         openEntryDetail(Number($(this).data('id')));
     });
@@ -672,22 +767,34 @@ $(function () {
             loadPosted();
             loadPending();
             // 元データ（請求書・BP支払・入金）からの逆リンク（#1660）。
-            // 仕訳が複数ある場合は最新の1件を開く（取消・訂正は関連リンクで辿れる）。
-            const openSource = openBpPaymentId && /^\d+$/.test(openBpPaymentId)
+            // 請求書は売上計上（INVOICE）の仕訳を開き、入金・返還・振替は詳細の関連リンクで辿る。
+            // BP支払・入金は計上と支払など複数の仕訳がありうるため、複数なら一覧から選ぶ。
+            const openKind = openBpPaymentId && /^\d+$/.test(openBpPaymentId) ? 'bpPayment'
+                : openInvoicePaymentId && /^\d+$/.test(openInvoicePaymentId) ? 'invoicePayment'
+                    : openInvoiceId && /^\d+$/.test(openInvoiceId) ? 'invoice' : null;
+            const openSource = openKind === 'bpPayment'
                 ? '/api/general-ledger/entries/by-bp-payment/' + openBpPaymentId
-                : openInvoicePaymentId && /^\d+$/.test(openInvoicePaymentId)
+                : openKind === 'invoicePayment'
                     ? '/api/general-ledger/entries/by-invoice-payment/' + openInvoicePaymentId
-                    : openInvoiceId && /^\d+$/.test(openInvoiceId)
+                    : openKind === 'invoice'
                         ? '/api/general-ledger/entries/by-invoice/' + openInvoiceId
                         : null;
             if (openSource) {
                 GL.api(openSource + '?legalEntityId=' + entityId)
                     .then(function (list) {
-                        if (list && list.length > 0) {
-                            openEntryDetail(list[list.length - 1].id);
+                        if (!list || list.length === 0) return;
+                        relatedSourceEntries = list;
+                        if (openKind === 'invoice') {
+                            const picked = pickInvoiceEntry(list);
+                            if (picked) openEntryDetail(picked.id);
+                        } else if (list.length === 1) {
+                            openEntryDetail(list[0].id);
+                        } else {
+                            chooseSourceEntry(list);
                         }
                     });
             }
         });
     }).fail(GL.notifyError);
-});
+    });
+})(typeof window !== 'undefined' ? window : globalThis);

@@ -27,6 +27,7 @@ class BpTermsIssue1658UiContractTest {
                 "id=\"termsPaymentMonthInput\"",
                 "id=\"termsPaymentDayInput\"",
                 "id=\"termsFeeBearerInput\"",
+                "id=\"termsFeeBearerPayeeHint\"",
                 "onclick=\"saveTerms()\"",
                 "#{bpCompany.terms.formTitle}");
 
@@ -39,6 +40,11 @@ class BpTermsIssue1658UiContractTest {
                 "paymentMonthOffset: Number($('#termsPaymentMonthInput').val())",
                 "paymentDay: Number($('#termsPaymentDayInput').val())",
                 "feeBearer: $('#termsFeeBearerInput').val()",
+                // 受注者(BP)負担の選択時案内と先日付条件の保存後案内。
+                "function updateTermsFeeBearerHint()",
+                "bpCompany.terms.feeBearerPayeeHint",
+                "feeBearerInput.onchange = updateTermsFeeBearerHint",
+                "bpCompany.terms.futureEffectiveSaved",
                 // 末日は31（30日を末日と表示しない）。
                 "day === 31")
                 .doesNotContain("t.paymentDay === 30");

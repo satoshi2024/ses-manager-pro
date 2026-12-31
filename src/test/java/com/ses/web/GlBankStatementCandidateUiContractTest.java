@@ -43,6 +43,8 @@ class GlBankStatementCandidateUiContractTest {
                 "gl.bank.amountMatch",
                 "gl.bank.amountMismatch",
                 "gl.bank.amountMismatchCandidates",
+                "gl.bank.candidatesTruncated",
+                "candidatesTruncated",
                 "<details");
     }
 }

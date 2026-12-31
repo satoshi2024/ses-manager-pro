@@ -285,6 +285,69 @@ window.GL = (function () {
             CARRY_FORWARD: ['gl.label.entryType.CARRY_FORWARD', '損益振替'],
             REVERSAL: ['gl.label.entryType.REVERSAL', '取消'],
             CORRECTION: ['gl.label.entryType.CORRECTION', '訂正']
+        },
+        bankDirection: {
+            DEPOSIT: ['gl.bank.deposit', '入金'],
+            WITHDRAWAL: ['gl.bank.withdrawal', '出金'],
+            BOTH: ['gl.label.bankDirection.BOTH', '入出金どちらも']
+        },
+        sourceType: {
+            MANUAL: ['gl.label.sourceType.MANUAL', '手入力'],
+            INVOICE: ['gl.entry.sourceInvoice', '請求書'],
+            INVOICE_PAYMENT: ['gl.label.sourceType.INVOICE_PAYMENT', '入金'],
+            INVOICE_RETURN: ['gl.label.sourceType.INVOICE_RETURN', '返還請求書'],
+            INVOICE_PAYMENT_TRANSFER: ['gl.label.sourceType.INVOICE_PAYMENT_TRANSFER', '入金振替'],
+            BP_PAYMENT: ['gl.entry.sourceBpPayment', 'BP支払'],
+            EXPENSE_REQUEST: ['gl.entry.sourceExpense', '経費'],
+            BANK_STATEMENT_LINE: ['gl.label.sourceType.BANK_STATEMENT_LINE', '銀行明細'],
+            YEAR_END_TAX_SETTLEMENT: ['gl.label.sourceType.YEAR_END_TAX_SETTLEMENT', '消費税精算'],
+            YEAR_END_INCOME_TAX: ['gl.label.sourceType.YEAR_END_INCOME_TAX', '法人税等'],
+            DIVIDEND: ['gl.label.sourceType.DIVIDEND', '配当'],
+            FIXED_ASSET_DEPRECIATION: ['gl.label.sourceType.FIXED_ASSET_DEPRECIATION', '減価償却'],
+            FIXED_ASSET_DISPOSAL: ['gl.label.sourceType.FIXED_ASSET_DISPOSAL', '固定資産の除売却'],
+            DEFERRAL_TRANSFER: ['gl.label.sourceType.DEFERRAL_TRANSFER', '前払費用の振替'],
+            ACCOUNT: ['gl.label.sourceType.ACCOUNT', '勘定科目'],
+            TRANSFER: ['gl.label.sourceType.TRANSFER', '口座間振替'],
+            GL_ENTRY: ['gl.label.sourceType.GL_ENTRY', '既存仕訳']
+        },
+        pendingStatus: {
+            PENDING: ['gl.label.pendingStatus.PENDING', '停止中'],
+            RESOLVED: ['gl.label.pendingStatus.RESOLVED', '解消済'],
+            IGNORED: ['gl.label.pendingStatus.IGNORED', '無視済']
+        },
+        fixedAssetStatus: {
+            ACTIVE: ['gl.fa.js.status.ACTIVE', '稼働中'],
+            FULLY_DEPRECIATED: ['gl.fa.js.status.FULLY_DEPRECIATED', '償却済'],
+            SOLD: ['gl.fa.js.status.SOLD', '売却済'],
+            RETIRED: ['gl.fa.js.status.RETIRED', '除却済']
+        },
+        deferralStatus: {
+            ACTIVE: ['gl.label.deferralStatus.ACTIVE', '振替中'],
+            COMPLETED: ['gl.label.deferralStatus.COMPLETED', '振替完了'],
+            CANCELLED: ['gl.label.deferralStatus.CANCELLED', '取消済']
+        },
+        deferralLineStatus: {
+            PLANNED: ['gl.label.deferralLineStatus.PLANNED', '予定'],
+            DRAFT: ['gl.fa.js.hist.DRAFT', '下書き'],
+            POSTED: ['gl.fa.js.hist.POSTED', '確定済'],
+            SKIPPED: ['gl.label.deferralLineStatus.SKIPPED', '見送り']
+        },
+        postingEventType: {
+            INVOICE_SENT: ['gl.label.postingEventType.INVOICE_SENT', '請求書の送付'],
+            INVOICE_RETURN_SENT: ['gl.label.postingEventType.INVOICE_RETURN_SENT', '返還請求書の送付'],
+            INVOICE_PAYMENT_RECEIVED: ['gl.label.postingEventType.INVOICE_PAYMENT_RECEIVED', '入金'],
+            BP_PAYMENT_ACCRUED: ['gl.label.postingEventType.BP_PAYMENT_ACCRUED', 'BP支払の計上'],
+            BP_PAYMENT_PAID: ['gl.label.postingEventType.BP_PAYMENT_PAID', 'BP支払の支払'],
+            EXPENSE_APPROVED: ['gl.label.postingEventType.EXPENSE_APPROVED', '経費の承認'],
+            EXPENSE_PAID: ['gl.label.postingEventType.EXPENSE_PAID', '経費の支払'],
+            BANK_STATEMENT_LINE: ['gl.label.postingEventType.BANK_STATEMENT_LINE', '銀行明細']
+        },
+        closingEventType: {
+            MONTH_CLOSE: ['gl.label.closingEventType.MONTH_CLOSE', '月次締め'],
+            MONTH_REOPEN: ['gl.label.closingEventType.MONTH_REOPEN', '月次締めの取消'],
+            PERIOD_FINALIZE: ['gl.label.closingEventType.PERIOD_FINALIZE', '期の確定'],
+            PERIOD_REOPEN: ['gl.label.closingEventType.PERIOD_REOPEN', '期の確定取消'],
+            TAX_FILED_RECORD: ['gl.label.closingEventType.TAX_FILED_RECORD', '申告済の記録']
         }
     };
 

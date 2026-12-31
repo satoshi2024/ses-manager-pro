@@ -525,11 +525,28 @@ public class BpCompanyServiceImpl extends ServiceImpl<BpCompanyMapper, BpCompany
         if (existing == null) {
             throw new BusinessException(404, "対象BP会社が見つかりません");
         }
-        existing.setComplianceApplicability(normalizedApplicability);
-        existing.setApplicabilityNote(note);
-        existing.setApplicabilityCheckedBy(operatorUserId);
-        existing.setApplicabilityCheckedAt(LocalDateTime.now());
-        this.updateById(existing);
+        // 未確認（null）・メモ空欄への戻しも保存できるよう、null を明示する
+        // LambdaUpdateWrapper で書く（updateById は not_null 戦略で null を書けない）。
+        // version 条件＋加算で並行更新は409にする。
+        LocalDateTime checkedAt = LocalDateTime.now();
+        com.baomidou.mybatisplus.core.conditions.update.LambdaUpdateWrapper<BpCompany> wrapper =
+                new com.baomidou.mybatisplus.core.conditions.update.LambdaUpdateWrapper<BpCompany>()
+                        .eq(BpCompany::getId, id);
+        if (existing.getVersion() == null) {
+            wrapper.isNull(BpCompany::getVersion);
+        } else {
+            wrapper.eq(BpCompany::getVersion, existing.getVersion());
+        }
+        wrapper.set(BpCompany::getComplianceApplicability, normalizedApplicability)
+                .set(BpCompany::getApplicabilityNote, note)
+                .set(BpCompany::getApplicabilityCheckedBy, operatorUserId)
+                .set(BpCompany::getApplicabilityCheckedAt, checkedAt)
+                .set(BpCompany::getUpdatedAt, checkedAt)
+                .set(BpCompany::getVersion,
+                        existing.getVersion() == null ? 1 : existing.getVersion() + 1);
+        if (!this.update(wrapper)) {
+            throw BusinessException.of(409, "error.common.optimisticLock");
+        }
     }
 
     @Override
@@ -691,7 +708,24 @@ public class BpCompanyServiceImpl extends ServiceImpl<BpCompanyMapper, BpCompany
             sameDayCurrent.setFeeBearerApprovedBy(terms.getFeeBearerApprovedBy());
             sameDayCurrent.setFeeBearerApprovedAt(terms.getFeeBearerApprovedAt());
             sameDayCurrent.setMaxPaymentDays(terms.getMaxPaymentDays());
-            termsMapper.updateById(sameDayCurrent);
+            // 負担区分の変更で例外理由・承認者・承認日時を外す場合、updateById は
+            // not_null 戦略で null を書けず旧承認が残るため、3列を含む全項目を
+            // LambdaUpdateWrapper で明示する。version 条件＋加算で並行更新は409。
+            int updated = termsMapper.update(null, termsUpdateWrapper(sameDayCurrent)
+                    .set(BpTerms::getEffectiveTo, sameDayCurrent.getEffectiveTo())
+                    .set(BpTerms::getClosingDay, sameDayCurrent.getClosingDay())
+                    .set(BpTerms::getPaymentMonthOffset, sameDayCurrent.getPaymentMonthOffset())
+                    .set(BpTerms::getPaymentDay, sameDayCurrent.getPaymentDay())
+                    .set(BpTerms::getFeeBearer, sameDayCurrent.getFeeBearer())
+                    .set(BpTerms::getPaymentMethod, sameDayCurrent.getPaymentMethod())
+                    .set(BpTerms::getFeeBearerExceptionReason, sameDayCurrent.getFeeBearerExceptionReason())
+                    .set(BpTerms::getFeeBearerApprovedBy, sameDayCurrent.getFeeBearerApprovedBy())
+                    .set(BpTerms::getFeeBearerApprovedAt, sameDayCurrent.getFeeBearerApprovedAt())
+                    .set(BpTerms::getMaxPaymentDays, sameDayCurrent.getMaxPaymentDays()));
+            if (updated == 0) {
+                throw BusinessException.of(409, "error.common.optimisticLock");
+            }
+            sameDayCurrent.setVersion(nextTermsVersion(sameDayCurrent));
             return sameDayCurrent;
         }
         if (superseded != null) {
@@ -699,10 +733,38 @@ public class BpCompanyServiceImpl extends ServiceImpl<BpCompanyMapper, BpCompany
             // 引き継ぐ。引き継がないと締め日だけの変更でDB既定値へ戻ってしまう。
             inheritUnsetTermsFields(terms, superseded);
             superseded.setEffectiveTo(terms.getEffectiveFrom().minusDays(1));
-            termsMapper.updateById(superseded);
+            // 0件（並行更新・削除）で新条件だけ登録すると期間が重なるため409にする。
+            int updated = termsMapper.update(null, termsUpdateWrapper(superseded)
+                    .set(BpTerms::getEffectiveTo, superseded.getEffectiveTo()));
+            if (updated == 0) {
+                throw BusinessException.of(409, "error.common.optimisticLock");
+            }
+            superseded.setVersion(nextTermsVersion(superseded));
         }
         termsMapper.insert(terms);
         return terms;
+    }
+
+    /**
+     * 取引条件の更新用Wrapper（#1658）。id＋version条件で並行更新を検出し、
+     * version加算と更新日時を明示する。nullクリア対象列は呼び出し側で set する。
+     */
+    private static com.baomidou.mybatisplus.core.conditions.update.LambdaUpdateWrapper<BpTerms>
+            termsUpdateWrapper(BpTerms current) {
+        com.baomidou.mybatisplus.core.conditions.update.LambdaUpdateWrapper<BpTerms> wrapper =
+                new com.baomidou.mybatisplus.core.conditions.update.LambdaUpdateWrapper<BpTerms>()
+                        .eq(BpTerms::getId, current.getId());
+        if (current.getVersion() == null) {
+            wrapper.isNull(BpTerms::getVersion);
+        } else {
+            wrapper.eq(BpTerms::getVersion, current.getVersion());
+        }
+        return wrapper.set(BpTerms::getUpdatedAt, LocalDateTime.now())
+                .set(BpTerms::getVersion, nextTermsVersion(current));
+    }
+
+    private static int nextTermsVersion(BpTerms current) {
+        return current.getVersion() == null ? 1 : current.getVersion() + 1;
     }
 
     /** 新条件で未指定の項目を現行条件から引き継ぐ（#1658）。 */

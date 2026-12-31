@@ -707,12 +707,28 @@ function termsPaymentMonthLabel(offset) {
     return bpMessageArgs('bpCompany.terms.monthsLater', [offset], `${offset}ヶ月後`);
 }
 
+/**
+ * 受注者(BP)負担を選んだときの案内（#1658）。この画面には例外理由と承認の
+ * 入力欄が無いため、保存だけでは承認済みにならないことを知らせる。
+ */
+function updateTermsFeeBearerHint() {
+    const wrap = document.getElementById('termsFeeBearerPayeeHintWrap');
+    const hint = document.getElementById('termsFeeBearerPayeeHint');
+    if (!wrap || !hint) return;
+    hint.textContent = bpMessage('bpCompany.terms.feeBearerPayeeHint',
+        '受注者(BP)負担には書面による事前合意・正当な理由・承認記録が必要です。この画面には例外理由と承認の入力欄がないため、未登録の場合は別途登録・承認してください。');
+    wrap.classList.toggle('d-none', $('#termsFeeBearerInput').val() !== 'PAYEE');
+}
+
 function loadTerms() {
     const id = $('#bpCompanyId').val();
     if (!id) return;
     fillTermsDayOptions('termsClosingDayInput', 31);
     fillTermsDayOptions('termsPaymentDayInput', 31);
     fillTermsMonthOptions();
+    const feeBearerInput = document.getElementById('termsFeeBearerInput');
+    if (feeBearerInput) feeBearerInput.onchange = updateTermsFeeBearerHint;
+    updateTermsFeeBearerHint();
     const fromInput = document.getElementById('termsEffectiveFrom');
     if (fromInput && !fromInput.value) {
         fromInput.value = new Date().toLocaleDateString('sv-SE');
@@ -727,6 +743,7 @@ function loadTerms() {
                 $('#termsClosingDay, #termsPaymentMonth, #termsPaymentDay, #termsFeeBearer')
                     .text(bpMessage('bpCompany.terms.notRegistered', '未登録'));
                 $('#termsEffectivePeriod').text('-');
+                updateTermsFeeBearerHint();
                 return;
             }
             $('#termsClosingDay').text(termsDayLabel(t.closingDay));
@@ -743,6 +760,7 @@ function loadTerms() {
             fillTermsDayOptions('termsPaymentDayInput', t.paymentDay);
             if (t.paymentMonthOffset != null) $('#termsPaymentMonthInput').val(String(t.paymentMonthOffset));
             if (feeBearer) $('#termsFeeBearerInput').val(feeBearer);
+            updateTermsFeeBearerHint();
         }
     });
 }
@@ -780,7 +798,15 @@ function saveTerms() {
         headers: { 'X-XSRF-TOKEN': getCsrfToken() },
         success: function (res) {
             if (res.code === 200) {
-                if (window.Toast) Toast.success(bpMessage('bpCompany.msg.termsSaved', '取引条件を保存しました'));
+                if (window.Toast) {
+                    // 先日付の条件は現行表示にまだ出ないため、保存できたことと
+                    // 適用開始日を案内する（#1658）。
+                    const today = new Date().toLocaleDateString('sv-SE');
+                    Toast.success(effectiveFrom > today
+                        ? bpMessageArgs('bpCompany.terms.futureEffectiveSaved', [effectiveFrom],
+                            `取引条件を保存しました。${effectiveFrom}から適用されるため、現在の表示は変わりません。`)
+                        : bpMessage('bpCompany.msg.termsSaved', '取引条件を保存しました'));
+                }
                 loadTerms();
             } else if (window.Toast) {
                 Toast.error(res.message || bpMessage('bpCompany.msg.termsSaveFailed', '取引条件を保存できませんでした'));
