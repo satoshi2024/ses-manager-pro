@@ -168,7 +168,9 @@ function baseSandbox(dom, ajax) {
             csrf: { header: () => ({}) },
             i18n: { t: i18nT },
             toast: { success() {}, error() {} },
-            util: { getLocalDateString: () => '2026-12-13' }
+            util: { getLocalDateString: () => '2026-12-13' },
+            // #1673: common.js の SES.errorText と同じ作法。
+            errorText: (e, fb, net) => typeof e === 'string' && e ? e : (e && (e.networkError || e.name === 'TypeError' || e.name === 'SyntaxError') ? (net || 'error.networkCheck') : ((e && e.message) || fb || 'error.processFailed'))
         },
         Toast: { success() {}, error() {} },
         Swal: { fire: () => Promise.resolve({ isConfirmed: true }) },

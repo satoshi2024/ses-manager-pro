@@ -412,7 +412,7 @@
         if (!error) return true;
         const target = error.element ? $(error.element) : $(error.selector);
         target.addClass('is-invalid').trigger('focus');
-        Toast.error(error.message);
+        Toast.error(SES.errorText(error));
         return false;
     }
 

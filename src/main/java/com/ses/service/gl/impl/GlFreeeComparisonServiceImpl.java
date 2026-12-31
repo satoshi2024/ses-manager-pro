@@ -1396,6 +1396,10 @@ public class GlFreeeComparisonServiceImpl implements GlFreeeComparisonService {
         }
         try {
             BigDecimal value = new BigDecimal(cleaned);
+            // 金額列は DECIMAL(18,0)。19桁以上はDB例外(500)にせず行エラーにする（#1677）
+            if (value.abs().compareTo(new BigDecimal("999999999999999999")) > 0) {
+                throw BusinessException.of("error.gl.comparison.csvRowInvalid", lineNo);
+            }
             if (value.stripTrailingZeros().scale() > 0) {
                 throw BusinessException.of("error.gl.comparison.csvRowInvalid", lineNo);
             }

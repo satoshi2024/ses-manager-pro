@@ -33,6 +33,19 @@ class SystemConfigScreenUiContractTest {
                 assertFalse(value.matches(".*[\\u3040-\\u30ff].*"), bundle + " " + k + " にかなが残っている: " + value);
             });
         }
+        // #1669: provider系の設定説明は、選べる値（enum）をすべて説明する。ledgerの欠落で
+        // 切り替え確認表が求める値が画面から分からなくなっていた。
+        for (String bundle : new String[]{"messages.properties", "messages_en.properties",
+                "messages_ko.properties", "messages_zh_CN.properties"}) {
+            Properties props = load(bundle);
+            String expense = props.getProperty("systemConfig.desc.expense.accounting.provider");
+            assertTrue(expense != null && expense.contains("freee") && expense.contains("ledger")
+                    && expense.contains("manual") && expense.contains("mock"),
+                    bundle + " expense.accounting.provider の説明に選べる値が欠けている: " + expense);
+            String attendance = props.getProperty("systemConfig.desc.attendance.sync.provider");
+            assertTrue(attendance != null && attendance.contains("mock") && attendance.contains("freee"),
+                    bundle + " attendance.sync.provider の説明が無い/値が欠けている: " + attendance);
+        }
         assertTrue("消費税率".equals(ja.getProperty("systemConfig.desc.billing.tax-rate")));
         assertTrue("Consumption tax rate".equals(load("messages_en.properties").getProperty("systemConfig.desc.billing.tax-rate")));
     }

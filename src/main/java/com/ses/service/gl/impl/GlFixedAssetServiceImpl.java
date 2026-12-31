@@ -53,6 +53,7 @@ import com.ses.mapper.gl.GlBookMapper;
 import com.ses.mapper.gl.GlDeferralScheduleLineMapper;
 import com.ses.mapper.gl.GlDeferralScheduleMapper;
 import com.ses.mapper.gl.GlDepreciationRateMapper;
+import com.ses.mapper.gl.GlEntryMapper;
 import com.ses.mapper.gl.GlFixedAssetDepreciationMapper;
 import com.ses.mapper.gl.GlFixedAssetMapper;
 import com.ses.mapper.gl.GlPeriodMapper;
@@ -113,6 +114,7 @@ public class GlFixedAssetServiceImpl implements GlFixedAssetService, GlDraftLife
     private final GlFoundationService foundationService;
     private final GlEntryService entryService;
     private final GlFixedAssetMapper assetMapper;
+    private final GlEntryMapper entryMapper;
     private final GlFixedAssetDepreciationMapper deprMapper;
     private final GlDepreciationRateMapper rateMapper;
     private final GlDeferralScheduleMapper deferralMapper;
@@ -650,7 +652,7 @@ public class GlFixedAssetServiceImpl implements GlFixedAssetService, GlDraftLife
             created++;
             totalAmt = totalAmt.add(calc.depreciationAmount());
             draftIds.add(draft.getId());
-            historyViews.add(toHistoryView(rec, a, period));
+            historyViews.add(toHistoryView(rec, a, period, null));
         }
 
         DepreciationRunResult res = new DepreciationRunResult();
@@ -757,7 +759,10 @@ public class GlFixedAssetServiceImpl implements GlFixedAssetService, GlDraftLife
                         .eq(GlPeriod::getTenantId, tenantId)
                         .eq(GlPeriod::getLegalEntityId, entityId))
                 .stream().collect(Collectors.toMap(GlPeriod::getId, x -> x));
-        return rows.stream().map(r -> toHistoryView(r, assetMap.get(r.getFixedAssetId()), periodMap.get(r.getPeriodId()))).toList();
+        Map<Long, Integer> entryNumbers = entryNumbers(tenantId, entityId,
+                rows.stream().map(GlFixedAssetDepreciation::getEntryId).toList());
+        return rows.stream().map(r -> toHistoryView(r, assetMap.get(r.getFixedAssetId()),
+                periodMap.get(r.getPeriodId()), entryNumbers.get(r.getEntryId()))).toList();
     }
 
     @Override
@@ -2111,6 +2116,8 @@ public class GlFixedAssetServiceImpl implements GlFixedAssetService, GlDraftLife
         v.setStatus(s.getStatus());
         v.setNote(s.getNote());
         v.setVersion(s.getVersion());
+        Map<Long, Integer> entryNumbers = entryNumbers(tenantId, s.getLegalEntityId(),
+                lines.stream().map(GlDeferralScheduleLine::getEntryId).toList());
         v.setLines(lines.stream().map(l -> {
             DeferralLineView lv = new DeferralLineView();
             lv.setId(l.getId());
@@ -2119,13 +2126,34 @@ public class GlFixedAssetServiceImpl implements GlFixedAssetService, GlDraftLife
             lv.setRemainingAfter(l.getRemainingAfter());
             lv.setDraftId(l.getDraftId());
             lv.setEntryId(l.getEntryId());
+            lv.setEntryNumber(entryNumbers.get(l.getEntryId()));
             lv.setStatus(l.getStatus());
             return lv;
         }).toList());
         return v;
     }
 
-    private DepreciationHistoryView toHistoryView(GlFixedAssetDepreciation r, GlFixedAsset a, GlPeriod p) {
+    /** 表示用仕訳番号を tenant・法人 scope 内でまとめて引く（内部IDは画面に出さない）。 */
+    private Map<Long, Integer> entryNumbers(String tenantId, Long legalEntityId, List<Long> entryIds) {
+        List<Long> ids = entryIds.stream().filter(Objects::nonNull).distinct().toList();
+        if (ids.isEmpty()) {
+            // entryId が null の行でも get できるよう HashMap を返す（Map.of は null キーで NPE）
+            return new HashMap<>();
+        }
+        LambdaQueryWrapper<GlEntry> q = new LambdaQueryWrapper<GlEntry>()
+                .select(GlEntry::getId, GlEntry::getEntryNumber)
+                .eq(GlEntry::getTenantId, tenantId)
+                .in(GlEntry::getId, ids);
+        if (legalEntityId != null) {
+            q.eq(GlEntry::getLegalEntityId, legalEntityId);
+        }
+        return entryMapper.selectList(q).stream()
+                .filter(e -> e.getEntryNumber() != null)
+                .collect(Collectors.toMap(GlEntry::getId, GlEntry::getEntryNumber));
+    }
+
+    private DepreciationHistoryView toHistoryView(GlFixedAssetDepreciation r, GlFixedAsset a, GlPeriod p,
+                                                  Integer entryNumber) {
         DepreciationHistoryView v = new DepreciationHistoryView();
         v.setId(r.getId());
         v.setFixedAssetId(r.getFixedAssetId());
@@ -2145,6 +2173,7 @@ public class GlFixedAssetServiceImpl implements GlFixedAssetService, GlDraftLife
         v.setAppliedRate(r.getAppliedRate());
         v.setDraftId(r.getDraftId());
         v.setEntryId(r.getEntryId());
+        v.setEntryNumber(entryNumber);
         v.setStatus(r.getStatus());
         v.setCreatedAt(r.getCreatedAt());
         return v;

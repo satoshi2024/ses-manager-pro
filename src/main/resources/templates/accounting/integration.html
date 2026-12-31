@@ -141,7 +141,8 @@
                         <i class="bi bi-funnel me-1"></i><span th:text="#{common.filter}">絞り込み</span>
                     </button>
                 </div>
-                <button type="button" class="btn btn-sm btn-primary" id="btnNewMapping">
+                <!-- マッピング登録・照合・削除APIは管理者のみ。登録できない利用者にはボタンを出さない（#1668） -->
+                <button type="button" class="btn btn-sm btn-primary" id="btnNewMapping" sec:authorize="hasRole('管理者')">
                     <i class="bi bi-plus-lg me-1"></i><span th:text="#{accounting.btn.newMapping}">新規マッピング登録</span>
                 </button>
             </div>
@@ -369,8 +370,8 @@
                 </div>
                 <div class="modal-footer">
                     <button type="button" class="btn btn-outline-secondary btn-sm" data-bs-dismiss="modal" th:text="#{accounting.btn.close}">閉じる</button>
-                    <button type="button" id="btnModalRetry" class="btn btn-warning btn-sm" style="display:none;" th:text="#{accounting.btn.retry}">再試行</button>
-                    <button type="button" id="btnModalCancel" class="btn btn-danger btn-sm" style="display:none;" th:text="#{accounting.btn.cancelJob}">キャンセル</button>
+                    <button type="button" id="btnModalRetry" sec:authorize="hasRole('管理者')" class="btn btn-warning btn-sm" style="display:none;" th:text="#{accounting.btn.retry}">再試行</button>
+                    <button type="button" id="btnModalCancel" sec:authorize="hasRole('管理者')" class="btn btn-danger btn-sm" style="display:none;" th:text="#{accounting.btn.cancelJob}">キャンセル</button>
                 </div>
             </div>
         </div>

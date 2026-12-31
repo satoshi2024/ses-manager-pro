@@ -52,6 +52,21 @@ expectResolved(r, 'CUST-', null);
 r = resolve('CUST-99', 'CUST-', 'SECTION');
 expectResolved(r, 'CUST-99', null);
 
+// === #1674: 種別切替で一覧から自動入力した外部ID・名称だけを消す ===
+const resolveExternal = sandbox.AccountingIntegration.resolveExternalOnTypeChange;
+assert.strictEqual(typeof resolveExternal, 'function');
+// 一覧から選んだ値（自動入力と一致）は種別切替で空欄になる
+expectResolved(resolveExternal('201', '201'), '', null);
+expectResolved(resolveExternal('売上高', '売上高'), '', null);
+// 手入力値・既存マッピングの値（自動入力ではない）は消えない
+expectResolved(resolveExternal('201', null), '201', null);
+expectResolved(resolveExternal('MY-ID', null), 'MY-ID', null);
+// 自動入力後に書き換えた値は手入力として残る
+expectResolved(resolveExternal('202', '201'), '202', null);
+// 空欄はそのまま
+expectResolved(resolveExternal('', null), '', null);
+expectResolved(resolveExternal(null, '201'), '', null);
+
 console.log('accounting-integration mapping internal code tests passed');
 
 // === #1613: loadMappingOptions の外部ID案内文リセット・遅延応答ガード ===

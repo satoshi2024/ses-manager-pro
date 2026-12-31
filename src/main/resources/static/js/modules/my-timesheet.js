@@ -49,7 +49,7 @@ function loadMyTimesheet(afterRender) {
             if (typeof afterRender === 'function') afterRender();
         })
         .catch(err => {
-            if (err && (err.status === 403 || err.message === 'Forbidden')) {
+            if (err && err.status === 403) {
                 // 未紐付けの403だけ案内付きの説明を出す。それ以外の403（本当の権限エラー）は
                 // サーバーの文言をそのまま出し、未紐付けの説明で覆わない。
                 if (err.notLinked || (err.serverMessage && SES.myNotLinked.isMessage(err.serverMessage))) {
@@ -308,7 +308,7 @@ function saveMyDaily(contractId) {
         screen: 'timesheet', method: 'POST', path: '/api/my/pwa/timesheet/daily',
         month: myMonthValue, baseVersion: Number(row.version || 0),
         resourceKey: `timesheet:${contractId}:${myMonthValue}`, payload: body
-    }).then(handleMyMutation).catch(err => SES.toast.error((err && err.message) || SES.i18n.t('error.general', 'エラーが発生しました')));
+    }).then(handleMyMutation).catch(err => SES.toast.error(SES.errorText(err, SES.i18n.t('error.general', 'エラーが発生しました'))));
 }
 
 function deleteMyDaily(contractId, workDate) {
@@ -328,7 +328,7 @@ function deleteMyDaily(contractId, workDate) {
             month: myMonthValue, baseVersion: Number(row.version || 0),
             resourceKey: `timesheet:${contractId}:${myMonthValue}`,
             payload: { contractId, workMonth: myMonthValue, workDate }
-         }).then(handleMyMutation).catch(err => SES.toast.error((err && err.message) || SES.i18n.t('error.general', 'エラーが発生しました')));
+         }).then(handleMyMutation).catch(err => SES.toast.error(SES.errorText(err, SES.i18n.t('error.general', 'エラーが発生しました'))));
     });
 }
 

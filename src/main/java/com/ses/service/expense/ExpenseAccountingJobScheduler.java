@@ -42,6 +42,7 @@ import java.util.Map;
  *
  * <p>providerは {@code expense.accounting.provider}: freee=承認後にfreeeへ自動送信
  * （{@code FreeeExpenseAccountingSender}。会計・支払連携と同じEXPENSE_DEAL_SYNCを使う）、
+ * ledger=自社帳簿へ計上（{@code LedgerExpenseAccountingSender}）、
  * manual=自動送信しない（会計・支払連携から手動で送る）、mock=開発用（freeeへは送らない）。
  * 設定providerのsenderが無い場合（prodのmock等）はjobを作らず何もしない。</p>
  */

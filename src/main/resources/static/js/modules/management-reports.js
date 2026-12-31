@@ -522,7 +522,7 @@ function exportReportDocument(format) {
             link.click();
             URL.revokeObjectURL(link.href);
         })
-        .catch(error => Toast.error(error.message));
+        .catch(error => Toast.error(SES.errorText(error)));
 }
 
 function renderReportSections(sections) {

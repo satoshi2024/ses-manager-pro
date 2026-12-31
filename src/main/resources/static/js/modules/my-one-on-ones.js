@@ -35,7 +35,7 @@ function loadSalesUsers() {
     }).catch(error => {
         console.error(error);
         if (error && error.notLinked) return; // #1192: 共通案内を表示済み
-        Toast.error(error.message || SES.i18n.t('my.oneOnOne.noCounterpart', '相談相手が未設定です'));
+        Toast.error(SES.errorText(error, SES.i18n.t('my.oneOnOne.noCounterpart', '相談相手が未設定です')));
     });
 }
 
@@ -56,7 +56,7 @@ function load() {
         .catch(error => {
             console.error(error);
             if (error && error.notLinked) return; // #1192: 共通案内を表示済み
-            Toast.error(error.message || SES.i18n.t('myOneOnOne.msg.listFetchFailed'));
+            Toast.error(SES.errorText(error, SES.i18n.t('myOneOnOne.msg.listFetchFailed')));
         });
 }
 
@@ -79,7 +79,7 @@ async function showDetail(id) {
         bootstrap.Modal.getOrCreateInstance(document.getElementById('oneOnOneDetailModal')).show();
     } catch (e) {
         console.error(e);
-        Toast.error(e.message || SES.i18n.t('myOneOnOne.msg.detailFetchFailed'));
+        Toast.error(SES.errorText(e, SES.i18n.t('myOneOnOne.msg.detailFetchFailed')));
     }
 }
 
@@ -121,7 +121,7 @@ async function cancel(id) {
         load();
     } catch (e) {
         console.error(e);
-        Toast.error(e.message || SES.i18n.t('myOneOnOne.msg.cancelFailed'));
+        Toast.error(SES.errorText(e, SES.i18n.t('myOneOnOne.msg.cancelFailed')));
     }
 }
 
@@ -141,6 +141,6 @@ async function create() {
         if (modal) modal.hide();
     } catch (e) {
         console.error(e);
-        Toast.error(e.message || SES.i18n.t('myOneOnOne.msg.requestFailed'));
+        Toast.error(SES.errorText(e, SES.i18n.t('myOneOnOne.msg.requestFailed')));
     }
 }

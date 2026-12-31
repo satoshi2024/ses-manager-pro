@@ -110,6 +110,11 @@ class LocalKeycloakExternalAccountProviderCandidateTest {
             var run = candidate(fixture, "subject-3", Duration.ofMillis(100)).runBoundedSequence();
             assertEquals(LocalKeycloakCandidateResult.State.MAY_HAVE_BEEN_SENT, run.disable().state());
             assertEquals(LocalKeycloakCandidateResult.State.NOT_STARTED, run.logout().state());
+            // 記録は fixture 側のスレッドで行われるため、打ち切り直後はまだ届いていないことがある
+            long deadline = System.nanoTime() + Duration.ofSeconds(2).toNanos();
+            while (fixture.requests().isEmpty() && System.nanoTime() < deadline) {
+                Thread.sleep(10);
+            }
             assertEquals(1, fixture.requests().size());
         }
 

@@ -42,6 +42,8 @@ function makeSandbox() {
         },
         show() { this.shown = true; }
       },
+      // #1673: common.js の SES.errorText と同じ作法（サーバーの理由はそのまま、通信失敗は案内文言）。
+      errorText: (e, fb, net) => typeof e === 'string' && e ? e : (e && (e.networkError || e.name === 'TypeError' || e.name === 'SyntaxError') ? (net || 'error.networkCheck') : ((e && e.message) || fb || 'error.processFailed')),
       util: { formatCurrency: v => '¥' + Number(v).toLocaleString('ja-JP') }
     }
   };

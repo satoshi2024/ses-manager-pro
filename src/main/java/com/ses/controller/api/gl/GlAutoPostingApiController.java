@@ -202,7 +202,7 @@ public class GlAutoPostingApiController {
     /** BP支払の税額・登録状況・自社支払フラグ・支払口座/手数料を確定更新し、自動仕訳を原子的に差し替える（#1571）。 */
     @PutMapping("/bp-payments/{id}/tax")
     public ApiResult<BpPayment> updateBpPaymentTax(@PathVariable Long id,
-                                                   @RequestBody BpPaymentTaxUpdateRequest req) {
+                                                   @Valid @RequestBody BpPaymentTaxUpdateRequest req) {
         return ApiResult.success(autoPostingService.updateBpPaymentTax(id, req));
     }
 
@@ -285,7 +285,7 @@ public class GlAutoPostingApiController {
     /** 経費の会計情報（確定科目・税区分・税額・特例理由）を管理画面から確定更新する（#1572）。 */
     @PutMapping("/expenses/{id}/accounting")
     public ApiResult<ExpenseRequest> confirmExpenseAccounting(@PathVariable Long id,
-                                                              @RequestBody ExpenseAccountingConfirmRequest req) {
+                                                              @Valid @RequestBody ExpenseAccountingConfirmRequest req) {
         return ApiResult.success(autoPostingService.confirmExpenseAccounting(id, req));
     }
 }

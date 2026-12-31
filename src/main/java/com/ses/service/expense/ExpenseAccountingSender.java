@@ -4,7 +4,7 @@ import com.ses.entity.ExpenseAccountingJob;
 import com.ses.entity.ExpenseRequest;
 
 /**
- * 経費の会計連携sender（provider: mock/freee）。
+ * 経費の会計連携sender（provider: freee/ledger/manual/mock。manualはsenderを持たない）。
  * 外部APIはDB transaction外で呼ぶ（platform-invariants §3.3）。
  * job.payload_hashを冪等キーとし、同一hashの再送は成功扱いで重複呼出ししない。
  */
@@ -25,7 +25,7 @@ public interface ExpenseAccountingSender {
 
     /**
      * このsenderが担当するprovider名（m_system_configのexpense.accounting.providerと一致）。
-     * mock/freee。DB設定を正としてschedulerが選定する。
+     * freee/ledger/mock。DB設定を正としてschedulerが選定する。
      */
     String providerName();
 

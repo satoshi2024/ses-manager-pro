@@ -91,7 +91,9 @@ const sandbox = {
         return base.replace(/\{(\d+)\}/g, (_, i) => String(params[Number(i)]));
       }
     },
-    csrf: { header: () => ({}) }
+    csrf: { header: () => ({}) },
+    // #1673: common.js の SES.errorText と同じ作法。
+    errorText: (e, fb, net) => typeof e === 'string' && e ? e : (e && (e.networkError || e.name === 'TypeError' || e.name === 'SyntaxError') ? (net || 'error.networkCheck') : ((e && e.message) || fb || 'error.processFailed'))
   }
 };
 sandbox.window = sandbox;

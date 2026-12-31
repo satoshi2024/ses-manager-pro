@@ -175,10 +175,10 @@
     function showError(error) {
         const el = document.getElementById('attendanceError');
         // Errorインスタンスをそのまま文字列化すると「Error: ...」になるため本文だけ出す（#478）。
-        const message = error && error.message ? error.message : error;
+        const message = SES.errorText(error, t('attendance.error', '勤怠の処理に失敗しました'));
         // #1192: 未紐付けは共通案内（入力無効化付き）だけにし、短い文言を重ねない。
         if (SES.myNotLinked.isMessage(message)) { SES.myNotLinked.show(); el.classList.add('d-none'); return; }
-        el.textContent = message || t('attendance.error', '勤怠の処理に失敗しました');
+        el.textContent = message;
         el.classList.remove('d-none');
     }
 })();

@@ -399,20 +399,24 @@
     // 止める前に送信が始まり、二度押しの2通目を止められない。
     function withBusy(buttons, start) {
         const list = (Array.isArray(buttons) ? buttons : [buttons]).filter(Boolean);
-        if (list.some(b => b.disabled)) return null;
-        list.forEach(b => { b.disabled = true; });
+        // 規則で無効化されたボタン（開始前の実施済・不参加 #1557 や非表示の操作）が
+        // 混ざっていても止めない。止めるのは通信中（busy印）の二度押しだけ（#1671）。
+        if (list.some(b => b.dataset && b.dataset.busy)) return null;
+        const enabled = list.filter(b => !b.disabled);
+        enabled.forEach(b => { b.disabled = true; if (b.dataset) b.dataset.busy = '1'; });
+        const release = () => {
+            enabled.forEach(b => { b.disabled = false; if (b.dataset) delete b.dataset.busy; });
+            // 開始前の実施済・不参加の無効化は、通信後の再有効化で戻さない（#1557）。
+            applyNotStarted();
+        };
         let promise;
         try {
             promise = start();
         } catch (e) {
-            list.forEach(b => { b.disabled = false; });
+            release();
             throw e;
         }
-        return promise.finally(() => {
-            list.forEach(b => { b.disabled = false; });
-            // 開始前の実施済・不参加の無効化は、通信後の再有効化で戻さない（#1557）。
-            applyNotStarted();
-        });
+        return promise.finally(release);
     }
 
     // 開始前は実施済・不参加にできない（#1557。サーバでも断る）。

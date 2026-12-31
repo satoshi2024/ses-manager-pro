@@ -5,6 +5,9 @@ import com.ses.dto.gl.GlJournalDtos.IntegrityMismatch;
 import com.ses.dto.gl.GlJournalDtos.IntegrityReport;
 import com.ses.mapper.gl.GlEntryMapper;
 import com.ses.service.NotificationService;
+import com.ses.service.accounting.AccountingTenantContextHolder;
+import com.ses.service.notification.NotificationFallbackPublisher;
+import com.ses.service.notification.NotificationMessageText;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.stereotype.Service;
@@ -27,6 +30,8 @@ public class GlJournalIntegrityService {
 
     private final GlEntryMapper entryMapper;
     private final NotificationService notificationService;
+    private final NotificationFallbackPublisher fallbackPublisher;
+    private final java.time.Clock clock;
 
     public IntegrityReport checkTenant(String tenantId, boolean notifyOnMismatch) {
         return checkTenant(tenantId, null, notifyOnMismatch);
@@ -59,16 +64,40 @@ public class GlJournalIntegrityService {
 
         if (!mismatches.isEmpty() && notifyOnMismatch) {
             log.error("会計仕訳の貸借整合点検で不一致を検出しました: tenant={} count={}", tenantId, mismatches.size());
-            notificationService.publish(
-                    "GL_INTEGRITY_ERROR",
-                    "会計仕訳の整合エラー",
-                    "見出しと明細の合計が一致しない仕訳が " + mismatches.size() + " 件見つかりました。",
-                    NotificationLinks.GENERAL_LEDGER_ENTRIES,
-                    "gl-integrity-" + tenantId + "-" + LocalDate.now(),
-                    "general-ledger"
-            );
+            notifyAdmins(tenantId, mismatches.size());
         }
         return report;
+    }
+
+    /**
+     * 管理者へ個別に通知する（#1679）。
+     * 宛先なしの {@code publish} は全体配信へ落とさない規約（#797）で破棄されるため使わない。
+     * 管理者は tenant 内の全法人が範囲のため件数はそのまま知らせ、法人の絞り込みはしない。
+     * 管理者が居なければ SYSTEM 通知として残し、1人への失敗で残りの宛先を止めない。
+     * 同じ日の再実行は dedupe キー（受信者ごとに付く）で1回に抑える。
+     */
+    private void notifyAdmins(String tenantId, int mismatchCount) {
+        String title = NotificationMessageText.keyForm("gl.integrity.notification.title");
+        String message = NotificationMessageText.keyForm(
+                "gl.integrity.notification.message", mismatchCount);
+        String dedupeKey = "gl-integrity-" + tenantId + "-" + LocalDate.now(clock);
+        AccountingTenantContextHolder.runWithTenant(tenantId, () -> {
+            List<Long> adminIds = fallbackPublisher.activeAdminIds(tenantId);
+            if (adminIds.isEmpty()) {
+                log.warn("整合点検の通知先（管理者）がいないためSYSTEM通知として残します: tenant={}", tenantId);
+                notificationService.publish("SYSTEM", title, message,
+                        NotificationLinks.GENERAL_LEDGER_ENTRIES, dedupeKey, "general-ledger");
+                return;
+            }
+            for (Long adminId : adminIds) {
+                try {
+                    notificationService.publishToUser(adminId, "GL_INTEGRITY_ERROR", title, message,
+                            NotificationLinks.GENERAL_LEDGER_ENTRIES, dedupeKey, "general-ledger");
+                } catch (Exception e) {
+                    log.error("整合点検の通知に失敗しました: tenant={} userId={}", tenantId, adminId, e);
+                }
+            }
+        });
     }
 
     private static Object col(Map<String, Object> row, String key) {
