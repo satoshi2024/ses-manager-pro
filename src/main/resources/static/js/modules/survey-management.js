@@ -252,7 +252,7 @@ function remindNonRespondents(id) {
             })
             .catch(error => {
                 console.error(error);
-                SES.toast.error(SES.errorText(error, SES.i18n.t('error.networkError', '通信エラーが発生しました')));
+                SES.toast.error(SES.errorText(error));
             });
     });
 }
@@ -288,7 +288,7 @@ function runSurveyAction(id, action) {
             })
             .catch(error => {
                 console.error(error);
-                SES.toast.error(SES.errorText(error, SES.i18n.t('error.networkError', '通信エラーが発生しました')));
+                SES.toast.error(SES.errorText(error));
             });
     });
 }

@@ -222,6 +222,41 @@ class GlobalControllerAdvicePermissionTest {
                 noAuthAdvice.quickAddMenus(sales, request, List.of("engineer", "project")));
     }
 
+    /** #1656: 会計閲覧専用（view のみ）では書き込みボタンを出さず、create/update/delete のどれかで出す。 */
+    @Test
+    void glCanWriteは閲覧専用でfalseになり会計画面以外では判定しない() {
+        AuthorizationService authorizationService = mock(AuthorizationService.class);
+        UsernamePasswordAuthenticationToken viewer = new UsernamePasswordAuthenticationToken(
+                "viewer", null, List.of(new SimpleGrantedAuthority("ROLE_マネージャー")));
+        when(authorizationService.isAllowed(viewer, "general-ledger.view")).thenReturn(true);
+        ObjectProvider<AuthorizationService> authorizationProvider =
+                com.ses.test.MenuAccessFixtures.providerOf(authorizationService);
+        GlobalControllerAdvice advice = new GlobalControllerAdvice(null, authorizationProvider, null);
+        org.springframework.mock.web.MockHttpServletRequest glRequest =
+                new org.springframework.mock.web.MockHttpServletRequest("GET", "/general-ledger/settings");
+
+        assertEquals(false, advice.glCanWrite(viewer, glRequest));
+
+        // context path・%エンコード付きでも会計画面として判定する（生のURIで判定すると素通りする）
+        org.springframework.mock.web.MockHttpServletRequest prefixedRequest =
+                new org.springframework.mock.web.MockHttpServletRequest(
+                        "GET", "/ses/general%2Dledger/settings");
+        prefixedRequest.setContextPath("/ses");
+        assertEquals(false, advice.glCanWrite(viewer, prefixedRequest));
+
+        when(authorizationService.isAllowed(viewer, "general-ledger.update")).thenReturn(true);
+        assertEquals(true, advice.glCanWrite(viewer, glRequest));
+
+        // 会計の画面以外では権限判定をせず true（書き込みボタン自体が無い）
+        org.springframework.mock.web.MockHttpServletRequest other =
+                new org.springframework.mock.web.MockHttpServletRequest("GET", "/dashboard");
+        assertEquals(true, advice.glCanWrite(viewer, other));
+
+        // AuthorizationService が取れない会計画面では出さない（fail-closed）
+        GlobalControllerAdvice noAuthAdvice = new GlobalControllerAdvice(null, null, null);
+        assertEquals(false, noAuthAdvice.glCanWrite(viewer, glRequest));
+    }
+
     private List<String> allowedMenus(UsernamePasswordAuthenticationToken authentication, String role, List<Menu> menus,
                                       AuthorizationService authorizationService,
                                       java.util.function.BiPredicate<org.springframework.security.core.Authentication,

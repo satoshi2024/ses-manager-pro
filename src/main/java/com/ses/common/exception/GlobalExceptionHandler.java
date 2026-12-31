@@ -305,6 +305,35 @@ public class GlobalExceptionHandler {
                 "error.request.multipartInvalid", "添付ファイルを指定してください", messageSource, LocaleContextHolder.getLocale())));
     }
 
+    /**
+     * CSV取込の入口（#1664）。上限（max-file-size=10MB）超過時に、汎用の413文言ではなく
+     * 「10MBまで・期間や対象を分けて取り込む」案内を返す対象。画面側でも送る前に同じ案内を出すが、
+     * 画面を経由しない送信や上限変更時にも理由が分かるようサーバー側でも案内する。
+     * 個別上限が10MBより小さい取込（賃金CSV 2MB・祝日CSV 1MB）は各画面・各サービスの案内が正のため含めない。
+     */
+    private static final java.util.Set<String> CSV_IMPORT_PATHS = java.util.Set.of(
+            "/api/general-ledger/bank-statements/preview",
+            "/api/general-ledger/bank-statements/import",
+            "/api/engineers/import-csv",
+            "/api/general-ledger/comparison/import-trial-csv",
+            "/api/general-ledger/comparison/import-journal-csv",
+            "/api/management-accounting/budgets/csv",
+            "/api/health-checks/import-csv",
+            "/api/health-checks/import-csv/preview");
+
+    private static boolean isCsvImportPath(String path) {
+        return path != null && (CSV_IMPORT_PATHS.contains(path)
+                || path.matches("/api/stress-checks/[^/]+/import-csv(/preview)?"));
+    }
+
+    private static String currentPath() {
+        if (org.springframework.web.context.request.RequestContextHolder.getRequestAttributes()
+                instanceof org.springframework.web.context.request.ServletRequestAttributes attributes) {
+            return com.ses.common.util.RequestPaths.pathWithinApplication(attributes.getRequest());
+        }
+        return null;
+    }
+
     /** 添付ファイルのサイズ上限超過（#1191）。400ではなく413で返し、監視でも区別できるようにする。 */
     @ExceptionHandler(org.springframework.web.multipart.MaxUploadSizeExceededException.class)
     public ResponseEntity<ApiResult<Void>> handleMaxUploadSizeExceeded(
@@ -313,8 +342,13 @@ public class GlobalExceptionHandler {
         CorrelationContext.put(CorrelationContext.ERROR_CATEGORY, "BUSINESS");
         log.warn("添付ファイルが上限を超えています: category=BUSINESS exceptionClass={} {}",
                 LogRedaction.exceptionType(e), contextFields());
-        return ResponseEntity.status(HttpStatus.PAYLOAD_TOO_LARGE).body(ApiResult.<Void>error(413,
-                SafeErrorPolicy.statusMessage(413, messageSource, LocaleContextHolder.getLocale())));
+        // CSV取込では上限と分け方まで案内する（#1664）。それ以外は従来の汎用413文言。
+        String message = isCsvImportPath(currentPath())
+                ? SafeErrorPolicy.localizedMessage("error.import.csvTooLarge",
+                        "CSVファイルが大きすぎます（10MBまで）。期間や対象を分けて、10MB以内のCSVで取り込んでください。",
+                        messageSource, LocaleContextHolder.getLocale())
+                : SafeErrorPolicy.statusMessage(413, messageSource, LocaleContextHolder.getLocale());
+        return ResponseEntity.status(HttpStatus.PAYLOAD_TOO_LARGE).body(ApiResult.<Void>error(413, message));
     }
 
     /**

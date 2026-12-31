@@ -33,7 +33,7 @@ $(function () {
         const filedText = currentPeriod.taxFiledDate ? (' / ' + GL.esc(t('gl.closing.js.filedDate', [currentPeriod.taxFiledDate]))) : '';
         $('#glPeriodSummary').html('<strong>' + GL.esc(currentPeriod.name) + '</strong> '
             + GL.esc(currentPeriod.startDate) + ' 〜 ' + GL.esc(currentPeriod.endDate)
-            + ' <span class="badge bg-secondary ms-1">' + GL.esc(currentPeriod.status) + '</span>' + filedText);
+            + ' <span class="badge bg-secondary ms-1">' + GL.esc(GL.label('periodStatus', currentPeriod.status)) + '</span>' + filedText);
         $('#btnReopenPeriod').prop('disabled', currentPeriod.status !== 'FINALIZED' || Boolean(currentPeriod.taxFiledDate));
         $('#btnRecordTaxFiled').prop('disabled', currentPeriod.status !== 'FINALIZED' || Boolean(currentPeriod.taxFiledDate));
 
@@ -52,15 +52,15 @@ $(function () {
                     if (checks.length === 0) checks.push('<span class="text-success small">OK</span>');
                     let action = '';
                     if (m.glStatus === 'OPEN') {
-                        action = '<button type="button" class="btn btn-sm btn-primary btn-close-month" data-month="' + m.workMonth + '">' + GL.esc(t('gl.closing.js.closeMonth')) + '</button>';
+                        action = '<button type="button" data-gl-write class="btn btn-sm btn-primary btn-close-month" data-month="' + m.workMonth + '">' + GL.esc(t('gl.closing.js.closeMonth')) + '</button>';
                     } else if (m.glStatus === 'CLOSED') {
-                        action = '<button type="button" class="btn btn-sm btn-outline-warning btn-reopen-month" data-month="' + m.workMonth + '">' + GL.esc(t('gl.closing.js.reopen')) + '</button>';
+                        action = '<button type="button" data-gl-write class="btn btn-sm btn-outline-warning btn-reopen-month" data-month="' + m.workMonth + '">' + GL.esc(t('gl.closing.js.reopen')) + '</button>';
                     } else {
                         action = '<span class="text-muted small">' + GL.esc(t('gl.closing.js.periodFinalized')) + '</span>';
                     }
                     $b.append('<tr><td>' + GL.esc(m.workMonth) + '</td>'
                         + '<td>' + (m.businessMonthClosed ? '<span class="badge bg-success">' + GL.esc(t('gl.closing.js.businessClosed')) + '</span>' : '<span class="badge bg-light text-dark">' + GL.esc(t('gl.closing.js.businessOpen')) + '</span>') + '</td>'
-                        + '<td><span class="badge bg-secondary">' + GL.esc(m.glStatus) + '</span></td>'
+                        + '<td><span class="badge bg-secondary">' + GL.esc(GL.label('periodStatus', m.glStatus)) + '</span></td>'
                         + '<td>' + checks.join('') + '</td><td>' + action + '</td></tr>');
                 });
             }).fail(GL.notifyError);
@@ -75,8 +75,8 @@ $(function () {
                 events.forEach(function (ev) {
                     $b.append('<tr><td class="small text-nowrap">' + GL.esc((ev.eventAt || '').replace('T', ' ').slice(0, 19)) + '</td>'
                         + '<td>' + GL.esc(ev.workMonth || t('gl.closing.js.wholePeriod')) + '</td>'
-                        + '<td>' + GL.esc(ev.eventType) + '</td>'
-                        + '<td class="small">' + GL.esc(ev.fromStatus || '') + ' → ' + GL.esc(ev.toStatus) + '</td>'
+                        + '<td>' + GL.esc(GL.label('closingEventType', ev.eventType)) + '</td>'
+                        + '<td class="small">' + GL.esc(GL.label('periodStatus', ev.fromStatus)) + ' → ' + GL.esc(GL.label('periodStatus', ev.toStatus)) + '</td>'
                         + '<td>' + GL.esc(ev.actorName || '') + '</td>'
                         + '<td>' + GL.esc(ev.reason || '') + '</td></tr>');
                 });

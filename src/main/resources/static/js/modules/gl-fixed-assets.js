@@ -188,18 +188,19 @@ $(function () {
                 return;
             }
             assets.forEach(function (a) {
-                const statusBadge = a.status === 'ACTIVE' ? '<span class="badge bg-success">' + GL.esc(t('gl.fa.js.status.ACTIVE')) + '</span>'
-                    : a.status === 'FULLY_DEPRECIATED' ? '<span class="badge bg-secondary">' + GL.esc(t('gl.fa.js.status.FULLY_DEPRECIATED')) + '</span>'
-                    : a.status === 'SOLD' ? '<span class="badge bg-info text-dark">' + GL.esc(t('gl.fa.js.status.SOLD')) + '</span>'
-                    : '<span class="badge bg-dark">' + GL.esc(t('gl.fa.js.status.RETIRED')) + '</span>';
+                const statusBadgeCls = a.status === 'ACTIVE' ? 'bg-success'
+                    : a.status === 'FULLY_DEPRECIATED' ? 'bg-secondary'
+                        : a.status === 'SOLD' ? 'bg-info text-dark' : 'bg-dark';
+                const statusBadge = '<span class="badge ' + statusBadgeCls + '">'
+                    + GL.esc(GL.label('fixedAssetStatus', a.status)) + '</span>';
                 const lifeStr = a.usefulLifeYears ? (' / ' + t('gl.fa.js.years', [a.usefulLifeYears])) : '';
                 const acts = [];
-                acts.push('<button type="button" class="btn btn-sm btn-outline-primary btn-edit-fa" data-id="' + a.id + '">' + GL.esc(t('common.edit')) + '</button>');
+                acts.push('<button type="button" data-gl-write class="btn btn-sm btn-outline-primary btn-edit-fa" data-id="' + a.id + '">' + GL.esc(t('common.edit')) + '</button>');
                 if (a.status === 'ACTIVE' && !a.disposalDraftId) {
-                    acts.push('<button type="button" class="btn btn-sm btn-outline-warning btn-dispose-fa" data-id="' + a.id + '">' + GL.esc(t('gl.fa.js.dispose')) + '</button>');
+                    acts.push('<button type="button" data-gl-write class="btn btn-sm btn-outline-warning btn-dispose-fa" data-id="' + a.id + '">' + GL.esc(t('gl.fa.js.dispose')) + '</button>');
                 }
                 if (!a.hasPostedDepreciation && !a.disposalDraftId && !a.disposalEntryId) {
-                    acts.push('<button type="button" class="btn btn-sm btn-outline-danger btn-del-fa" data-id="' + a.id + '">' + GL.esc(t('common.delete')) + '</button>');
+                    acts.push('<button type="button" data-gl-write class="btn btn-sm btn-outline-danger btn-del-fa" data-id="' + a.id + '">' + GL.esc(t('common.delete')) + '</button>');
                 }
                 $b.append('<tr>'
                     + '<td><code>' + GL.esc(a.assetCode) + '</code></td>'
@@ -302,11 +303,11 @@ $(function () {
                     ? '<div class="alert alert-warning py-1 px-2 small mb-2">' + GL.esc(consistencyWarning(s)) + '</div>' : '';
                 const badge = s.shortTermExpenseFlag === 1
                     ? '<span class="badge bg-info text-dark">' + GL.esc(t('gl.fa.js.shortTerm')) + '</span>'
-                    : '<span class="badge bg-secondary">' + GL.esc(s.status) + '</span>';
+                    : '<span class="badge bg-secondary">' + GL.esc(GL.label('deferralStatus', s.status)) + '</span>';
                 const hasActive = (s.lines || []).some(function (l) { return l.status === 'DRAFT' || l.status === 'POSTED'; });
                 const btns = '<div class="btn-group btn-group-sm">'
-                    + '<button type="button" class="btn btn-outline-primary btn-edit-def" data-id="' + s.id + '">' + GL.esc(t('common.edit')) + '</button>'
-                    + (hasActive ? '' : '<button type="button" class="btn btn-outline-danger btn-del-def" data-id="' + s.id + '">' + GL.esc(t('common.delete')) + '</button>')
+                    + '<button type="button" data-gl-write class="btn btn-outline-primary btn-edit-def" data-id="' + s.id + '">' + GL.esc(t('common.edit')) + '</button>'
+                    + (hasActive ? '' : '<button type="button" data-gl-write class="btn btn-outline-danger btn-del-def" data-id="' + s.id + '">' + GL.esc(t('common.delete')) + '</button>')
                     + '</div>';
                 let html = '<div class="border rounded p-2 mb-3">'
                     + '<div class="d-flex flex-wrap justify-content-between align-items-center mb-1 gap-2">'
@@ -318,7 +319,7 @@ $(function () {
                     s.lines.forEach(function (l) {
                         const lk = l.entryId ? GL.entryLink(l.entryId, t('gl.js.entryNo', [l.entryNumber != null ? l.entryNumber : '—']), entityId) : (l.draftId ? '<a href="/general-ledger/entries">' + GL.esc(t('gl.js.draftNo', [l.draftId])) + '</a>' : '—');
                         html += '<tr><td>' + GL.esc(l.workMonth) + '</td><td class="text-end">¥' + GL.yen(l.amount) + '</td><td class="text-end">¥' + GL.yen(l.remainingAfter) + '</td>'
-                            + '<td>' + GL.esc(l.status) + '</td><td>' + lk + '</td></tr>';
+                            + '<td>' + GL.esc(GL.label('deferralLineStatus', l.status)) + '</td><td>' + lk + '</td></tr>';
                     });
                     html += '</tbody></table></div>';
                 }
@@ -727,12 +728,15 @@ $(function () {
     });
 
     $('#btnExportFaCsvUtf8').on('click', function () {
+        if (!GL.requireEntityId(entityId)) return;
         window.location.href = '/api/general-ledger/fixed-assets/export/csv?legalEntityId=' + entityId + (periodId ? '&periodId=' + periodId : '') + '&encoding=utf8';
     });
     $('#btnExportFaCsvSjis').on('click', function () {
+        if (!GL.requireEntityId(entityId)) return;
         window.location.href = '/api/general-ledger/fixed-assets/export/csv?legalEntityId=' + entityId + (periodId ? '&periodId=' + periodId : '') + '&encoding=sjis';
     });
     $('#btnExportFaPdf').on('click', function () {
+        if (!GL.requireEntityId(entityId)) return;
         window.location.href = '/api/general-ledger/fixed-assets/export/pdf?legalEntityId=' + entityId + (periodId ? '&periodId=' + periodId : '');
     });
 

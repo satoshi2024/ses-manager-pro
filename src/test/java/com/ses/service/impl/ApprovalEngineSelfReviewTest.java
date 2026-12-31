@@ -519,7 +519,7 @@ class ApprovalEngineSelfReviewTest {
 
         assertThat(service.approve(request.getId(), 20L, "承認")).isEqualTo("conflict");
         assertThat(notifications).containsExactly("APPROVAL_CONFLICT");
-        verify(adapter, never()).applyApproved(any());
+        verify(adapter, never()).applyApproved(any(), any());
     }
 
     @Test
@@ -533,12 +533,12 @@ class ApprovalEngineSelfReviewTest {
         assertThat(service.approve(request.getId(), 20L, "1段目")).isEqualTo("in_review");
         assertThat(notifications).contains("APPROVAL_STEP_APPROVED")
                 .doesNotContain("APPROVAL_APPROVED");
-        verify(adapter, never()).applyApproved(any());
+        verify(adapter, never()).applyApproved(any(), any());
 
         request.setCurrentStep(2);
         notifications.clear();
         assertThat(service.approve(request.getId(), 30L, "最終")).isEqualTo("approved");
-        verify(adapter).applyApproved(any());
+        verify(adapter).applyApproved(any(), any());
         assertThat(notifications).containsExactly("APPROVAL_APPROVED");
     }
 
@@ -572,7 +572,7 @@ class ApprovalEngineSelfReviewTest {
         when(adapter.conflictBeforeApply(any())).thenReturn(true);
         assertThat(service.approve(request.getId(), 20L, "承認")).isEqualTo("conflict");
         assertThat(notifications).containsExactly("APPROVAL_CONFLICT");
-        verify(adapter, never()).applyApproved(any());
+        verify(adapter, never()).applyApproved(any(), any());
         verify(quotationService, never()).changeStatus(any(), any());
     }
 }
