@@ -70,6 +70,30 @@ class Issue927AiResultLayoutContractTest {
                 "block.getBoundingClientRect().top - area.getBoundingClientRect().top");
     }
 
+    @Test
+    void 結果0件の文言は探した側に合わせて切り替わる() throws IOException {
+        // #1685: 案件だけ選んで要員を探したときに「マッチする案件が…」と逆向きに出さない
+        String js = read("src/main/resources/static/js/modules/ai.js");
+        assertThat(js).contains(
+                "engineerId ? 'ai.msg.matchEmptyProject' : 'ai.msg.matchEmptyEngineer'");
+        // 要員詳細モーダルは要員→案件だけなので案件向き文言を使う
+        String modalJs = read("src/main/resources/static/js/modules/ai-matching.js");
+        assertThat(modalJs).contains("'ai.msg.matchEmptyProject'")
+                .doesNotContain("'ai.msg.matchEmptyEngineer'");
+        for (String bundle : new String[]{"messages.properties", "messages_en.properties",
+                "messages_ko.properties", "messages_zh_CN.properties"}) {
+            Properties props = new Properties();
+            props.load(new StringReader(read("src/main/resources/" + bundle)));
+            assertThat(props.getProperty("ai.msg.matchEmptyProject"))
+                    .as(bundle + " matchEmptyProject").isNotBlank();
+            assertThat(props.getProperty("ai.msg.matchEmptyEngineer"))
+                    .as(bundle + " matchEmptyEngineer").isNotBlank()
+                    .isNotEqualTo(props.getProperty("ai.msg.matchEmptyProject"));
+            assertThat(props.getProperty("ai.msg.matchEmpty"))
+                    .as(bundle + " 旧keyは残さない").isNull();
+        }
+    }
+
     private String read(String path) throws IOException {
         return Files.readString(Path.of(path), StandardCharsets.UTF_8);
     }

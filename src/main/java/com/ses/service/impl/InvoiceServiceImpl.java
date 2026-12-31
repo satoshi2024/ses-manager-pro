@@ -2472,6 +2472,54 @@ public class InvoiceServiceImpl extends ServiceImpl<InvoiceMapper, Invoice> impl
                 throw BusinessException.of(409, "error.invoice.returnExceedsOriginal");
             }
         }
+        // #1700: 基本行＋超過／控除行は同一実績（契約）の内訳であり、上限は
+        // 明細ごとではなく実績単位の純額（基本600,000＋控除-37,500なら562,500）。
+        // 明細単位だけでは、控除行を残したまま基本行だけを純額超まで返還でき、
+        // 他契約を含む請求書では全体の実効請求額が正のため全体検証でも止まらない。
+        // 今回触れる実績だけを対象に、累計返還の純額が原純額の範囲内
+        // （0〜原純額）にあることを税抜で検証する。基本・超過・控除は同税区分
+        // （10%）のため、税込でも同じ上限になる（税の端数は全体検証と残差吸収が担う）。
+        // workRecordIdの無い手入力行は束ねる相手が無いため明細単位の検証のみ。
+        java.util.Set<Long> touchedWorkRecordIds = new java.util.HashSet<>();
+        for (Long itemId : returnAmounts.keySet()) {
+            Long workRecordId = originalById.get(itemId).getWorkRecordId();
+            if (workRecordId != null) {
+                touchedWorkRecordIds.add(workRecordId);
+            }
+        }
+        Map<Long, BigDecimal> groupOriginalNet = new java.util.HashMap<>();
+        Map<Long, BigDecimal> groupCumulativeNet = new java.util.HashMap<>();
+        for (InvoiceItem source : originalItems) {
+            Long workRecordId = source.getWorkRecordId();
+            if (workRecordId == null || !touchedWorkRecordIds.contains(workRecordId)) {
+                continue;
+            }
+            groupOriginalNet.merge(workRecordId,
+                    source.getAmount() != null ? source.getAmount() : BigDecimal.ZERO,
+                    BigDecimal::add);
+            groupCumulativeNet.merge(workRecordId,
+                    alreadyReturned.getOrDefault(source.getId(), BigDecimal.ZERO)
+                            .add(returnAmounts.getOrDefault(source.getId(), BigDecimal.ZERO)),
+                    BigDecimal::add);
+        }
+        for (Map.Entry<Long, BigDecimal> entry : groupOriginalNet.entrySet()) {
+            BigDecimal originalNet = entry.getValue();
+            BigDecimal cumulativeNet = groupCumulativeNet.getOrDefault(entry.getKey(), BigDecimal.ZERO);
+            boolean exceeds = originalNet.signum() >= 0
+                    ? cumulativeNet.compareTo(originalNet) > 0
+                    : cumulativeNet.compareTo(originalNet) < 0;
+            if (exceeds) {
+                throw BusinessException.of(409, "error.invoice.returnExceedsOriginal");
+            }
+            // 控除行だけの返還のように累計純額が逆符号になると、その実績の
+            // 実効請求額が原純額を超えて増える。明細超過ではないため専用文言。
+            boolean opposite = (originalNet.signum() > 0 && cumulativeNet.signum() < 0)
+                    || (originalNet.signum() < 0 && cumulativeNet.signum() > 0)
+                    || (originalNet.signum() == 0 && cumulativeNet.signum() < 0);
+            if (opposite) {
+                throw BusinessException.of(409, "error.invoice.returnTotalInvalid");
+            }
+        }
         // この返還で全明細が全額になるか（全額なら返還済へ閉じて実績を解放する）。
         boolean fullyReturned = originalItems.stream().allMatch(source -> {
             BigDecimal amount = source.getAmount() != null ? source.getAmount() : BigDecimal.ZERO;

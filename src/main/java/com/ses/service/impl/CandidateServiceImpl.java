@@ -386,7 +386,10 @@ public class CandidateServiceImpl extends ServiceImpl<CandidateMapper, Candidate
 
         if (candidate.getConvertedEngineerId() != null) {
             if (candidate.getConvertedEngineerId().equals(engineerId)) {
-                return; // 冪等成功
+                // 冪等成功。ただし登録後に候補者側で作られた労働条件・交付記録
+                // （engineer_id 空の既存行）は、再結び付けの時点で遡って付ける（#1706）。
+                linkLaborConditionsToEngineer(candidateId, engineerId, tenantId);
+                return;
             }
             throw BusinessException.of(409, "error.candidate.alreadyLinked");
         }

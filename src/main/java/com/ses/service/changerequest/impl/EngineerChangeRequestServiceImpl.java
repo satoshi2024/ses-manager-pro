@@ -119,9 +119,7 @@ public class EngineerChangeRequestServiceImpl implements EngineerChangeRequestSe
     public Page<ChangeRequestDto> pageOwn(Long engineerId, String status, long current, long size) {
         LambdaQueryWrapper<EngineerChangeRequest> query = new LambdaQueryWrapper<EngineerChangeRequest>()
                 .eq(EngineerChangeRequest::getEngineerId, engineerId);
-        if (status != null && !status.isBlank()) {
-            query.eq(EngineerChangeRequest::getStatus, status);
-        }
+        applyStatusFilter(query, status);
         query.orderByDesc(EngineerChangeRequest::getId);
         Page<EngineerChangeRequest> page = changeRequestMapper.selectPage(PageUtils.safePage(current, size), query);
         return toDtoPage(page, false);
@@ -282,27 +280,7 @@ public class EngineerChangeRequestServiceImpl implements EngineerChangeRequestSe
         if (requestType != null && !requestType.isBlank()) {
             query.eq(EngineerChangeRequest::getRequestType, requestType);
         }
-        if (status != null && !status.isBlank()) {
-            // 差戻し/却下は変更申請自体の保存状態ではなく承認状態（returned/rejected）で表されるため、
-            // 承認申請経由で絞り込む。そのまま保存状態と突き合わせると常に0件になる（#611）。
-            String approvalStatus = switch (status.trim()) {
-                case "差戻し" -> "returned";
-                case "却下" -> "rejected";
-                default -> null;
-            };
-            if (approvalStatus == null) {
-                query.eq(EngineerChangeRequest::getStatus, status);
-            } else {
-                // 全tenant分の承認IDをメモリへ読み込んでINリストを組み立てると件数に上限が無いため、
-                // サブクエリで絞る（#611）。tenant・target_type・status・論理削除の条件は従来どおり。
-                // apply の {0}/{1} はバインド変数になる（H2/MySQL共通）。
-                query.apply("approval_request_id IN (SELECT id FROM t_approval_request"
-                                + " WHERE tenant_id = {0} AND target_type = 'CHANGE_REQUEST'"
-                                + " AND status = {1} AND deleted_flag = 0)",
-                        com.ses.service.accounting.AccountingTenantContextHolder.requireTenantContext(),
-                        approvalStatus);
-            }
-        }
+        applyStatusFilter(query, status);
         if (engineerName != null && !engineerName.isBlank()) {
             Set<Long> nameIds = engineerMapper.selectList(new LambdaQueryWrapper<Engineer>()
                             .like(Engineer::getFullName, LikeEscape.escape(engineerName.trim())))
@@ -320,6 +298,96 @@ public class EngineerChangeRequestServiceImpl implements EngineerChangeRequestSe
         }
         Page<EngineerChangeRequest> page = changeRequestMapper.selectPage(PageUtils.safePage(current, size), query);
         return toDtoPage(page, true);
+    }
+
+    /**
+     * 状態絞り込み（#1707）。保存状態は下書き/申請中/反映済/取下げだけのため、
+     * 差戻し・却下・競合は保存状態「申請中」＋承認状態で、承認済（未反映）・取下げは
+     * 保存状態か承認状態のどちらかで絞る。「申請中」は承認が終了（差戻し・却下・競合・
+     * 取下げ・承認済）した行を除き、承認待ちだけを出す。表示側の導出
+     * （{@link #effectiveStatus}）と必ず同じ対応にする。経費申請（#477・#645）と同じ方式で、
+     * 既存の終了済み行もmigrationなしで正しく絞り込める。
+     * 全tenant分の承認IDをメモリへ読み込んでINリストを組み立てると件数に上限が無いため、
+     * サブクエリで絞る（#611）。apply の {0}/{1} はバインド変数になる（H2/MySQL共通）。
+     */
+    private void applyStatusFilter(LambdaQueryWrapper<EngineerChangeRequest> query, String status) {
+        if (status == null || status.isBlank()) {
+            return;
+        }
+        String requested = status.trim();
+        if (!Set.of(STATUS_RETURNED, STATUS_REJECTED, STATUS_CONFLICT, STATUS_APPLIED,
+                STATUS_WITHDRAWN, STATUS_APPROVED).contains(requested)) {
+            query.eq(EngineerChangeRequest::getStatus, requested);
+            return;
+        }
+        String tenantId = com.ses.service.accounting.AccountingTenantContextHolder.requireTenantContext();
+        switch (requested) {
+            case STATUS_RETURNED, STATUS_REJECTED, STATUS_CONFLICT -> query
+                    .eq(EngineerChangeRequest::getStatus, STATUS_APPLIED)
+                    .apply("approval_request_id IN (SELECT id FROM t_approval_request"
+                                    + " WHERE tenant_id = {0} AND target_type = 'CHANGE_REQUEST'"
+                                    + " AND status = {1} AND deleted_flag = 0)",
+                            tenantId, approvalStatusOf(requested));
+            case STATUS_APPLIED -> query
+                    .eq(EngineerChangeRequest::getStatus, STATUS_APPLIED)
+                    .apply("(approval_request_id IS NULL OR approval_request_id NOT IN"
+                                    + " (SELECT id FROM t_approval_request"
+                                    + " WHERE tenant_id = {0} AND target_type = 'CHANGE_REQUEST'"
+                                    + " AND status IN ('returned', 'rejected', 'conflict', 'withdrawn', 'approved')"
+                                    + " AND deleted_flag = 0))",
+                            tenantId);
+            case STATUS_WITHDRAWN, STATUS_APPROVED -> query.and(w -> w
+                    .eq(EngineerChangeRequest::getStatus, requested)
+                    .or(o -> o.eq(EngineerChangeRequest::getStatus, STATUS_APPLIED)
+                            .apply("approval_request_id IN (SELECT id FROM t_approval_request"
+                                            + " WHERE tenant_id = {0} AND target_type = 'CHANGE_REQUEST'"
+                                            + " AND status = {1} AND deleted_flag = 0)",
+                                    tenantId, approvalStatusOf(requested))));
+            default -> query.eq(EngineerChangeRequest::getStatus, requested);
+        }
+    }
+
+    /** 導出状態（表示・絞り込み用）に対応する承認状態。対応が無い状態はnull。 */
+    private static String approvalStatusOf(String derivedStatus) {
+        return switch (derivedStatus) {
+            case STATUS_RETURNED -> "returned";
+            case STATUS_REJECTED -> "rejected";
+            case STATUS_CONFLICT -> "conflict";
+            case STATUS_WITHDRAWN -> "withdrawn";
+            case STATUS_APPROVED -> "approved";
+            default -> null;
+        };
+    }
+
+    /**
+     * 表示状態の導出（#1707）。保存状態「申請中」の行は承認状態で読み替え、
+     * 終了した申請が「申請中」のまま出ないようにする。それ以外の保存状態はそのまま。
+     */
+    private static String effectiveStatus(EngineerChangeRequest request, String approvalStatus) {
+        if (!STATUS_APPLIED.equals(request.getStatus()) || approvalStatus == null) {
+            return request.getStatus();
+        }
+        return switch (approvalStatus) {
+            case "returned" -> STATUS_RETURNED;
+            case "rejected" -> STATUS_REJECTED;
+            case "conflict" -> STATUS_CONFLICT;
+            case "withdrawn" -> STATUS_WITHDRAWN;
+            case "approved" -> STATUS_APPROVED;
+            default -> request.getStatus();
+        };
+    }
+
+    /**
+     * 承認待ち件数から、承認が終了した（差戻し・却下・競合・取下げ）保存状態「申請中」の行を除く（#1707）。
+     * 承認済（未反映）は反映待ちとして件数に残す。
+     */
+    private void excludeEndedApproval(LambdaQueryWrapper<EngineerChangeRequest> query) {
+        query.apply("(approval_request_id IS NULL OR approval_request_id NOT IN"
+                        + " (SELECT id FROM t_approval_request"
+                        + " WHERE tenant_id = {0} AND target_type = 'CHANGE_REQUEST'"
+                        + " AND status IN ('returned', 'rejected', 'conflict', 'withdrawn')"
+                        + " AND deleted_flag = 0))",
+                com.ses.service.accounting.AccountingTenantContextHolder.requireTenantContext());
     }
 
     @Override
@@ -395,9 +463,11 @@ public class EngineerChangeRequestServiceImpl implements EngineerChangeRequestSe
             salesName = sales == null ? null : sales.getRealName();
         }
         List<PublicContract> contracts = currentPublicContracts(engineerId);
-        long pending = changeRequestMapper.selectCount(new LambdaQueryWrapper<EngineerChangeRequest>()
+        LambdaQueryWrapper<EngineerChangeRequest> pendingQuery = new LambdaQueryWrapper<EngineerChangeRequest>()
                 .eq(EngineerChangeRequest::getEngineerId, engineerId)
-                .eq(EngineerChangeRequest::getStatus, STATUS_APPLIED));
+                .eq(EngineerChangeRequest::getStatus, STATUS_APPLIED);
+        excludeEndedApproval(pendingQuery);
+        long pending = changeRequestMapper.selectCount(pendingQuery);
         Long currentUserId = SecurityUtils.currentUserId();
         String email = null;
         String phone = engineer.getPhone();
@@ -501,9 +571,11 @@ public class EngineerChangeRequestServiceImpl implements EngineerChangeRequestSe
     @Override
     @Transactional(readOnly = true)
     public long pendingChangeRequestCount(Long engineerId) {
-        return changeRequestMapper.selectCount(new LambdaQueryWrapper<EngineerChangeRequest>()
+        LambdaQueryWrapper<EngineerChangeRequest> query = new LambdaQueryWrapper<EngineerChangeRequest>()
                 .eq(EngineerChangeRequest::getEngineerId, engineerId)
-                .in(EngineerChangeRequest::getStatus, List.of(STATUS_APPLIED, STATUS_APPROVED)));
+                .in(EngineerChangeRequest::getStatus, List.of(STATUS_APPLIED, STATUS_APPROVED));
+        excludeEndedApproval(query);
+        return changeRequestMapper.selectCount(query);
     }
 
     // ----------------------------------------------------------------
@@ -948,9 +1020,11 @@ public class EngineerChangeRequestServiceImpl implements EngineerChangeRequestSe
     private ChangeRequestDto toDto(EngineerChangeRequest request, ApprovalRequest approval, String engineerName,
                                    boolean resolveSkillNames, String approvalComment) {
         String approvalStatus = approval == null ? null : approval.getStatus();
-        boolean unappliedApproved = STATUS_APPROVED.equals(request.getStatus())
+        // 状態列は導出状態で出す（#1707）。却下・差戻し・競合で終わった申請を「申請中」と出さない。
+        String status = effectiveStatus(request, approvalStatus);
+        boolean unappliedApproved = STATUS_APPROVED.equals(status)
                 && request.getAppliedAt() == null;
-        return new ChangeRequestDto(request.getId(), request.getRequestType(), request.getStatus(),
+        return new ChangeRequestDto(request.getId(), request.getRequestType(), status,
                 request.getPayloadJson(), request.getDiffJson(), request.getReason(), request.getAttachmentDocumentId(),
                 request.getApprovalRequestId(), approvalStatus, approvalComment,
                 request.getAppliedAt(), unappliedApproved, request.getCreatedAt(), engineerName,

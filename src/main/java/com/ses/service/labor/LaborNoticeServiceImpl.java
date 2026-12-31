@@ -104,6 +104,10 @@ public class LaborNoticeServiceImpl implements LaborNoticeService {
                                              LaborNoticeGenerateRequest request) {
         assertAdminOrHr();
         LaborCondition condition = requireCondition(laborConditionId);
+        // 要員登録後に候補者側で作られた版（engineer_id 空の既存行を含む）は、
+        // 交付の時点で要員へ結び付ける（#1706）。付けないと交付記録も
+        // engineer_id 空になり、要員詳細・入社課題から見えない。
+        linkConvertedEngineer(condition);
         if (!LaborCondition.STATUS_CONFIRMED.equals(condition.getStatus())) {
             throw BusinessException.of(400, "laborNotice.error.notConfirmed");
         }
@@ -315,6 +319,11 @@ public class LaborNoticeServiceImpl implements LaborNoticeService {
     private LaborNoticeDto deliver(DocumentDelivery delivery, LaborCondition condition, String method,
                                    LaborNoticeGenerateRequest request, String workerName,
                                    byte[] generatedPdf) {
+        // engineer_id 空のまま作られた既存の交付記録も、再交付の時点で
+        // 要員へ結び付ける（#1706）。
+        if (delivery.getEngineerId() == null && condition.getEngineerId() != null) {
+            delivery.setEngineerId(condition.getEngineerId());
+        }
         // 再交付（メール・画面で渡し直す場合）でも、最初の交付日と方法を残す。
         // 送付そのものは下で行うが、記録は初回のままにする。
         if (delivery.getDeliveredAt() == null) {
@@ -865,6 +874,33 @@ public class LaborNoticeServiceImpl implements LaborNoticeService {
                         .last("LIMIT 1"));
         return config == null || config.getConfigValue() == null
                 || config.getConfigValue().isBlank() ? null : config.getConfigValue();
+    }
+
+    /**
+     * engineer_id が空の版に、候補者へ紐づく要員がいれば engineer_id を入れて
+     * 保存する（#1706）。版の中身は変えず、未設定の行に限って1列だけ書く
+     * （CandidateServiceImpl の登録時結び付けと同じ形）。
+     */
+    private void linkConvertedEngineer(LaborCondition condition) {
+        if (condition.getEngineerId() != null || condition.getCandidateId() == null) {
+            return;
+        }
+        // 候補者行を lock して登録処理と直列化する。lock しないと、結び付けの
+        // 確認と交付記録の作成の間に登録が割り込み、交付記録だけ
+        // engineer_id 空のまま残る。
+        Candidate candidate = candidateMapper.selectByIdForUpdateForTenant(
+                condition.getCandidateId(), tenantId());
+        if (candidate == null || candidate.getConvertedEngineerId() == null) {
+            return;
+        }
+        Long engineerId = candidate.getConvertedEngineerId();
+        conditionMapper.update(null,
+                new com.baomidou.mybatisplus.core.conditions.update.LambdaUpdateWrapper<LaborCondition>()
+                        .eq(LaborCondition::getId, condition.getId())
+                        .eq(LaborCondition::getTenantId, tenantId())
+                        .isNull(LaborCondition::getEngineerId)
+                        .set(LaborCondition::getEngineerId, engineerId));
+        condition.setEngineerId(engineerId);
     }
 
     private LaborCondition requireCondition(Long id) {

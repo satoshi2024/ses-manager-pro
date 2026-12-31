@@ -147,6 +147,12 @@ public class LaborConditionServiceImpl implements LaborConditionService {
             throw BusinessException.of(400, "laborCondition.error.targetRequired");
         }
         lockPerson(request.getEngineerId(), request.getCandidateId());
+        // 要員登録後に候補者側で作った版も要員へ結び付ける（#1706）。
+        // 結び付けは登録時（CandidateServiceImpl）だけだったため、登録後に
+        // 候補者側で追加・確定・交付した通知書が要員詳細に出なかった。
+        if (request.getEngineerId() == null && request.getCandidateId() != null) {
+            request.setEngineerId(resolveConvertedEngineerId(request.getCandidateId()));
+        }
         validateTarget(request.getEngineerId(), request.getCandidateId());
         LaborCondition entity = new LaborCondition();
         entity.setTenantId(tenantId());
@@ -213,6 +219,8 @@ public class LaborConditionServiceImpl implements LaborConditionService {
                 || !request.getVersion().equals(entity.getVersion())) {
             throw BusinessException.of(409, "laborCondition.error.versionConflict");
         }
+        // 登録前に作った下書きを登録後に編集した場合も要員へ結び付ける（#1706）。
+        linkConvertedEngineer(entity);
         validateTarget(entity.getEngineerId(), entity.getCandidateId());
         Long engineerId = entity.getEngineerId();
         Long candidateId = entity.getCandidateId();
@@ -246,6 +254,9 @@ public class LaborConditionServiceImpl implements LaborConditionService {
         if (version == null || !version.equals(entity.getVersion())) {
             throw BusinessException.of(409, "laborCondition.error.versionConflict");
         }
+        // 登録後に確定する版も要員へ結び付ける（#1706）。期間の重なり判定
+        // （truncatePreviousConfirmed）が要員側の版も見るよう、確定前に付ける。
+        linkConvertedEngineer(entity);
         validateTarget(entity.getEngineerId(), entity.getCandidateId());
         // 自動作成の復帰版であることを示す内部向けの注記は、確定版に残さない
         // （本人へ渡す労働条件通知書の備考に出てしまうため）。
@@ -402,6 +413,24 @@ public class LaborConditionServiceImpl implements LaborConditionService {
     }
 
     // ===== 検証 =====
+
+    /**
+     * 候補者に紐づく要員（要員登録済みなら convertedEngineerId）。
+     * 呼出元は候補者行を lock 済み（lockPerson）で、登録処理
+     * （CandidateServiceImpl#linkConvertedEngineer、候補者行を lock する）と
+     * 同時に走っても、どちらか一方の結び付けが必ず効く。
+     */
+    private Long resolveConvertedEngineerId(Long candidateId) {
+        Candidate candidate = candidateMapper.selectByIdForTenant(candidateId, tenantId());
+        return candidate == null ? null : candidate.getConvertedEngineerId();
+    }
+
+    /** engineer_id が空で候補者に要員が紐づいていれば、版へ engineer_id を入れる（#1706）。 */
+    private void linkConvertedEngineer(LaborCondition entity) {
+        if (entity.getEngineerId() == null && entity.getCandidateId() != null) {
+            entity.setEngineerId(resolveConvertedEngineerId(entity.getCandidateId()));
+        }
+    }
 
     private void validateTarget(Long engineerId, Long candidateId) {
         if (engineerId != null) {

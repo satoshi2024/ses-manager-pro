@@ -174,7 +174,7 @@ function fetchAndRenderMatches(loadingId) {
             const results = Array.isArray(res.data) ? res.data : [];
             if (results.length === 0) {
                 replaceAiLoadingWithMessage(loadingId,
-                    '<p class="mb-0">' + SES.escapeHtml(SES.i18n.t('ai.msg.matchEmpty')) + '</p>');
+                    '<p class="mb-0">' + SES.escapeHtml(SES.i18n.t('ai.msg.matchEmptyProject')) + '</p>');
                 return;
             }
             renderMatchResultsHTML(loadingId, results);

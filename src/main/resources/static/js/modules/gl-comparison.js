@@ -222,7 +222,9 @@ $(function () {
         $('#cmpUnmappedBody').html(unmapped.map(function (u, i) {
             return '<tr><td>' + GL.esc(u.freeeAccountName)
                 + (u.freeeAccountItemId ? ' <span class="text-muted small">#' + GL.esc(u.freeeAccountItemId) + '</span>' : '')
-                + ' <span class="badge bg-secondary">' + GL.esc(u.reportType) + '</span></td>'
+                + ' <span class="badge bg-secondary">'
+                + GL.esc(REPORT_TYPE_KEYS[u.reportType] ? t(REPORT_TYPE_KEYS[u.reportType], u.reportType) : u.reportType)
+                + '</span></td>'
                 + '<td class="text-end">' + GL.yen(u.freee.opening) + '</td>'
                 + '<td class="text-end">' + GL.yen(u.freee.debit) + '</td>'
                 + '<td class="text-end">' + GL.yen(u.freee.credit) + '</td>'

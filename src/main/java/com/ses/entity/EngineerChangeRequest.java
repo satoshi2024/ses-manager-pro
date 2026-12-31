@@ -14,6 +14,8 @@ import java.time.LocalDateTime;
 /**
  * 要員プロフィール/スキル変更申請（t_engineer_change_request）。
  * 状態機械: 下書き→申請中→承認済→反映済 / 取下げ（design §6.3）。
+ * 保存状態は下書き/申請中/反映済/取下げのみ。差戻し・却下・競合・承認済（未反映）は
+ * 承認申請の状態から導出する（#1707。EngineerChangeRequestService参照）。
  * applied_at IS NULL = 未反映（承認済でも反映前がありうる。design §6.1）。
  * payload_json は request_type ごとのDTO allowlist を通過した値のみを保存する（任意JSON→entity反映の禁止）。
  */
@@ -43,7 +45,7 @@ public class EngineerChangeRequest extends BaseEntity {
     /** 添付書類ID（領収書/証明書等の文書台帳ID） */
     private Long attachmentDocumentId;
 
-    /** 下書き/申請中/承認済/反映済/取下げ */
+    /** 保存状態: 下書き/申請中/反映済/取下げ（差戻し・却下・競合・承認済は承認状態から導出。#1707） */
     private String status;
 
     /** 承認ワークフロー申請ID（approval engine連携） */

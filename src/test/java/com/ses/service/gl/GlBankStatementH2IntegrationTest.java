@@ -68,6 +68,12 @@ class GlBankStatementH2IntegrationTest {
     private static final Long MAIN_ACCOUNT = 9401L;
     private static final Long SUB_ACCOUNT = 9402L;
 
+    /**
+     * #1704: setUpで一時的に隠した他法人の組織行ID（AfterEachで復元する）。
+     * 復元に失敗しても次のsetUpで失わないようstaticに保持する。
+     */
+    private static final List<Long> hiddenOrganizationUnitIds = new ArrayList<>();
+
     private static final String HEADER = String.join(",",
             "顧客名１", "顧客名２", "顧客名３", "顧客名４", "顧客名５",
             "店名", "店番号", "代表電話番号", "科目名", "口座番号",
@@ -79,8 +85,34 @@ class GlBankStatementH2IntegrationTest {
     void setUp() {
         loginAdmin();
         cleanFixture();
+        // #1704: 管理者の法人は組織マスタの全法人から一意に決まる前提
+        // （LegalEntityContextService#requireCurrentLegalEntityId）。
+        // 入金登録・入金消込などassertCurrentを通る経路は、他テストが共有H2へ
+        // commitした他法人の組織行が残っていると実行順依存で
+        // LEGAL_ENTITY_CONTEXT_REQUIREDになる（法人2つ以上で一意に決まらない）。
+        // 本クラスは自動仕訳のafterCommitを待つため@Transactionalにできず、
+        // GlElectronicBooksH2Test（transaction内だけ隠す）と同じ隠し方を
+        // AfterEachでの明示復元と対にして行う。単一fork・直列実行前提。
+        List<Long> leftoverIds = jdbcTemplate.queryForList(
+                "SELECT id FROM m_organization_unit WHERE legal_entity_id IS NOT NULL "
+                        + "AND legal_entity_id <> ? AND deleted_flag = 0",
+                Long.class, ENTITY_ID);
+        for (Long leftoverId : leftoverIds) {
+            if (!hiddenOrganizationUnitIds.contains(leftoverId)) {
+                hiddenOrganizationUnitIds.add(leftoverId);
+            }
+        }
+        jdbcTemplate.update("UPDATE m_organization_unit SET deleted_flag = 1 "
+                + "WHERE legal_entity_id IS NOT NULL AND legal_entity_id <> ? AND deleted_flag = 0",
+                ENTITY_ID);
         jdbcTemplate.update("INSERT INTO m_organization_unit (legal_entity_id, code, name, type, valid_from, status, deleted_flag) "
                 + "VALUES (?, 'GL-BANK', '銀行明細テスト法人', '事業部', '2020-01-01', '有効', 0)", ENTITY_ID);
+        // 前提（見える法人はENTITY_IDだけ）を固定し、守りが崩れたらここで落とす。
+        assertThat(jdbcTemplate.queryForList(
+                "SELECT DISTINCT legal_entity_id FROM m_organization_unit "
+                        + "WHERE legal_entity_id IS NOT NULL AND deleted_flag = 0 "
+                        + "ORDER BY legal_entity_id",
+                Long.class)).containsExactly(ENTITY_ID);
 
         SettingSaveRequest s = new SettingSaveRequest();
         s.setLegalEntityId(ENTITY_ID);
@@ -131,8 +163,24 @@ class GlBankStatementH2IntegrationTest {
         try {
             cleanFixture();
         } finally {
-            SecurityContextHolder.clearContext();
+            try {
+                restoreHiddenOrganizationUnits();
+            } finally {
+                SecurityContextHolder.clearContext();
+            }
         }
+    }
+
+    /** #1704: setUpで隠した他法人の組織行を元に戻す（他テストの残存データを消さない）。 */
+    private void restoreHiddenOrganizationUnits() {
+        if (hiddenOrganizationUnitIds.isEmpty()) {
+            return;
+        }
+        String placeholders = String.join(",",
+                java.util.Collections.nCopies(hiddenOrganizationUnitIds.size(), "?"));
+        jdbcTemplate.update("UPDATE m_organization_unit SET deleted_flag = 0 WHERE id IN ("
+                + placeholders + ")", hiddenOrganizationUnitIds.toArray());
+        hiddenOrganizationUnitIds.clear();
     }
 
     private void cleanFixture() {

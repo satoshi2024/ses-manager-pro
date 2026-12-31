@@ -43,7 +43,8 @@ function changeRequestStatusBadge(status) {
         '反映済': ['status-primary', 'changeRequest.status.reflected'],
         '差戻し': ['status-warning', 'changeRequest.status.returned'],
         '取下げ': ['status-secondary', 'changeRequest.status.withdrawn'],
-        '却下': ['status-danger', 'changeRequest.status.rejected']
+        '却下': ['status-danger', 'changeRequest.status.rejected'],
+        '競合': ['status-danger', 'changeRequest.status.conflict']
     };
     const entry = map[status];
     const cls = entry ? entry[0] : 'status-secondary';

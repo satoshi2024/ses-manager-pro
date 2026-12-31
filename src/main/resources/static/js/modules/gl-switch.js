@@ -307,7 +307,7 @@
                 }
                 periods.forEach(function (p) {
                     $sel.append('<option value="' + GL.esc(p.id) + '">'
-                        + GL.esc(p.name + ' [' + p.status + '] (' + p.startDate + '〜' + p.endDate + ')')
+                        + GL.esc(p.name + ' [' + GL.label('periodStatus', p.status) + '] (' + p.startDate + '〜' + p.endDate + ')')
                         + '</option>');
                 });
                 const initial = defaultPeriodId(periods, selected ? Number(selected) : null);

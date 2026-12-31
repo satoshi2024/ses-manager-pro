@@ -146,7 +146,7 @@ $(function () {
                 + s.rows.map(function (r) {
                     const value = r.kind === '2' ? '<td>' + GL.esc(r.value) + '</td>' : '<td class="text-end">' + GL.esc(r.value) + '</td>';
                     return '<tr' + (r.kind === 'T' ? ' class="table-light fw-bold"' : '') + '><td style="padding-left:' + (r.level * 12 - 12) + 'px">'
-                        + GL.esc(r.name) + '</td>' + value + '<td>' + GL.esc(r.kind) + '</td><td>' + GL.esc(r.level)
+                        + GL.esc(r.name) + '</td>' + value + '<td>' + GL.esc(GL.label('etaxRowKind', r.kind)) + '</td><td>' + GL.esc(r.level)
                         + '</td><td class="font-monospace">' + GL.esc(r.code) + '</td></tr>';
                 }).join('') + '</tbody></table></div></details>';
         }).join(''));

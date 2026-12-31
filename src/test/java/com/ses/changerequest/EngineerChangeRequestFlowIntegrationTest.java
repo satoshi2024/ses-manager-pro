@@ -446,15 +446,17 @@ class EngineerChangeRequestFlowIntegrationTest {
     }
 
     @Test
-    void 差戻しと却下の絞り込みは承認状態で効く() {
-        // #611: 差戻し/却下は保存状態ではなく承認状態（returned/rejected）で表される
+    void 終了した変更申請は導出状態で表示され申請中絞り込みと件数から外れる() {
+        // #1707: 保存状態は「申請中」のままでも、差戻し・却下・競合・取下げ・承認済（未反映）は
+        // 承認状態から導出して表示・絞り込み・承認待ち件数へ反映する（既存行もmigrationなしで直る）。
         long admin = insertUser();
         long engineerId = createEngineer();
         String engineerName = engineerMapper.selectById(engineerId).getFullName();
-        for (String approvalStatus : List.of("returned", "rejected", "in_review")) {
+        java.util.Map<String, Long> changeIdByApprovalStatus = new java.util.HashMap<>();
+        for (String approvalStatus : List.of("returned", "rejected", "conflict", "withdrawn", "approved", "in_review")) {
             ApprovalRequest approval = ApprovalRequest.builder()
                     .tenantId("default")
-                    .requestNo("AR611-" + approvalStatus.charAt(0) + "-" + (System.nanoTime() % 100_000_000L))
+                    .requestNo("AR1707-" + approvalStatus + "-" + (System.nanoTime() % 100_000_000L))
                     .requestType("profile.change")
                     .targetType("CHANGE_REQUEST")
                     .targetId(engineerId)
@@ -474,7 +476,15 @@ class EngineerChangeRequestFlowIntegrationTest {
                     .approvalRequestId(approval.getId())
                     .build();
             changeRequestMapper.insert(change);
+            changeIdByApprovalStatus.put(approvalStatus, change.getId());
         }
+        // 保存状態が取下げ・反映済の行は導出で上書きされない。
+        changeRequestMapper.insert(EngineerChangeRequest.builder()
+                .engineerId(engineerId).requestType("profile.change")
+                .payloadJson("{}").diffJson("{}").status("取下げ").build());
+        changeRequestMapper.insert(EngineerChangeRequest.builder()
+                .engineerId(engineerId).requestType("profile.change")
+                .payloadJson("{}").diffJson("{}").status("反映済").build());
         // 他tenantの returned 承認に紐付く申請はサブクエリのtenant条件で除外される（#611）。
         ApprovalRequest otherTenantApproval = ApprovalRequest.builder()
                 .tenantId("other-tenant-611")
@@ -498,14 +508,45 @@ class EngineerChangeRequestFlowIntegrationTest {
                 .approvalRequestId(otherTenantApproval.getId())
                 .build());
         authenticate(admin, "管理者");
+        // 状態列（DTO status）が導出状態になる。
+        assertEquals("差戻し", changeRequestService.detailManagement(changeIdByApprovalStatus.get("returned")).status());
+        assertEquals("却下", changeRequestService.detailManagement(changeIdByApprovalStatus.get("rejected")).status());
+        assertEquals("競合", changeRequestService.detailManagement(changeIdByApprovalStatus.get("conflict")).status());
+        assertEquals("取下げ", changeRequestService.detailManagement(changeIdByApprovalStatus.get("withdrawn")).status());
+        var approvedDetail = changeRequestService.detailManagement(changeIdByApprovalStatus.get("approved"));
+        assertEquals("承認済", approvedDetail.status());
+        assertTrue(approvedDetail.unappliedApproved(), "承認済で未反映の行は未反映として出る");
+        assertEquals("申請中", changeRequestService.detailManagement(changeIdByApprovalStatus.get("in_review")).status());
+        // 絞り込みも導出状態で効く。
         var returned = changeRequestService.pageManagement(engineerName, null, "差戻し", 1, 10);
         assertEquals(1, returned.getTotal());
-        assertEquals("returned", returned.getRecords().get(0).approvalStatus());
+        assertEquals("差戻し", returned.getRecords().get(0).status());
         var rejected = changeRequestService.pageManagement(engineerName, null, "却下", 1, 10);
         assertEquals(1, rejected.getTotal());
-        assertEquals("rejected", rejected.getRecords().get(0).approvalStatus());
+        assertEquals("却下", rejected.getRecords().get(0).status());
+        var conflict = changeRequestService.pageManagement(engineerName, null, "競合", 1, 10);
+        assertEquals(1, conflict.getTotal());
+        assertEquals("競合", conflict.getRecords().get(0).status());
+        var withdrawn = changeRequestService.pageManagement(engineerName, null, "取下げ", 1, 10);
+        assertEquals(2, withdrawn.getTotal(), "承認取下げ（導出）と保存状態取下げの両方が出る");
+        assertTrue(withdrawn.getRecords().stream().allMatch(r -> "取下げ".equals(r.status())));
+        var approved = changeRequestService.pageManagement(engineerName, null, "承認済", 1, 10);
+        assertEquals(1, approved.getTotal(), "反映済は承認済絞り込みへ入らない");
+        assertEquals("承認済", approved.getRecords().get(0).status());
+        // 「申請中」は承認待ちだけ（in_review＋他tenant承認で導出できない行）。
         var applied = changeRequestService.pageManagement(engineerName, null, "申請中", 1, 10);
-        assertEquals(4, applied.getTotal());
+        assertEquals(2, applied.getTotal());
+        assertTrue(applied.getRecords().stream().allMatch(r -> "申請中".equals(r.status())));
+        var reflected = changeRequestService.pageManagement(engineerName, null, "反映済", 1, 10);
+        assertEquals(1, reflected.getTotal());
+        // 本人一覧も同じ導出・絞り込み。
+        assertEquals(2, changeRequestService.pageOwn(engineerId, "申請中", 1, 10).getTotal());
+        var ownRejected = changeRequestService.pageOwn(engineerId, "却下", 1, 10);
+        assertEquals(1, ownRejected.getTotal());
+        assertEquals("却下", ownRejected.getRecords().get(0).status());
+        // 承認待ち件数は終了分（差戻し・却下・競合・取下げ）を数えない。承認済（未反映）は残る。
+        assertEquals(3, changeRequestService.pendingChangeRequestCount(engineerId));
+        assertEquals(3, changeRequestService.myProfile(engineerId).pendingChangeRequests());
     }
 
     @Test

@@ -5,8 +5,8 @@ const labels = {
   'leave.type.paid': 'Paid leave', 'leave.type.half': 'Half day',
   'leave.type.hourly': 'Hourly leave', 'leave.type.special': 'Special leave',
   'leave.status.applied': 'Applied', 'leave.status.approved': 'Approved',
-  'leave.status.cancelled': 'Cancelled', 'leave.minutesUnit': 'min',
-  'common.unit.days': 'Days', 'approval.status.approved': 'Approved',
+  'leave.status.cancelled': 'Cancelled', 'leave.status.rejected': 'Rejected', 'leave.minutesUnit': 'min',
+  'common.unit.days': 'Days', 'approval.status.approved': 'Approved', 'approval.status.rejected': 'Rejected',
   'leave.balance.format': '{0} Days ({1}h)'
 };
 const elements = {};
@@ -51,7 +51,8 @@ const sandbox = {
     } else {
       data = { code: 200, data: [
         { id: 11, engineerName: 'A', leaveType: '特別休暇', startDate: '2026-12-01', endDate: '2026-12-01', requestedMinutes: 960, status: '承認済', approvalStatus: 'approved' },
-        { id: 12, engineerName: 'B', leaveType: '時間休', startDate: '2026-12-02', endDate: null, requestedMinutes: 60, status: '申請中', approvalStatus: null }
+        { id: 12, engineerName: 'B', leaveType: '時間休', startDate: '2026-12-02', endDate: null, requestedMinutes: 60, status: '申請中', approvalStatus: null },
+        { id: 13, engineerName: 'C', leaveType: '有給', startDate: '2026-12-03', endDate: '2026-12-03', requestedMinutes: 960, status: '申請中', approvalStatus: 'rejected' }
       ] };
     }
     return Promise.resolve({ ok: true, json: () => Promise.resolve(data) });
@@ -74,6 +75,8 @@ const tick = () => new Promise(r => setImmediate(r));
   assert(body.includes('(960 min)'), body);
   assert(!body.includes('特別休暇') && !body.includes('承認済') && !body.includes('分)'), body);
   assert(!body.includes('>approved<'), body);
+  // #1707: 却下で終わった休暇は保存状態「申請中」でも状態バッジが却下になる（承認状態列と合わせて2箇所）。
+  assert.strictEqual((body.match(/Rejected/g) || []).length, 2, body);
 
   // #610: 残数バッジの種別と「0 Days」の空白
   elements['leaveBalanceLoad'].on_click();

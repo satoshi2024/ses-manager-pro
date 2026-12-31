@@ -11,6 +11,7 @@ import static org.junit.jupiter.api.Assumptions.assumeTrue;
 
 /**
  * #1657 会計の設定・仕訳の種別・取込日時で内部の値がそのまま出ないことを Node で確認する。
+ * #1698 仕訳帳PDF・CSVの種別、期の選択肢の状態、freee比較の区分、e-Tax行区分も同じ確認に含める。
  */
 class GlInternalValueLabelsJsTest {
 

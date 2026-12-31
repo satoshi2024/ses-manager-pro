@@ -161,7 +161,15 @@
     }
 
     // #646: 生きている取消申請がある承認済は「取消申請中」と出す。
+    // #1707: 却下・差戻し・競合・取下げは休暇の保存状態が「申請中」のままのため、
+    // 本人画面（leave-my.js）と同じく承認状態から導出して出す。
     function displayStatus(row) {
+        if (row.status === '申請中') {
+            if (row.approvalStatus === 'rejected') return '却下';
+            if (row.approvalStatus === 'returned') return '差戻し';
+            if (row.approvalStatus === 'conflict') return '競合';
+            if (row.approvalStatus === 'withdrawn') return '取下げ';
+        }
         return row.status === '承認済'
                 && ['requested', 'in_review', 'returned', 'conflict'].includes(row.cancelApprovalStatus)
             ? t('leave.status.cancelRequested', '取消申請中') : row.status;
@@ -174,7 +182,8 @@
             '差戻し': ['status-warning', 'leave.status.returned'],
             '取消済': ['status-secondary', 'leave.status.cancelled'],
             '取下げ': ['status-secondary', 'leave.status.withdrawn'],
-            '却下': ['status-danger', 'leave.status.rejected']
+            '却下': ['status-danger', 'leave.status.rejected'],
+            '競合': ['status-danger', 'approval.status.conflict']
         };
         const entry = map[status];
         const cls = entry ? entry[0] : 'status-secondary';

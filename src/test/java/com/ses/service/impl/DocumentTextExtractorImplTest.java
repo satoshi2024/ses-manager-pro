@@ -160,4 +160,139 @@ public class DocumentTextExtractorImplTest {
         extractor.setFileStorageService(storage);
         assertTrue(extractor.extract("plain.pdf", "pdf").contains("Hello Skill Sheet"));
     }
+
+    /** #1703: base64 本文と符号化された件名・差出人を復号して抽出する（架空データ）。 */
+    @Test
+    void extract_eml_decodesBase64BodyAndEncodedHeaders() {
+        String eml = """
+                From: =?UTF-8?B?5p6256m6IOWkqumDjg==?= <taro@example.invalid>
+                To: sales@example.invalid
+                Subject: =?UTF-8?B?44CQ5p6256m65qGI5Lu244CRSmF2YemWi+eZuuOBruOBlOe0ueS7iw==?=
+                MIME-Version: 1.0
+                Content-Type: text/plain; charset=UTF-8
+                Content-Transfer-Encoding: base64
+
+                44GK5LiW6Kmx44Gr44Gq44Gj44Gm44GK44KK44G+44GZ44CCCuaetuepuuOBruahiOS7tuOB
+                p+OBmeOAgkphdmEgLyBTcHJpbmcgQm9vdOOAgeaciOmhjTgw5LiH5YaG44CB5Yuk5YuZ5Zyw
+                44Gv5p6256m65biC44Gn44GZ44CCCg==
+                """;
+        String text = extractBytes("project.eml", "eml", eml);
+        assertTrue(text.contains("件名: 【架空案件】Java開発のご紹介"), text);
+        assertTrue(text.contains("差出人: 架空 太郎 <taro@example.invalid>"), text);
+        assertTrue(text.contains("架空の案件です。Java / Spring Boot、月額80万円、勤務地は架空市です。"), text);
+        assertFalse(text.contains("=?UTF-8"), text);
+        assertFalse(text.contains("44GK5LiW"), text);
+    }
+
+    /** #1703: ISO-2022-JP の件名・差出人・本文を復号する（架空データ）。 */
+    @Test
+    void extract_eml_decodesIso2022Jp() {
+        String eml = """
+                From: =?ISO-2022-JP?B?GyRCMk02dRsoQiAbJEIyVjtSGyhC?= <hanako@example.invalid>
+                Subject: =?ISO-2022-JP?B?GyRCTVcwdyQ0PlIycCFKMk02dSFLGyhC?=
+                MIME-Version: 1.0
+                Content-Type: text/plain; charset=ISO-2022-JP
+                Content-Transfer-Encoding: base64
+
+                GyRCMk02dSROTVcwdyRHJDkhIxsoQkphdmEbJEI3UDgzGyhCNRskQkcvISJCKEZ8MlRGLzJE
+                Rz0kRyQ5ISMbKEIK
+                """;
+        String text = extractBytes("bp.eml", "eml", eml);
+        assertTrue(text.contains("件名: 要員ご紹介（架空）"), text);
+        assertTrue(text.contains("差出人: 架空 花子 <hanako@example.invalid>"), text);
+        assertTrue(text.contains("架空の要員です。Java経験5年、即日稼働可能です。"), text);
+        assertFalse(text.contains("=?ISO-2022-JP"), text);
+    }
+
+    /** #1703: multipart は text/plain を優先し、html 版と添付は本文に含めない（架空データ）。 */
+    @Test
+    void extract_eml_multipartPrefersPlainTextAndSkipsAttachment() {
+        String eml = """
+                From: sender@example.invalid
+                Subject: multipart sample
+                MIME-Version: 1.0
+                Content-Type: multipart/mixed; boundary="MIX"
+
+                --MIX
+                Content-Type: multipart/alternative; boundary="ALT"
+
+                --ALT
+                Content-Type: text/plain; charset=UTF-8
+                Content-Transfer-Encoding: base64
+
+                44OX44Os44O844Oz5pys5paH44Gn44GZ44CC5p6256m65qGI5Lu244Gu6Kmz57Sw44Gv44GT
+                44Gh44KJ44Gn44GZ44CCCg==
+                --ALT
+                Content-Type: text/html; charset=UTF-8
+                Content-Transfer-Encoding: base64
+
+                PGh0bWw+PGJvZHk+PHA+SFRNTOOBoOOBkeOBruaWh+iogDwvcD48L2JvZHk+PC9odG1sPg==
+                --ALT--
+                --MIX
+                Content-Type: text/plain; charset=UTF-8; name="note.txt"
+                Content-Disposition: attachment; filename="note.txt"
+                Content-Transfer-Encoding: base64
+
+                5re75LuY44OV44Kh44Kk44Or44Gu5Lit6Lqr44Gv5ZCr44KB44Gq44GE
+                --MIX--
+                """;
+        String text = extractBytes("multi.eml", "eml", eml);
+        assertTrue(text.contains("プレーン本文です。架空案件の詳細はこちらです。"), text);
+        assertFalse(text.contains("HTMLだけの文言"), text);
+        assertFalse(text.contains("添付ファイルの中身は含めない"), text);
+    }
+
+    /** #1703: html しか無い本文は quoted-printable を復号し、タグ・script を除去する（架空データ）。 */
+    @Test
+    void extract_eml_htmlOnly_stripsTags() {
+        String eml = """
+                From: sender@example.invalid
+                Subject: html sample
+                MIME-Version: 1.0
+                Content-Type: text/html; charset=UTF-8
+                Content-Transfer-Encoding: quoted-printable
+
+                <html><head><style>.x{color:red}</style><script>alert(1)</script></head><bo=
+                dy><p>=E6=9E=B6=E7=A9=BA=E6=A1=88=E4=BB=B6 &amp; =E8=A9=B3=E7=B4=B0</p><p>=
+                =E5=8D=98=E4=BE=A1=EF=BC=9A80=E4=B8=87=E5=86=86<br>=E5=8B=A4=E5=8B=99=E5=9C=
+                =B0=EF=BC=9A=E6=9E=B6=E7=A9=BA=E5=B8=82</p></body></html>
+                """;
+        String text = extractBytes("html.eml", "eml", eml);
+        assertTrue(text.contains("架空案件 & 詳細"), text);
+        assertTrue(text.contains("単価：80万円"), text);
+        assertTrue(text.contains("勤務地：架空市"), text);
+        assertFalse(text.contains("<p>"), text);
+        assertFalse(text.contains("alert"), text);
+        assertFalse(text.contains("color:red"), text);
+    }
+
+    /** #1703: ヘッダの無いプレーンテキストを .eml としたもの・通常の txt は従来どおり読む。txt の中身が MIME なら復号する。 */
+    @Test
+    void extract_plainTextEmlAndTxt_unchanged_butMimeTxtDecoded() {
+        String plain = "架空案件の本文です。\n単価は80万円です。\n";
+        assertEquals(plain, extractBytes("plain.eml", "eml", plain));
+        assertEquals(plain, extractBytes("plain.txt", "txt", plain));
+
+        String mimeTxt = """
+                Subject: =?UTF-8?B?44CQ5p6256m65qGI5Lu244CRSmF2YemWi+eZuuOBruOBlOe0ueS7iw==?=
+                MIME-Version: 1.0
+                Content-Type: text/plain; charset=UTF-8
+                Content-Transfer-Encoding: base64
+
+                44GK5LiW6Kmx44Gr44Gq44Gj44Gm44GK44KK44G+44GZ44CCCuaetuepuuOBruahiOS7tuOB
+                p+OBmeOAgkphdmEgLyBTcHJpbmcgQm9vdOOAgeaciOmhjTgw5LiH5YaG44CB5Yuk5YuZ5Zyw
+                44Gv5p6256m65biC44Gn44GZ44CCCg==
+                """;
+        String text = extractBytes("mail.txt", "txt", mimeTxt);
+        assertTrue(text.contains("件名: 【架空案件】Java開発のご紹介"), text);
+        assertTrue(text.contains("架空の案件です。"), text);
+    }
+
+    private String extractBytes(String storedName, String ext, String content) {
+        FileStorageService storage = mock(FileStorageService.class);
+        when(storage.load(storedName)).thenReturn(
+                new ByteArrayResource(content.getBytes(java.nio.charset.StandardCharsets.UTF_8)));
+        extractor.setFileStorageService(storage);
+        return extractor.extract(storedName, ext);
+    }
 }
