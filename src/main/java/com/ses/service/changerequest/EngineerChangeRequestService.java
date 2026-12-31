@@ -7,6 +7,11 @@ import java.util.Map;
 /**
  * プロフィール/スキル変更申請サービス（T089 / engineer-self-service-portal-v2 A1）。
  * 状態機械: 下書き→申請中→承認済→反映済 / 取下げ（design §6.3）。
+ * 保存状態（t_engineer_change_request.status）は下書き/申請中/反映済/取下げだけを持ち、
+ * 差戻し・却下・競合・承認済（未反映）は承認申請の状態から導出して表示・絞り込みに使う（#1707。
+ * 経費申請 #477・#645 と同じ方式。再申請・取下げの可否は保存状態「申請中」＋承認状態で判定するため、
+ * 終了時に保存状態を書き換えると再申請経路と汎用approval engineの全終端経路へ波及する）。
+ * 導出のため既存の終了済み行もmigrationなしで正しく表示・絞り込める。
  * 承認は既存approval engine（requestType=profile.change / skill.change / career.change、targetType=CHANGE_REQUEST）。
  * 承認前はEngineer masterを一切変更しない（R5）。反映は最終承認時1回だけ、状態CAS+master fingerprint再検証で行う。
  * payloadは request_type ごとのDTO allowlist を通過した値のみを保存する（任意JSON→entity反映の禁止）。
@@ -23,6 +28,10 @@ public interface EngineerChangeRequestService {
     String STATUS_APPROVED = "承認済";
     String STATUS_REFLECTED = "反映済";
     String STATUS_WITHDRAWN = "取下げ";
+    /** 以下は保存状態ではなく、保存状態「申請中」＋承認状態から導出する表示・絞り込み用の状態（#1707）。 */
+    String STATUS_RETURNED = "差戻し";
+    String STATUS_REJECTED = "却下";
+    String STATUS_CONFLICT = "競合";
 
     /** 本人の一覧（自分分のみ）。 */
     Page<ChangeRequestDto> pageOwn(Long engineerId, String status, long current, long size);

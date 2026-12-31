@@ -248,6 +248,100 @@ class InvoiceReturnLifecycleTest {
     }
 
     @Test
+    @DisplayName("控除行のある実績は基本行だけの返還でも控除後純額を超えられない（#1700）")
+    void partialReturnCappedByWorkRecordNetAmount() {
+        // 実績1: 基本600,000＋控除-37,500＝請求562,500。
+        jdbcTemplate.update(
+                "UPDATE t_work_record SET actual_hours = 130.00, billing_amount = 562500,"
+                        + " applied_selling_price = 600000, over_hours = NULL, over_unit_price = NULL,"
+                        + " under_hours = 10.00, under_unit_price = 3750 WHERE id = ?",
+                workRecordId);
+        // 実績2（別契約600,000）も同じ請求書に載せる。請求書全体の実効請求額は
+        // 正のままになるため、全体検証だけでは実績1の純額超返還を止められない。
+        String suffix = "-" + System.nanoTime();
+        jdbcTemplate.update("INSERT INTO t_engineer (tenant_id, full_name, initial_name, employment_type, status)"
+                + " VALUES ('default', ?, 'Y.T', '正社員', 'Bench')", "返還要員2" + suffix);
+        long engineerId2 = jdbcTemplate.queryForObject(
+                "SELECT id FROM t_engineer WHERE full_name = ?", Long.class, "返還要員2" + suffix);
+        jdbcTemplate.update("INSERT INTO t_project (project_name, customer_id, status) VALUES (?, ?, '募集中')",
+                "返還案件2" + suffix, customerId);
+        long projectId2 = jdbcTemplate.queryForObject(
+                "SELECT id FROM t_project WHERE project_name = ?", Long.class, "返還案件2" + suffix);
+        jdbcTemplate.update(
+                "INSERT INTO t_contract (tenant_id, contract_no, engineer_id, project_id, customer_id, start_date,"
+                        + " selling_price, cost_price, settlement_hours_min, settlement_hours_max, status,"
+                        + " acceptance_required, acceptance_exemption_reason)"
+                        + " VALUES ('default', ?, ?, ?, ?, '2026-01-01', 600000, 300000, 140, 180, '稼動中',"
+                        + " 0, '検収不要特約')",
+                "RET-C2" + suffix, engineerId2, projectId2, customerId);
+        long contractId2 = jdbcTemplate.queryForObject(
+                "SELECT id FROM t_contract WHERE contract_no = ?", Long.class, "RET-C2" + suffix);
+        jdbcTemplate.update(
+                "INSERT INTO t_work_record (contract_id, work_month, actual_hours, billing_amount,"
+                        + " applied_selling_price, status)"
+                        + " VALUES (?, '2026-07', 160.00, 600000, 600000, '確定')",
+                contractId2);
+        long workRecordId2 = jdbcTemplate.queryForObject(
+                "SELECT id FROM t_work_record WHERE contract_id = ? AND work_month = '2026-07'",
+                Long.class, contractId2);
+
+        Invoice original = invoiceService.generate(customerId, "2026-07");
+        invoiceService.changeStatus(original.getId(), "送付済", null);
+        assertEquals(0, new BigDecimal("1162500").compareTo(original.getSubtotal()));
+        assertEquals(0, new BigDecimal("1278750").compareTo(original.getTotal()));
+        long baseItemId = jdbcTemplate.queryForObject(
+                "SELECT id FROM t_invoice_item WHERE invoice_id = ? AND work_record_id = ?"
+                        + " AND line_type = 'BASE'",
+                Long.class, original.getId(), workRecordId);
+        long underItemId = jdbcTemplate.queryForObject(
+                "SELECT id FROM t_invoice_item WHERE invoice_id = ? AND work_record_id = ?"
+                        + " AND line_type = 'UNDER'",
+                Long.class, original.getId(), workRecordId);
+        long baseItemId2 = jdbcTemplate.queryForObject(
+                "SELECT id FROM t_invoice_item WHERE invoice_id = ? AND work_record_id = ?"
+                        + " AND line_type = 'BASE'",
+                Long.class, original.getId(), workRecordId2);
+
+        // 控除行だけの返還を他契約の返還で相殺しても、実績1の実効請求額が
+        // 原純額562,500を超えて増えるため拒否する。
+        var deductionOnly = new com.ses.dto.invoice.InvoiceReturnRequest();
+        var underLine = new com.ses.dto.invoice.InvoiceReturnRequest.Line();
+        underLine.setOriginalItemId(underItemId);
+        underLine.setAmount(new BigDecimal("-37500"));
+        var otherLine = new com.ses.dto.invoice.InvoiceReturnRequest.Line();
+        otherLine.setOriginalItemId(baseItemId2);
+        otherLine.setAmount(new BigDecimal("100000"));
+        deductionOnly.setLines(java.util.List.of(underLine, otherLine));
+        BusinessException masked = assertThrows(BusinessException.class,
+                () -> invoiceService.createReturnInvoice(original.getId(), deductionOnly));
+        assertEquals("error.invoice.returnTotalInvalid", masked.getMessage());
+
+        // 基本行へ62,500返還した後の残りは、基本行の残額537,500ではなく
+        // 控除後純額の残り500,000。500,001は累計562,501＞562,500で拒否する。
+        Invoice first = invoiceService.createReturnInvoice(
+                original.getId(), returnLines(baseItemId, 62500));
+        assertEquals(0, new BigDecimal("-68750").compareTo(first.getTotal()));
+        BusinessException exceeds = assertThrows(BusinessException.class,
+                () -> invoiceService.createReturnInvoice(
+                        original.getId(), returnLines(baseItemId, 500001)));
+        assertEquals(409, exceeds.getCode());
+        // 明細金額（基本600,000）自体は超えず、控除後純額を超えた場面のため
+        // 明細超過ではなく控除行も一緒に返還するよう伝える専用文言（#1700）。
+        assertEquals("error.invoice.returnExceedsNetOfDeductions", exceeds.getMessage());
+
+        // 残りちょうど500,000は通る。残額全額（基本37,500＋控除-37,500＋
+        // 他契約600,000）で全額返還になり、返還合計は原請求額と一致する。
+        Invoice second = invoiceService.createReturnInvoice(
+                original.getId(), returnLines(baseItemId, 500000));
+        assertEquals(0, new BigDecimal("-550000").compareTo(second.getTotal()));
+        Invoice rest = invoiceService.createReturnInvoice(original.getId(), null);
+        assertEquals(0, new BigDecimal("-660000").compareTo(rest.getTotal()));
+        assertEquals("返還済", statusOf(original.getId()));
+        assertEquals(0, original.getTotal().negate().compareTo(
+                first.getTotal().add(second.getTotal()).add(rest.getTotal())));
+    }
+
+    @Test
     @DisplayName("未送付の部分返還を取り消すと原請求書は送付済へ戻る")
     void voidPartialReturnRestoresOriginal() {
         Invoice original = invoiceService.generate(customerId, "2026-07");

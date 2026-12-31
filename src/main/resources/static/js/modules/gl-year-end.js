@@ -26,7 +26,7 @@ $(function () {
                 return;
             }
             periods.forEach(function (p) {
-                $ps.append('<option value="' + p.id + '">' + GL.esc(p.name + ' [' + p.status + '] (' + p.startDate + '〜' + p.endDate + ')') + '</option>');
+                $ps.append('<option value="' + p.id + '">' + GL.esc(p.name + ' [' + GL.label('periodStatus', p.status) + '] (' + p.startDate + '〜' + p.endDate + ')') + '</option>');
             });
             if (!periodId || !periods.some(function (p) { return String(p.id) === String(periodId); })) {
                 periodId = periods[periods.length - 1].id;

@@ -349,6 +349,11 @@ window.GL = (function () {
             PERIOD_FINALIZE: ['gl.label.closingEventType.PERIOD_FINALIZE', '期の確定'],
             PERIOD_REOPEN: ['gl.label.closingEventType.PERIOD_REOPEN', '期の確定取消'],
             TAX_FILED_RECORD: ['gl.label.closingEventType.TAX_FILED_RECORD', '申告済の記録']
+        },
+        etaxRowKind: {
+            '1': ['gl.label.etaxRowKind.1', '金額'],
+            '2': ['gl.label.etaxRowKind.2', '文'],
+            T: ['gl.label.etaxRowKind.T', '見出し']
         }
     };
 

@@ -776,12 +776,12 @@ public class GlBookServiceImpl implements GlBookService {
                                     String.valueOf(e.getEntryNumber()),
                                     e.getTransactionDate().toString(),
                                     e.getEnteredAt() == null ? "" : e.getEnteredAt().format(TS_FMT),
-                                    e.getEntryType(),
+                                    entryTypeLabel(e.getEntryType()),
                                     String.valueOf(l.getLineNo()),
                                     "DEBIT".equals(l.getSide()) ? "借方" : "貸方",
                                     l.getAccountCode(),
                                     l.getAccountName(),
-                                    l.getSubledgerType(),
+                                    subledgerTypeLabel(l.getSubledgerType()),
                                     nz(l.getSubledgerName()),
                                     l.getAmount().toPlainString(),
                                     nz(l.getTaxCode()),
@@ -840,7 +840,7 @@ public class GlBookServiceImpl implements GlBookService {
                                     + (Integer.valueOf(1).equals(e.getPriorMonthFlag()) ? "前月" : "");
                             addCell(table, smallFont, i == 0 ? String.valueOf(e.getEntryNumber()) : "", Element.ALIGN_RIGHT);
                             addCell(table, smallFont, i == 0 ? e.getTransactionDate().toString() : "", Element.ALIGN_CENTER);
-                            addCell(table, smallFont, i == 0 ? e.getEntryType() : "", Element.ALIGN_CENTER);
+                            addCell(table, smallFont, i == 0 ? entryTypeLabel(e.getEntryType()) : "", Element.ALIGN_CENTER);
                             addCell(table, smallFont, d == null ? "" : d.getAccountCode() + " " + d.getAccountName(), Element.ALIGN_LEFT);
                             addCell(table, smallFont, d == null ? "" : formatYen(d.getAmount()), Element.ALIGN_RIGHT);
                             addCell(table, smallFont, c == null ? "" : c.getAccountCode() + " " + c.getAccountName(), Element.ALIGN_LEFT);
@@ -1069,6 +1069,40 @@ public class GlBookServiceImpl implements GlBookService {
 
     private static String nz(String s) {
         return s == null ? "" : s;
+    }
+
+    /**
+     * 仕訳種別の表示名（#1698）。仕訳帳PDF・CSVに NORMAL 等の内部の値をそのまま出さない。
+     * 画面（gl.label.entryType）の日本語と揃える。知らない値はそのまま返す。
+     */
+    static String entryTypeLabel(String entryType) {
+        if (entryType == null) {
+            return "";
+        }
+        return switch (entryType) {
+            case "NORMAL" -> "通常";
+            case "OPENING" -> "開始残高";
+            case "CLOSING_ADJ" -> "決算整理";
+            case "CARRY_FORWARD" -> "損益振替";
+            case "REVERSAL" -> "取消";
+            case "CORRECTION" -> "訂正";
+            default -> entryType;
+        };
+    }
+
+    /** 補助区分の表示名（#1698）。画面（gl.label.subledgerType）の日本語と揃える。 */
+    static String subledgerTypeLabel(String subledgerType) {
+        if (subledgerType == null) {
+            return "";
+        }
+        return switch (subledgerType) {
+            case "NONE" -> "なし";
+            case "PARTNER" -> "取引先";
+            case "BANK_ACCOUNT" -> "銀行口座";
+            case "EMPLOYEE" -> "従業員";
+            case "FIXED_ASSET" -> "固定資産";
+            default -> subledgerType;
+        };
     }
 
     private static String blankToNull(String s) {

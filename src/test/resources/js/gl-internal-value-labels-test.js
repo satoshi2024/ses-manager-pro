@@ -36,7 +36,8 @@ const VALUES = {
     deferralLineStatus: ['PLANNED', 'DRAFT', 'POSTED', 'SKIPPED'],
     postingEventType: ['INVOICE_SENT', 'INVOICE_RETURN_SENT', 'INVOICE_PAYMENT_RECEIVED',
         'BP_PAYMENT_ACCRUED', 'BP_PAYMENT_PAID', 'EXPENSE_APPROVED', 'EXPENSE_PAID', 'BANK_STATEMENT_LINE'],
-    closingEventType: ['MONTH_CLOSE', 'MONTH_REOPEN', 'PERIOD_FINALIZE', 'PERIOD_REOPEN', 'TAX_FILED_RECORD']
+    closingEventType: ['MONTH_CLOSE', 'MONTH_REOPEN', 'PERIOD_FINALIZE', 'PERIOD_REOPEN', 'TAX_FILED_RECORD'],
+    etaxRowKind: ['1', '2', 'T']
 };
 
 function loadGl(messages) {
@@ -94,11 +95,30 @@ const rawPatterns = [
     ['gl-entries.js', /GL\.esc\(p\.sourceType\)|GL\.esc\(p\.status\)/],
     ['gl-fixed-assets.js', /GL\.esc\(s\.status\)|GL\.esc\(l\.status\)/],
     ['gl-settings.js', /GL\.esc\(r\.eventType\)/],
-    ['gl-closing.js', /GL\.esc\(ev\.eventType\)|GL\.esc\(ev\.fromStatus|GL\.esc\(ev\.toStatus\)/]
+    ['gl-closing.js', /GL\.esc\(ev\.eventType\)|GL\.esc\(ev\.fromStatus|GL\.esc\(ev\.toStatus\)/],
+    // #1698 横掃: 期の選択肢の状態・freee比較の区分バッジ・e-Tax行区分
+    ['gl-switch.js', /\[' \+ p\.status \+ '\]/],
+    ['gl-year-end.js', /\[' \+ p\.status \+ '\]/],
+    ['gl-comparison.js', /GL\.esc\(u\.reportType\)/],
+    ['gl-etax.js', /GL\.esc\(r\.kind\)/]
 ];
 rawPatterns.forEach(function (pair) {
     const src = fs.readFileSync('src/main/resources/static/js/modules/' + pair[0], 'utf8');
     assert.ok(!pair[1].test(src), pair[0] + ' に内部の値の生表示が残っていないこと');
+});
+
+// #1698: 仕訳帳PDF・CSVの種別／補助区分も内部の値のまま出さない
+const bookService = fs.readFileSync(
+    'src/main/java/com/ses/service/gl/impl/GlBookServiceImpl.java', 'utf8');
+assert.ok(bookService.indexOf('entryTypeLabel(e.getEntryType())') >= 0,
+    '仕訳帳PDF・CSVで種別を表示名にすること');
+assert.ok(bookService.indexOf('subledgerTypeLabel(l.getSubledgerType())') >= 0,
+    '仕訳帳CSVで補助区分を表示名にすること');
+assert.ok(bookService.indexOf('i == 0 ? e.getEntryType()') < 0,
+    '仕訳帳PDFに種別の生表示が残っていないこと');
+['通常', '開始残高', '決算整理', '損益振替', '取消', '訂正'].forEach(function (label) {
+    assert.ok(bookService.indexOf('-> \'' + label + '\'') >= 0 || bookService.indexOf('-> "' + label + '"') >= 0,
+        '種別の表示名 ' + label + ' があること');
 });
 
 console.log('gl-internal-value-labels-test OK');

@@ -151,6 +151,7 @@
         if (row.approvalStatus === 'rejected') return t('leave.status.rejected', '却下');
         if (row.approvalStatus === 'withdrawn') return t('leave.status.withdrawn', '取下げ');
         if (row.approvalStatus === 'returned' || row.status === '差戻し') return t('leave.status.returned', '差戻し');
+        if (row.approvalStatus === 'conflict') return t('approval.status.conflict', '競合');
         return t('leave.status.applied', '申請中');
     }
 

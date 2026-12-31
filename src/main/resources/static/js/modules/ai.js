@@ -206,7 +206,9 @@ function runMatching() {
         }
         const results = Array.isArray(res.data) ? res.data : [];
         if (results.length === 0) {
-            box.html('<p class="mb-0 text-muted small">' + SES.escapeHtml(SES.i18n.t('ai.msg.matchEmpty')) + '</p>');
+            // 探した側（要員を選べば案件、案件だけなら要員）に合わせた文言を出す（#1685）
+            const emptyKey = engineerId ? 'ai.msg.matchEmptyProject' : 'ai.msg.matchEmptyEngineer';
+            box.html('<p class="mb-0 text-muted small">' + SES.escapeHtml(SES.i18n.t(emptyKey)) + '</p>');
             return;
         }
         // #927: 見出し行（要員/案件・スコア・理由）を付け、名前列は1行で収まる幅を確保する。

@@ -1,11 +1,14 @@
 package com.ses.service.portal.impl;
 
+import com.ses.common.exception.BusinessException;
 import com.ses.service.MailService;
 import com.ses.service.SystemConfigService;
 import com.ses.service.portal.PortalMailService;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.beans.factory.annotation.Value;
+import org.springframework.core.env.Environment;
+import org.springframework.core.env.Profiles;
 import org.springframework.stereotype.Service;
 import org.springframework.util.StringUtils;
 
@@ -26,6 +29,7 @@ public class PortalMailServiceImpl implements PortalMailService {
 
     private final MailService mailService;
     private final SystemConfigService systemConfigService;
+    private final Environment environment;
 
     @Value("${app.security.require-https:false}")
     private boolean requireHttps;
@@ -82,12 +86,59 @@ public class PortalMailServiceImpl implements PortalMailService {
         return StringUtils.hasText(inviterCompanyName) ? inviterCompanyName.trim() : "SES Manager Pro";
     }
 
-    private String portalBaseUrl() {
+    @Override
+    public void assertPublicHostConfigured() {
+        throwIfLocalHostInProd(configuredDomain());
+    }
+
+    private String configuredDomain() {
         // portal.base-domain は host[:port] を含めて設定できる（S13-R1-P2-06: ポート固定を廃止）。
         // 未設定時は開発既定 localhost:8080。
         String domain = systemConfigService.getString("portal.base-domain", "localhost:8080");
+        return domain == null ? "" : domain.trim();
+    }
+
+    /**
+     * 初期値 localhost（V104）のまま招待・再設定・通知リンクを送ると、受信者は
+     * 開けないリンクを受け取る（#1705）。本番では送信自体を止め、管理者がシステム設定
+     * portal.base-domain を公開hostへ変えるまで気付けるようにする。
+     */
+    private void throwIfLocalHostInProd(String domain) {
+        if (isLocalHost(domain)
+                && environment.acceptsProfiles(Profiles.of("prod"))) {
+            throw BusinessException.of(503, "error.portal.baseDomainNotConfigured");
+        }
+    }
+
+    private String portalBaseUrl() {
+        String domain = configuredDomain();
+        throwIfLocalHostInProd(domain);
+        if (isLocalHost(domain)) {
+            // 開発環境では警告だけ出して従来どおり送る。
+            log.warn("portal.base-domain が初期値（localhost）のままです。"
+                    + "本番ではシステム設定で公開hostへ変更してください");
+        }
         String scheme = requireHttps ? "https" : "http";
         return scheme + "://" + domain;
+    }
+
+    /** 空・localhost・ループバックアドレスかどうか（host[:port] 形式から host 部分だけを見る）。 */
+    static boolean isLocalHost(String domain) {
+        if (!StringUtils.hasText(domain)) {
+            return true;
+        }
+        String host = domain.trim().toLowerCase(java.util.Locale.ROOT);
+        if (host.startsWith("[")) {
+            int end = host.indexOf(']');
+            host = end > 0 ? host.substring(1, end) : host;
+        } else {
+            int colon = host.indexOf(':');
+            if (colon >= 0) {
+                host = host.substring(0, colon);
+            }
+        }
+        return host.isEmpty() || "localhost".equals(host) || host.endsWith(".localhost")
+                || "127.0.0.1".equals(host) || "::1".equals(host) || "0.0.0.0".equals(host);
     }
 
     private String mask(String value) {

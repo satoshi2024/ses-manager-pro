@@ -64,7 +64,7 @@ const ENGINEER_STATUS_KEYS = { '稼動中': 'engineer.status.active', '稼働中
 const CONTRACT_STATUS_KEYS = { '稼動中': 'contract.status.active', '稼働中': 'contract.status.active', '準備中': 'contract.status.preparing', '終了': 'contract.status.ended', '解約': 'contract.status.cancelled' };
 const CONTRACT_TYPE_KEYS = { '準委任': 'enum.contractType.ses', '請負': 'enum.contractType.contract', '派遣': 'enum.contractType.dispatch' };
 const PROFICIENCY_KEYS = { '初級': 'my.skill.proficiency.beginner', '中級': 'my.skill.proficiency.intermediate', '上級': 'my.skill.proficiency.advanced' };
-const CHANGE_REQUEST_STATUS_KEYS = { '下書き': 'changeRequest.status.draft', '申請中': 'changeRequest.status.applied', '承認済': 'changeRequest.status.approved', '反映済': 'changeRequest.status.reflected', '取下げ': 'changeRequest.status.withdrawn' };
+const CHANGE_REQUEST_STATUS_KEYS = { '下書き': 'changeRequest.status.draft', '申請中': 'changeRequest.status.applied', '承認済': 'changeRequest.status.approved', '反映済': 'changeRequest.status.reflected', '取下げ': 'changeRequest.status.withdrawn', '差戻し': 'changeRequest.status.returned', '却下': 'changeRequest.status.rejected', '競合': 'changeRequest.status.conflict' };
 function labelFromKeys(keys, value) {
     if (!value) return value || '';
     return keys[value] ? SES.i18n.t(keys[value], value) : value;
@@ -136,7 +136,7 @@ function renderRequests(requests) {
             : (r.approvalStatus === 'returned' || r.approvalStatus === 'conflict')
                 ? `<button class="btn btn-sm btn-outline-warning" data-id="${r.id}" data-action="resubmit">${SES.escapeHtml(SES.i18n.t('my.changeRequest.resubmit','再申請'))}</button>`
                 : (r.status === '申請中' ? `<button class="btn btn-sm btn-outline-secondary" data-id="${r.id}" data-action="withdraw">${SES.escapeHtml(SES.i18n.t('my.changeRequest.withdraw','取下げ'))}</button>` : '&nbsp;');
-        // 差戻し・却下・競合は保存状態が「申請中」のままのため、状態欄も承認状態に合わせて出す（#1152）。
+        // 差戻し・却下・競合はサーバーが導出状態で返す（#1707）。承認状態でも同じ表示になるよう二重に合わせる（#1152）。
         const effectiveStatus = (r.approvalStatus === 'returned' || r.approvalStatus === 'rejected' || r.approvalStatus === 'conflict')
             ? approvalStatusLabel(r.approvalStatus)
             : labelFromKeys(CHANGE_REQUEST_STATUS_KEYS, r.status);
