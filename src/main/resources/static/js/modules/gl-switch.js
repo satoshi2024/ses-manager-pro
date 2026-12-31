@@ -212,7 +212,7 @@
                     noteCell = '<input type="text" class="form-control form-control-sm switch-item-note" maxlength="500"'
                         + ' placeholder="' + GL.esc(t('gl.switch.notePlaceholder')) + '"'
                         + ' value="' + GL.esc(item.note || '') + '"' + (switched ? ' disabled' : '') + '>';
-                    actionCell = '<button type="button" class="btn btn-sm btn-outline-primary btn-switch-save text-nowrap"'
+                    actionCell = '<button type="button" data-gl-write class="btn btn-sm btn-outline-primary btn-switch-save text-nowrap"'
                         + (switched ? ' disabled' : '') + '>' + GL.esc(t('common.save')) + '</button>';
                 }
                 /* 画面が持った version（未保存は -1）。保存で送り返し、古い画面の上書きを409で止める。 */

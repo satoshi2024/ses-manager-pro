@@ -255,7 +255,7 @@ function loadInvoices(page = window.invoiceCurrentPage) {
                         ${inv.status === '未送付' ? `<button type="button" class="btn btn-sm btn-outline-primary text-nowrap" onclick="openDigitalInvoiceModal(${inv.id})">${SES.escapeHtml(SES.i18n.t('invoice.digital.send', '請求書送付'))}</button>` : ''}
                         ${['送付済', '一部入金', '入金済', '一部返還'].includes(inv.status) && inv.invoiceType !== 'RETURN' ? `<button type="button" class="btn btn-sm btn-outline-warning text-nowrap" onclick="createReturnInvoice(${inv.id}, '${SES.escapeHtml(inv.invoiceNo)}')">${SES.escapeHtml(SES.i18n.t('invoice.btn.return', '返還請求書'))}</button>` : ''}
                         ${['送付済', '一部入金', '入金済', '一部返還'].includes(inv.status) ? `<button type="button" class="btn btn-sm btn-outline-success text-nowrap invoice-action-payment" data-invoice-id="${inv.id}" data-invoice-no="${SES.escapeHtml(inv.invoiceNo)}" data-invoice-total="${inv.effectiveTotal != null ? inv.effectiveTotal : inv.total}">${SES.escapeHtml(inv.status === '入金済' ? SES.i18n.t('invoice.btn.paymentHistory') : SES.i18n.t('invoice.btn.payment'))}</button>` : ''}
-                        ${isGlLedgerVisible() && ['送付済', '一部入金', '入金済', '一部返還', '返還済'].includes(inv.status) ? `<a href="/general-ledger/entries?invoiceId=${inv.id}" class="btn btn-sm btn-outline-info text-nowrap">${SES.escapeHtml(SES.i18n.t('invoice.btn.viewJournal', '仕訳'))}</a>` : ''}
+                        ${isGlLedgerVisible() && inv.glEntryExists ? `<a href="/general-ledger/entries?invoiceId=${inv.id}" class="btn btn-sm btn-outline-info text-nowrap">${SES.escapeHtml(SES.i18n.t('invoice.btn.viewJournal', '仕訳'))}</a>` : ''}
                         ${invoiceDeliveryFailed(inv) ? `<button type="button" class="btn btn-sm btn-outline-danger text-nowrap invoice-action-resend">${SES.escapeHtml(SES.i18n.t('invoice.delivery.resend'))}</button>` : ''}
                         ${overdue && ['送付済', '一部入金', '一部返還'].includes(inv.status) ? `<button type="button" class="btn btn-sm btn-outline-warning text-nowrap invoice-action-reminder" data-invoice-id="${inv.id}" data-invoice-no="${SES.escapeHtml(inv.invoiceNo)}">${SES.escapeHtml(SES.i18n.t('invoice.btn.reminder'))}</button>` : ''}
                         ${inv.status === '未送付' ? `<button type="button" class="btn btn-sm btn-outline-danger text-nowrap invoice-action-void" data-invoice-id="${inv.id}" data-invoice-no="${SES.escapeHtml(inv.invoiceNo)}">${SES.escapeHtml(SES.i18n.t('invoice.btn.voidRequest', '取消を申請'))}</button>` : ''}
@@ -464,6 +464,7 @@ function loadBpPayments() {
                 }
                 const taxCell = showGl ? `<td class="small text-nowrap">${bpTaxSummaryHtml(bp)}</td>` : '';
                 const taxBtn = showGl ? `<button type="button" class="btn btn-sm btn-outline-primary text-nowrap" onclick="openBpTaxModal(${bp.id})">${SES.escapeHtml(SES.i18n.t('invoice.bpTax.btn', '税・口座'))}</button>` : '';
+                const journalBtn = showGl && bp.glEntryExists ? `<a href="/general-ledger/entries?bpPaymentId=${bp.id}" class="btn btn-sm btn-outline-info text-nowrap">${SES.escapeHtml(SES.i18n.t('invoice.btn.viewJournal', '仕訳'))}</a>` : '';
                 tr.innerHTML = `
                     <td class="text-nowrap" style="${indentStyle}">${prefix}${bp.workMonth}</td>
                     <td class="name-cell">${SES.escapeHtml(bp.engineerName)}<br><small class="text-muted">${bp.payeeCompanyName ? SES.escapeHtml(bp.payeeCompanyName) : ''}</small></td>
@@ -472,7 +473,7 @@ function loadBpPayments() {
                     ${taxCell}
                     <td class="text-nowrap">${invoiceStatusBadge(bp.status)}</td>
                     <td class="text-nowrap">${bp.paidDate || ''}</td>
-                    <td class="text-end text-nowrap"><div class="d-inline-flex flex-nowrap justify-content-end align-items-center gap-1">${taxBtn}${bp.status === '未払' ? `<button type="button" class="btn btn-sm btn-outline-success text-nowrap" onclick="updateBpPaymentStatus(${bp.id}, '支払済')">${SES.escapeHtml(SES.i18n.t('invoice.btn.bpConfirmPaymentRequest', '支払確定を申請'))}</button>` : ''}
+                    <td class="text-end text-nowrap"><div class="d-inline-flex flex-nowrap justify-content-end align-items-center gap-1">${journalBtn}${taxBtn}${bp.status === '未払' ? `<button type="button" class="btn btn-sm btn-outline-success text-nowrap" onclick="updateBpPaymentStatus(${bp.id}, '支払済')">${SES.escapeHtml(SES.i18n.t('invoice.btn.bpConfirmPaymentRequest', '支払確定を申請'))}</button>` : ''}
                         ${bp.status === '支払済' ? `<button type="button" class="btn btn-sm btn-outline-warning text-nowrap" onclick="updateBpPaymentStatus(${bp.id}, '未払')">${SES.escapeHtml(SES.i18n.t('invoice.btn.bpChangePaymentRequest', '支払状態変更を申請'))}</button>` : ''}
                         <button type="button" class="btn btn-sm btn-outline-info text-nowrap" onclick="openBpPaymentLayerModal(${bp.workRecordId}, ${bp.id}, ${bp.layerOrder ? bp.layerOrder + 1 : 2})">${SES.escapeHtml(SES.i18n.t('invoice.bpPayment.layerAdd', '階層追加'))}</button>
                     </div></td>
@@ -737,8 +738,10 @@ function loadPayments() {
                 if (cancelled) tr.className = 'text-muted text-decoration-line-through';
                 const cancelBadge = cancelled
                     ? ` <span class="badge bg-secondary">${SES.escapeHtml(SES.i18n.t('invoice.payment.cancelled', '取消済'))}</span>${p.cancelReason ? ' ' + SES.escapeHtml(p.cancelReason) : ''}` : '';
-                const actionCell = cancelled ? ''
-                    : `<button class="btn btn-sm btn-outline-danger" onclick="deletePayment(${p.id})">${SES.escapeHtml(SES.i18n.t('invoice.payment.cancelBtn', '取消'))}</button>`;
+                const journalLink = isGlLedgerVisible() && p.glEntryExists
+                    ? `<a href="/general-ledger/entries?invoicePaymentId=${p.id}" class="btn btn-sm btn-outline-info text-nowrap me-1">${SES.escapeHtml(SES.i18n.t('invoice.btn.viewJournal', '仕訳'))}</a>` : '';
+                const actionCell = journalLink + (cancelled ? ''
+                    : `<button class="btn btn-sm btn-outline-danger" onclick="deletePayment(${p.id})">${SES.escapeHtml(SES.i18n.t('invoice.payment.cancelBtn', '取消'))}</button>`);
                 tr.innerHTML = `
                     <td class="text-nowrap">${SES.escapeHtml(p.paidDate)}</td>
                     <td class="text-end text-nowrap">￥${Number(p.amount).toLocaleString()}</td>

@@ -128,7 +128,7 @@ class ApprovalEngineConflictTest {
         assertEquals("conflict", request.getStatus());
         // #627: 競合への遷移でも冪等キーを外し、同じ操作の新規申請を塞がない。
         assertNull(request.getIdempotencyKey());
-        verify(adapter, never()).applyApproved(any());
+        verify(adapter, never()).applyApproved(any(), any());
 
         ApprovalRequest resubmitted = service.resubmit(request.getId(), 10L, null, null, null);
 

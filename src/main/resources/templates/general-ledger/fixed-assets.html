@@ -38,7 +38,7 @@
                     <span class="fw-bold" th:text="#{gl.fa.tab.ledger}">固定資産・繰延資産台帳</span>
                     <div class="d-flex gap-2">
                         <a th:href="@{/general-ledger/entries}" class="btn btn-sm btn-outline-secondary" th:text="#{gl.fa.openEntries}">仕訳・下書き画面</a>
-                        <button type="button" class="btn btn-sm btn-primary" id="btnNewFixedAsset" th:text="#{gl.fa.addAsset}">資産を登録</button>
+                        <button type="button" class="btn btn-sm btn-primary" data-gl-write id="btnNewFixedAsset" th:text="#{gl.fa.addAsset}">資産を登録</button>
                     </div>
                 </div>
                 <div class="card-body table-responsive p-0">
@@ -80,8 +80,8 @@
                             <input type="month" id="deprMonth" class="form-control form-control-sm">
                         </div>
                         <div class="col-md-6 d-flex gap-2">
-                            <button type="button" class="btn btn-sm btn-outline-primary" id="btnPreviewDepr" th:text="#{gl.fa.preview}">計算プレビュー</button>
-                            <button type="button" class="btn btn-sm btn-primary" id="btnRunDepr" th:text="#{gl.fa.createDrafts}">下書きを作成（二重作成なし）</button>
+                            <button type="button" class="btn btn-sm btn-outline-primary" data-gl-write id="btnPreviewDepr" th:text="#{gl.fa.preview}">計算プレビュー</button>
+                            <button type="button" class="btn btn-sm btn-primary" data-gl-write id="btnRunDepr" th:text="#{gl.fa.createDrafts}">下書きを作成（二重作成なし）</button>
                         </div>
                     </div>
                     <div class="table-responsive">
@@ -130,8 +130,8 @@
                     <div class="d-flex align-items-center gap-2">
                         <label for="defRunMonth" class="form-label mb-0 small" th:text="#{gl.fa.targetMonth}">対象月</label>
                         <input type="month" id="defRunMonth" class="form-control form-control-sm" style="width: auto;">
-                        <button type="button" class="btn btn-sm btn-outline-primary" id="btnRunDeferralDrafts" th:text="#{gl.fa.generateDeferralDrafts}">月次振替の下書きを作成</button>
-                        <button type="button" class="btn btn-sm btn-primary" id="btnNewDeferral" th:text="#{gl.fa.addDeferral}">前払費用を登録</button>
+                        <button type="button" class="btn btn-sm btn-outline-primary" data-gl-write id="btnRunDeferralDrafts" th:text="#{gl.fa.generateDeferralDrafts}">月次振替の下書きを作成</button>
+                        <button type="button" class="btn btn-sm btn-primary" data-gl-write id="btnNewDeferral" th:text="#{gl.fa.addDeferral}">前払費用を登録</button>
                     </div>
                 </div>
                 <div class="card-body" id="glDeferralContainer"></div>
@@ -350,7 +350,7 @@
                 </div>
                 <div class="modal-footer">
                     <button type="button" class="btn btn-secondary btn-sm" data-bs-dismiss="modal" th:text="#{common.cancel}">キャンセル</button>
-                    <button type="button" class="btn btn-primary btn-sm" id="btnSaveFixedAsset" th:text="#{common.save}">保存</button>
+                    <button type="button" class="btn btn-primary btn-sm" data-gl-write id="btnSaveFixedAsset" th:text="#{common.save}">保存</button>
                 </div>
             </div>
         </div>
@@ -402,7 +402,7 @@
                 </div>
                 <div class="modal-footer">
                     <button type="button" class="btn btn-secondary btn-sm" data-bs-dismiss="modal" th:text="#{common.cancel}">キャンセル</button>
-                    <button type="button" class="btn btn-danger btn-sm" id="btnConfirmDispose" th:text="#{gl.fa.dispose.exec}">下書きを作成</button>
+                    <button type="button" class="btn btn-danger btn-sm" data-gl-write id="btnConfirmDispose" th:text="#{gl.fa.dispose.exec}">下書きを作成</button>
                 </div>
             </div>
         </div>
@@ -468,7 +468,7 @@
                 </div>
                 <div class="modal-footer">
                     <button type="button" class="btn btn-secondary btn-sm" data-bs-dismiss="modal" th:text="#{common.cancel}">キャンセル</button>
-                    <button type="button" class="btn btn-primary btn-sm" id="btnSaveDeferral" th:text="#{common.save}">保存</button>
+                    <button type="button" class="btn btn-primary btn-sm" data-gl-write id="btnSaveDeferral" th:text="#{common.save}">保存</button>
                 </div>
             </div>
         </div>

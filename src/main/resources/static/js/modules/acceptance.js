@@ -275,7 +275,7 @@ document.addEventListener('click', async (e) => {
                 loadAcceptances(1);
             }).catch(error => {
                 console.error(error);
-                SES.toast.error(SES.errorText(error, SES.i18n.t('error.networkError', '通信エラー')));
+                SES.toast.error(SES.errorText(error));
             });
         };
         input.click();

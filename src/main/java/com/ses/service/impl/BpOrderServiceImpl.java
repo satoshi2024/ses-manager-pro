@@ -303,8 +303,15 @@ public class BpOrderServiceImpl implements BpOrderService {
                 engineerBpAffiliationService.getActiveAffiliationAsOf(contract.getEngineerId(), asOf);
         if (affiliation == null || affiliation.getBpCompanyId() == null) {
             Engineer engineer = engineerMapper.selectById(contract.getEngineerId());
-            throw BusinessException.of(400, "error.bpOrder.noBpAffiliation",
-                    engineer == null ? "-" : engineer.getFullName());
+            String engineerName = engineer == null ? "-" : engineer.getFullName();
+            // 所属はあるが判定日を覆っていない場合は期間確認を案内する（#1659 横掃）。
+            java.util.List<EngineerBpAffiliation> history =
+                    engineerBpAffiliationService.getAffiliationHistory(contract.getEngineerId());
+            if (history != null && !history.isEmpty()) {
+                throw BusinessException.of(400, "error.bpOrder.noBpAffiliationAsOf",
+                        engineerName, asOf.toString());
+            }
+            throw BusinessException.of(400, "error.bpOrder.noBpAffiliation", engineerName);
         }
         return affiliation.getBpCompanyId();
     }

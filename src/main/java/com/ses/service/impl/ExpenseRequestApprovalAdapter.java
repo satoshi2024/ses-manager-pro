@@ -159,6 +159,12 @@ public class ExpenseRequestApprovalAdapter implements ApprovalTargetAdapter {
 
     @Override
     public void applyApproved(ApprovalRequest request) {
+        // engine経由以外（直接呼出）の互換。起票者は実行者とし、申請者で代用しない（#1661）。
+        applyApproved(request, com.ses.common.util.SecurityUtils.currentUserId());
+    }
+
+    @Override
+    public void applyApproved(ApprovalRequest request, Long actingUserId) {
         if (request == null || request.getTargetId() == null || request.getTargetVersion() == null) {
             throw BusinessException.of(409, "error.attendance.concurrent");
         }
@@ -187,10 +193,15 @@ public class ExpenseRequestApprovalAdapter implements ApprovalTargetAdapter {
             String tenantId = AccountingTenantContextHolder.requireTenantContext();
             Engineer eng = expense.getEngineerId() == null ? null
                     : engineerMapper.selectByIdForTenant(expense.getEngineerId(), tenantId);
+            // #1661: 仕訳の入力者・確定者は最終承認者（請求書仕訳が送付承認者なのと同型）。
+            // 申請要員を起票者にすると、要員が自分の経費を確定した形になってしまう。
+            // 止まった依頼の再実行でもこの起票者が引き継がれる（retryはcreatedByを書き換えない）。
+            Long actorId = actingUserId != null ? actingUserId
+                    : com.ses.common.util.SecurityUtils.currentUserId();
             glAutoPostingService.enqueue(tenantId, eng == null ? null : eng.getLegalEntityId(),
                     com.ses.service.gl.GlAutoPostingService.SRC_EXPENSE_REQUEST, expense.getId(),
                     com.ses.service.gl.GlAutoPostingService.EVT_EXPENSE_APPROVED,
-                    expense.getExpenseDate(), null, request.getApplicantId());
+                    expense.getExpenseDate(), null, actorId);
         }
     }
 
