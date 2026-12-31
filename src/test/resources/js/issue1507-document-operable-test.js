@@ -13,7 +13,9 @@ const node = selector => new Proxy({}, {
 const $ = selector => (typeof selector === 'string' ? node(selector) : { ready() {} });
 $.each = (rows, fn) => rows.forEach((row, i) => fn(i, row));
 $.ajax = () => {};
-const box = { console, document: {}, $, SES: { util: { getLocalDateString: () => '2026-10-01' }, i18n: { t: k => k } } };
+const box = { console, document: {}, $, SES: { util: { getLocalDateString: () => '2026-10-01' }, i18n: { t: k => k },
+    // #1673: common.js の SES.errorText と同じ作法。
+    errorText: (e, fb, net) => typeof e === 'string' && e ? e : (e && (e.networkError || e.name === 'TypeError' || e.name === 'SyntaxError') ? (net || 'error.networkCheck') : ((e && e.message) || fb || 'error.processFailed')) } };
 vm.createContext(box);
 vm.runInContext(fs.readFileSync('src/main/resources/static/js/modules/document.js', 'utf8'), box);
 

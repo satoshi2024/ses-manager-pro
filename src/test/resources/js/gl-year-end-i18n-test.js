@@ -92,7 +92,9 @@ function run(file, messages, eligible, empty) {
     sandbox.Swal = { fire: function (o) { Object.keys(o).forEach(function (k) { if (k !== 'icon') add(o[k]); }); return sync({ isConfirmed: true }); } };
     sandbox.GL = { api: function (u) { return sync(get(u)); }, esc: function (v) { return v === null || v === undefined ? '' : String(v); }, yen: function (v) { return String(v || 0); },
         notifyError: function () {}, notifyOk: add, notifyWarn: add, today: function () { return '2026-04-01'; }, currentMonth: function () { return '2026-04'; },
-        loadLegalEntities: function (s, f) { return sync(1); } };
+        loadLegalEntities: function (s, f) { return sync(1); },
+        // #1676: gl-common.js の GL.entryLink と同じ作法（仕訳詳細へのリンク、表示文言は呼出側の言語）。
+        entryLink: function (id, label, entityId) { return '<a href="/general-ledger/entries?entryId=' + id + (entityId ? '&legalEntityId=' + entityId : '') + '">' + this.esc(label) + '</a>'; } };
     vm.createContext(sandbox);
     vm.runInContext('var SES = { i18n: { t: ' + tSource + ' } };', sandbox);
     vm.runInContext(fs.readFileSync(MODULES + file, 'utf8'), sandbox);

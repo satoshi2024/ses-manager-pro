@@ -205,7 +205,7 @@ $(function () {
                     return;
                 }
                 list.forEach(function (h) {
-                    const link = h.entryId ? GL.entryLink(h.entryId, t('gl.js.entryNo', [h.entryId]), entityId)
+                    const link = h.entryId ? GL.entryLink(h.entryId, t('gl.js.entryNo', [h.entryNumber != null ? h.entryNumber : '—']), entityId)
                         : (h.draftId ? ('<a href="/general-ledger/entries">' + GL.esc(t('gl.js.draftNo', [h.draftId])) + '</a>') : '—');
                     $b.append('<tr>'
                         + '<td>' + GL.esc(h.periodName || h.periodId) + '</td>'
@@ -293,7 +293,7 @@ $(function () {
                 if (s.lines && s.lines.length > 0) {
                     html += '<div class="table-responsive"><table class="table table-sm mb-0"><thead><tr><th>' + GL.esc(t('gl.fa.targetMonth')) + '</th><th class="text-end">' + GL.esc(t('gl.fa.js.transferAmount')) + '</th><th class="text-end">' + GL.esc(t('gl.fa.js.balance')) + '</th><th>' + GL.esc(t('gl.fa.status')) + '</th><th>' + GL.esc(t('gl.fa.draftEntry')) + '</th></tr></thead><tbody>';
                     s.lines.forEach(function (l) {
-                        const lk = l.entryId ? GL.entryLink(l.entryId, t('gl.js.entryNo', [l.entryId]), entityId) : (l.draftId ? '<a href="/general-ledger/entries">' + GL.esc(t('gl.js.draftNo', [l.draftId])) + '</a>' : '—');
+                        const lk = l.entryId ? GL.entryLink(l.entryId, t('gl.js.entryNo', [l.entryNumber != null ? l.entryNumber : '—']), entityId) : (l.draftId ? '<a href="/general-ledger/entries">' + GL.esc(t('gl.js.draftNo', [l.draftId])) + '</a>' : '—');
                         html += '<tr><td>' + GL.esc(l.workMonth) + '</td><td class="text-end">¥' + GL.yen(l.amount) + '</td><td class="text-end">¥' + GL.yen(l.remainingAfter) + '</td>'
                             + '<td>' + GL.esc(l.status) + '</td><td>' + lk + '</td></tr>';
                     });

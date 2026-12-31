@@ -32,6 +32,7 @@ import com.ses.service.gl.GlScopeService;
 import com.ses.service.gl.etax.GlEtaxDefaults;
 import com.ses.service.gl.GlTaxCalculator;
 import lombok.RequiredArgsConstructor;
+import org.springframework.dao.DuplicateKeyException;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
@@ -117,6 +118,12 @@ public class GlFoundationServiceImpl implements GlFoundationService {
                 .eq(GlSetting::getLegalEntityId, entityId)
                 .eq(GlSetting::getEffectiveFrom, request.getEffectiveFrom()));
 
+        if (existing != null && request.getId() != null && !Objects.equals(existing.getId(), request.getId())) {
+            // 開いた設定とは別の設定がその適用開始日に既にある。version が偶然一致しても
+            // 別設定を上書きせず、他利用者の更新とも言わずに事実を返す。
+            throw BusinessException.of(409, "error.gl.setting.duplicateEffectiveFrom",
+                    request.getEffectiveFrom().toString());
+        }
         if (existing == null) {
             GlSetting created = new GlSetting();
             created.setTenantId(tenantId);
@@ -124,12 +131,20 @@ public class GlFoundationServiceImpl implements GlFoundationService {
             applySettingFields(created, request, true);
             created.setCreatedBy(scopeService.currentUserId());
             created.setUpdatedBy(scopeService.currentUserId());
-            settingMapper.insert(created);
+            try {
+                settingMapper.insert(created);
+            } catch (DuplicateKeyException dup) {
+                // 同じ適用開始日の設定が同時に登録された場合も、競合でなく重複として案内する。
+                throw BusinessException.of(409, "error.gl.setting.duplicateEffectiveFrom",
+                        request.getEffectiveFrom().toString());
+            }
             syncOutsourcingDisplaySection(tenantId, entityId, created.getOutsourcingDisplaySection(), request.getReason());
             historyService.record(tenantId, entityId, "SETTING", created.getId(), "CREATE",
                     null, created, scopeService.currentUserId(), scopeService.currentUserName(), request.getReason());
             return created;
         }
+        // ここへ来るのは対象が開いた設定そのもの（id一致）か、id未送信の従来経路だけ。
+        // version不一致はその設定自体の更新競合として扱う。
         if (request.getVersion() != null && !Objects.equals(existing.getVersion(), request.getVersion())) {
             throw BusinessException.of(409, "error.common.optimisticLock");
         }
@@ -295,7 +310,11 @@ public class GlFoundationServiceImpl implements GlFoundationService {
         candidate.setStatus("OPEN");
         candidate.setCreatedBy(scopeService.currentUserId());
         candidate.setUpdatedBy(scopeService.currentUserId());
-        periodMapper.insert(candidate);
+        try {
+            periodMapper.insert(candidate);
+        } catch (DuplicateKeyException dup) {
+            throw BusinessException.of(409, "error.gl.period.duplicateNumber");
+        }
         historyService.record(tenantId, entityId, "PERIOD", candidate.getId(), "CREATE",
                 null, candidate, scopeService.currentUserId(), scopeService.currentUserName(), request.getReason());
         return candidate;
@@ -350,7 +369,12 @@ public class GlFoundationServiceImpl implements GlFoundationService {
         target.setStartDate(request.getStartDate());
         target.setEndDate(request.getEndDate());
         target.setUpdatedBy(scopeService.currentUserId());
-        int updated = periodMapper.updateById(target);
+        int updated;
+        try {
+            updated = periodMapper.updateById(target);
+        } catch (DuplicateKeyException dup) {
+            throw BusinessException.of(409, "error.gl.period.duplicateNumber");
+        }
         if (updated != 1) {
             throw BusinessException.of(409, "error.common.optimisticLock");
         }
@@ -462,7 +486,11 @@ public class GlFoundationServiceImpl implements GlFoundationService {
         applyAccountFields(account, request, true);
         account.setCreatedBy(scopeService.currentUserId());
         account.setUpdatedBy(scopeService.currentUserId());
-        accountMapper.insert(account);
+        try {
+            accountMapper.insert(account);
+        } catch (DuplicateKeyException dupKey) {
+            throw BusinessException.of(409, "error.gl.account.duplicateCode");
+        }
         historyService.record(tenantId, entityId, "ACCOUNT", account.getId(), "CREATE",
                 null, account, scopeService.currentUserId(), scopeService.currentUserName(), request.getReason());
         return toAccountView(tenantId, account);
@@ -503,7 +531,12 @@ public class GlFoundationServiceImpl implements GlFoundationService {
         GlAccount before = copyAccount(target);
         applyAccountFields(target, request, false);
         target.setUpdatedBy(scopeService.currentUserId());
-        int updated = accountMapper.updateById(target);
+        int updated;
+        try {
+            updated = accountMapper.updateById(target);
+        } catch (DuplicateKeyException dupKey) {
+            throw BusinessException.of(409, "error.gl.account.duplicateCode");
+        }
         if (updated != 1) {
             throw BusinessException.of(409, "error.common.optimisticLock");
         }
@@ -554,11 +587,18 @@ public class GlFoundationServiceImpl implements GlFoundationService {
         if (req.getValidTo() != null && req.getValidTo().isBefore(validFrom)) {
             throw BusinessException.of(400, "error.gl.period.invalidDateRange");
         }
+        if (req.getSortOrder() != null && req.getSortOrder() < 0) {
+            throw BusinessException.of(400, "error.gl.validation.sortOrderRange");
+        }
+        if (req.getEnabled() != null && req.getEnabled() != 0 && req.getEnabled() != 1) {
+            throw BusinessException.of(400, "error.gl.validation.enabledRange");
+        }
     }
 
     /**
-     * 科目項目を反映する。編集画面に欄が無い項目（表示順・有効/無効等）は未送信（null）なら
-     * 既存値を保持し、明示送信（表示順0・無効0含む）だけを反映する（#1675）。
+     * 科目項目を反映する。表示順・有効/無効等は未送信（null）なら既存値を保持し、
+     * 明示送信（表示順0・無効0含む）だけを反映する（#1675）。
+     * 編集画面には表示順・有効欄があり、修正前の編集で0になった表示順も直せる。
      * 新規時の表示順は初期科目と同じく科目コードの数値を既定とし、先頭へ出ないようにする。
      */
     private void applyAccountFields(GlAccount target, AccountSaveRequest req, boolean create) {

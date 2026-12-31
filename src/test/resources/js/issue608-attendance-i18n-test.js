@@ -41,7 +41,9 @@ const sandbox = {
     escapeHtml: s => String(s).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;'),
     i18n: { t: (k, fb) => labels[k] || (Array.isArray(fb) ? k : (fb || k)) },
     csrf: { header: () => ({}) },
-    focusTarget: { notice: () => {} }
+    focusTarget: { notice: () => {} },
+    // #1673: common.js の SES.errorText と同じ作法。
+    errorText: (e, fb, net) => typeof e === 'string' && e ? e : (e && (e.networkError || e.name === 'TypeError' || e.name === 'SyntaxError') ? (net || 'error.networkCheck') : ((e && e.message) || fb || 'error.processFailed'))
   },
   fetch: (url) => {
     let data;

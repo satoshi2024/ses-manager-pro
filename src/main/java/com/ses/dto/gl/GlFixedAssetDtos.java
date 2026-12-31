@@ -237,6 +237,8 @@ public final class GlFixedAssetDtos {
         private BigDecimal appliedRate;
         private Long draftId;
         private Long entryId;
+        /** 表示用仕訳番号（entryId は遷移用内部IDで画面に出さない） */
+        private Integer entryNumber;
         private String status;
         private LocalDateTime createdAt;
     }
@@ -357,6 +359,8 @@ public final class GlFixedAssetDtos {
         private BigDecimal remainingAfter;
         private Long draftId;
         private Long entryId;
+        /** 表示用仕訳番号（entryId は遷移用内部IDで画面に出さない） */
+        private Integer entryNumber;
         private String status;
     }
 

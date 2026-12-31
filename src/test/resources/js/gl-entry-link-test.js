@@ -55,11 +55,22 @@ const bank = fs.readFileSync(MODULES + 'gl-bank-statements.js', 'utf8');
 assert.strictEqual((bank.match(/GL\.entryLink\(g\.entryId/g) || []).length, 2, '銀行照合の行リンク');
 const fa = fs.readFileSync(MODULES + 'gl-fixed-assets.js', 'utf8');
 assert.strictEqual((fa.match(/GL\.entryLink\(/g) || []).length, 2, '固定資産・前払費用の行リンク');
+// 表示は内部IDでなく仕訳番号（entryNumber）、遷移だけ entryId を使う
+assert.ok(fa.indexOf("t('gl.js.entryNo', [h.entryNumber") >= 0, '償却履歴は仕訳番号を表示');
+assert.ok(fa.indexOf("t('gl.js.entryNo', [l.entryNumber") >= 0, '前払費用は仕訳番号を表示');
+assert.ok(fa.indexOf("t('gl.js.entryNo', [h.entryId]") < 0
+    && fa.indexOf("t('gl.js.entryNo', [l.entryId]") < 0, '内部IDを仕訳番号として表示しない');
 
 // 遷移先は entryId で詳細を開き、法人を初期選択に引き継ぐ
 const entries = fs.readFileSync(MODULES + 'gl-entries.js', 'utf8');
 assert.ok(entries.indexOf("queryParams.get('entryId')") >= 0, 'entryId を読む');
 assert.ok(entries.indexOf('openEntryDetail(Number(openEntryId))') >= 0, '詳細を開く');
+// 関連リンクの文言は日本語固定でなく i18n key（fallback は日本語）
+for (const key of ['gl.entry.link.original', 'gl.entry.link.reversal',
+        'gl.entry.link.reversalOfThis', 'gl.entry.link.correction',
+        'gl.entry.link.period', 'gl.entry.link.related']) {
+    assert.ok(entries.indexOf(key) >= 0, '関連リンクkey: ' + key);
+}
 assert.ok(entries.indexOf("setItem('gl_legal_entity_id', queryParams.get('legalEntityId'))") >= 0,
     '法人を引き継ぐ');
 

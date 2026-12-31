@@ -6,7 +6,10 @@ $(function () {
     let entityId = null;
     let periods = [];
     let accounts = [];
-    // 楽観ロック用に画面が持った version（保存で送り返す。#1675）
+    let settings = [];
+    // 開いた設定の id と version（保存で送り返す。#1675）
+    // id があると、適用開始日を別の既存設定の日付へ変えた場合を更新競合と区別できる。
+    let settingId = null;
     let settingVersion = null;
     let periodVersion = null;
     let accountVersion = null;
@@ -35,42 +38,51 @@ $(function () {
         loadHistory();
     }
 
+    function fillSettingForm(s) {
+        settingId = s.id != null ? s.id : null;
+        settingVersion = s.version != null ? s.version : null;
+        $('#setEffectiveFrom').val(s.effectiveFrom || '');
+        $('#setBookkeepingStart').val(s.bookkeepingStartDate || '');
+        $('#setTaxPayerType').val(s.taxPayerType || 'TAXABLE');
+        $('#setTaxMethod').val(s.taxAccountingMethod || 'EXCLUSIVE');
+        $('#setRoundingMode').val(s.taxRoundingMode || 'DOWN');
+        $('#setCycleMonths').val(String(s.normalBusinessCycleMonths || 2));
+        $('#setCycleDays').val(s.normalBusinessCycleDays || '');
+        $('#setAutoPostingStart').val(s.autoPostingStartDate || '');
+        $('#setDeprFreq').val(s.depreciationPostingFrequency || 'YEAR_END');
+        $('#setOutsourcingSec').val(s.outsourcingDisplaySection || 'COST_OF_SALES');
+        $('#setSmallAmountEnabled').prop('checked', s.smallAmountExceptionEnabled !== 0);
+        syncExemptGuard();
+    }
+
     function loadSettings() {
         GL.api('/api/general-ledger/settings/current?legalEntityId=' + entityId).then(function (s) {
             if (!s) {
                 $('#glNotConfiguredBanner').removeClass('d-none');
+                settingId = null;
+                settingVersion = null;
                 $('#setEffectiveFrom').val(GL.today());
                 $('#setBookkeepingStart').val(GL.today());
             } else {
                 $('#glNotConfiguredBanner').addClass('d-none');
-                settingVersion = s.version != null ? s.version : null;
-                $('#setEffectiveFrom').val(s.effectiveFrom || '');
-                $('#setBookkeepingStart').val(s.bookkeepingStartDate || '');
-                $('#setTaxPayerType').val(s.taxPayerType || 'TAXABLE');
-                $('#setTaxMethod').val(s.taxAccountingMethod || 'EXCLUSIVE');
-                $('#setRoundingMode').val(s.taxRoundingMode || 'DOWN');
-                $('#setCycleMonths').val(String(s.normalBusinessCycleMonths || 2));
-                $('#setCycleDays').val(s.normalBusinessCycleDays || '');
-                $('#setAutoPostingStart').val(s.autoPostingStartDate || '');
-                $('#setDeprFreq').val(s.depreciationPostingFrequency || 'YEAR_END');
-                $('#setOutsourcingSec').val(s.outsourcingDisplaySection || 'COST_OF_SALES');
-                $('#setSmallAmountEnabled').prop('checked', s.smallAmountExceptionEnabled !== 0);
-                syncExemptGuard();
+                fillSettingForm(s);
             }
         }).fail(GL.notifyError);
 
         GL.api('/api/general-ledger/settings?legalEntityId=' + entityId).then(function (list) {
+            settings = list || [];
             const $b = $('#glSettingHistoryBody').empty();
-            if (!list || list.length === 0) {
-                $b.append('<tr><td colspan="6" class="text-center text-muted py-3">' + GL.esc(tt('gl.js.empty')) + '</td></tr>');
+            if (settings.length === 0) {
+                $b.append('<tr><td colspan="7" class="text-center text-muted py-3">' + GL.esc(tt('gl.js.empty')) + '</td></tr>');
                 return;
             }
-            list.forEach(function (s) {
+            settings.forEach(function (s) {
                 $b.append('<tr><td>' + GL.esc(s.effectiveFrom) + '</td><td>' + GL.esc(s.bookkeepingStartDate) + '</td>'
                     + '<td>' + GL.esc(s.taxPayerType) + '</td><td>' + GL.esc(s.taxAccountingMethod) + '</td>'
                     + '<td>' + GL.esc(s.taxRoundingMode) + '</td>'
                     + '<td>' + GL.esc(tt('gl.settings.js.cycleMonths', [s.normalBusinessCycleMonths]))
-                    + (s.normalBusinessCycleDays ? ' / ' + GL.esc(tt('gl.settings.js.cycleDays', [s.normalBusinessCycleDays])) : '') + '</td></tr>');
+                    + (s.normalBusinessCycleDays ? ' / ' + GL.esc(tt('gl.settings.js.cycleDays', [s.normalBusinessCycleDays])) : '') + '</td>'
+                    + '<td><button type="button" class="btn btn-sm btn-outline-primary btn-edit-setting" data-id="' + s.id + '">' + GL.esc(tt('common.edit')) + '</button></td></tr>');
             });
         }).fail(GL.notifyError);
 
@@ -105,7 +117,7 @@ $(function () {
             accounts = list || [];
             const $b = $('#glAccountBody').empty();
             if (accounts.length === 0) {
-                $b.append('<tr><td colspan="9" class="text-center text-muted py-3">' + GL.esc(tt('gl.settings.js.accountsEmpty')) + '</td></tr>');
+                $b.append('<tr><td colspan="10" class="text-center text-muted py-3">' + GL.esc(tt('gl.settings.js.accountsEmpty')) + '</td></tr>');
                 return;
             }
             accounts.forEach(function (a) {
@@ -117,10 +129,12 @@ $(function () {
                     : '<span class="text-muted small">—</span>';
                 const delBtn = a.usedInPostedEntry ? ''
                     : ' <button type="button" class="btn btn-sm btn-outline-danger btn-del-acct" data-id="' + a.id + '">' + GL.esc(tt('common.delete')) + '</button>';
-                $b.append('<tr><td><code>' + GL.esc(a.code) + '</code></td><td>' + GL.esc(a.name) + '</td>'
+                const disabledBadge = a.enabled === 0
+                    ? ' <span class="badge bg-secondary">' + GL.esc(tt('gl.account.disabled')) + '</span>' : '';
+                $b.append('<tr><td><code>' + GL.esc(a.code) + '</code></td><td>' + GL.esc(a.name) + disabledBadge + '</td>'
                     + '<td>' + GL.esc(a.category) + '</td><td>' + GL.esc(a.displaySection) + '</td>'
                     + '<td>' + GL.esc(a.normalBalance) + '</td><td>' + GL.esc(a.subledgerType) + '</td>'
-                    + '<td>' + etaxBadge + '</td><td>' + usedBadge + '</td>'
+                    + '<td>' + etaxBadge + '</td><td>' + GL.esc(a.sortOrder != null ? a.sortOrder : '') + '</td><td>' + usedBadge + '</td>'
                     + '<td><button type="button" class="btn btn-sm btn-outline-primary btn-edit-acct" data-id="' + a.id + '">' + GL.esc(tt('common.edit')) + '</button>' + delBtn + '</td></tr>');
             });
         }).fail(GL.notifyError);
@@ -263,6 +277,7 @@ $(function () {
         GL.api('/api/general-ledger/settings', {
             method: 'POST',
             json: {
+                id: settingId,
                 legalEntityId: entityId,
                 effectiveFrom: $('#setEffectiveFrom').val(),
                 bookkeepingStartDate: $('#setBookkeepingStart').val(),
@@ -284,6 +299,14 @@ $(function () {
             loadSettings();
             loadHistory();
         }).fail(GL.notifyError);
+    });
+
+    $(document).on('click', '.btn-edit-setting', function () {
+        const id = Number($(this).data('id'));
+        const s = settings.find(function (x) { return x.id === id; });
+        if (!s) return;
+        fillSettingForm(s);
+        document.getElementById('glSettingForm').scrollIntoView({ behavior: 'smooth', block: 'start' });
     });
 
     $('#btnNewPeriod').on('click', function () {
@@ -347,7 +370,8 @@ $(function () {
     $('#btnNewAccount').on('click', function () {
         $('#acctId').val('');
         accountVersion = null;
-        $('#acctCode,#acctName,#acctKana,#acctDefaultTax,#acctEtax,#acctDetailType,#acctValidTo,#acctReason').val('');
+        $('#acctCode,#acctName,#acctKana,#acctDefaultTax,#acctEtax,#acctDetailType,#acctValidTo,#acctReason,#acctSortOrder').val('');
+        $('#acctEnabled').prop('checked', true);
         $('#acctValidFrom').val('2000-01-01');
         $('#acctCategory,#acctNormal').prop('disabled', false);
         $('#acctCode').prop('disabled', false);
@@ -372,6 +396,8 @@ $(function () {
         $('#acctDetailType').val(a.detailStatementType || '');
         $('#acctValidFrom').val(a.validFrom || '2000-01-01');
         $('#acctValidTo').val(a.validTo || '');
+        $('#acctSortOrder').val(a.sortOrder != null ? a.sortOrder : '');
+        $('#acctEnabled').prop('checked', a.enabled !== 0);
         $('#acctReason').val('');
         new bootstrap.Modal('#glAccountModal').show();
     });
@@ -392,6 +418,9 @@ $(function () {
             detailStatementType: $('#acctDetailType').val() || null,
             validFrom: $('#acctValidFrom').val() || '2000-01-01',
             validTo: $('#acctValidTo').val() || null,
+            // 空欄は未送信として、新規はコード数値の既定・編集は既存値を保持する
+            sortOrder: $('#acctSortOrder').val() === '' ? null : Number($('#acctSortOrder').val()),
+            enabled: $('#acctEnabled').is(':checked') ? 1 : 0,
             reason: $('#acctReason').val() || null,
             version: accountVersion
         };

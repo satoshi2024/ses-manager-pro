@@ -20,6 +20,12 @@ public final class GlFoundationDtos {
 
     @Data
     public static class SettingSaveRequest {
+        /**
+         * 画面が開いた設定のID。適用開始日を別の既存設定の日付へ変えた場合に、
+         * 「その日付の設定が既にある」ことと本当の楽観ロック競合を区別するために使う。
+         * 未送信（旧画面・API利用者）は従来どおり適用開始日で対象を決める。
+         */
+        private Long id;
         @NotNull(message = "error.gl.validation.legalEntityRequired")
         private Long legalEntityId;
         @NotNull(message = "error.gl.validation.effectiveFromRequired")
@@ -99,7 +105,10 @@ public final class GlFoundationDtos {
         private String detailStatementType;
         private LocalDate validFrom;
         private LocalDate validTo;
-        // 編集画面に欄が無い項目。未送信（null）は既存値を保持し、明示送信（0含む）だけを反映する（#1675）
+        // 編集画面の表示順・有効欄から送る。未送信（null）は既存値を保持し、
+        // 明示送信（表示順0・無効0含む）だけを反映する（#1675）。
+        // 表示順は小さい順に並ぶため0以上（既定は初期科目と同じく科目コードの数値）。
+        @Min(value = 0, message = "error.gl.validation.sortOrderRange")
         private Integer sortOrder;
         private Integer enabled;
         @Size(max = 500, message = "error.gl.validation.reasonTooLong")

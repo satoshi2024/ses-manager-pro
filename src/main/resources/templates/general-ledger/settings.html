@@ -133,6 +133,7 @@
                             <th th:text="#{gl.setting.taxAccountingMethod}">経理方式</th>
                             <th th:text="#{gl.setting.roundingMode}">端数処理</th>
                             <th th:text="#{gl.setting.cycleMonths}">サイクル</th>
+                            <th th:text="#{common.actions}">操作</th>
                         </tr></thead>
                         <tbody id="glSettingHistoryBody"></tbody>
                     </table>
@@ -184,6 +185,7 @@
                             <th th:text="#{gl.account.normalBalance}">残高側</th>
                             <th th:text="#{gl.account.subledgerType}">補助区分</th>
                             <th th:text="#{gl.account.etaxCode}">e-Tax</th>
+                            <th th:text="#{gl.account.sortOrder}">表示順</th>
                             <th th:text="#{gl.account.used}">使用中</th>
                             <th th:text="#{common.actions}">操作</th>
                         </tr></thead>
@@ -452,6 +454,17 @@
                         <div class="col-md-4"><label for="acctDetailType" class="form-label" th:text="#{gl.account.detailType}">内訳明細書区分</label><input type="text" class="form-control" id="acctDetailType" maxlength="30"></div>
                         <div class="col-md-4"><label for="acctValidFrom" class="form-label" th:text="#{gl.period.startDate}">有効開始日</label><input type="date" class="form-control" id="acctValidFrom"></div>
                         <div class="col-md-4"><label for="acctValidTo" class="form-label" th:text="#{gl.period.endDate}">有効終了日</label><input type="date" class="form-control" id="acctValidTo"></div>
+                        <div class="col-md-4">
+                            <label for="acctSortOrder" class="form-label" th:text="#{gl.account.sortOrder}">表示順</label>
+                            <input type="number" class="form-control" id="acctSortOrder" min="0" step="1">
+                            <div class="form-text" th:text="#{gl.account.sortOrderHint}">小さい順に並びます。空欄の新規科目は科目コードの数値になります。</div>
+                        </div>
+                        <div class="col-md-4 d-flex align-items-end pb-1">
+                            <div class="form-check">
+                                <input class="form-check-input" type="checkbox" id="acctEnabled" checked>
+                                <label class="form-check-label" for="acctEnabled" th:text="#{gl.account.enabled}">有効</label>
+                            </div>
+                        </div>
                         <div class="col-12"><label for="acctReason" class="form-label" th:text="#{gl.common.reason}">変更理由</label><input type="text" class="form-control" id="acctReason" maxlength="500"></div>
                     </div>
                 </div>

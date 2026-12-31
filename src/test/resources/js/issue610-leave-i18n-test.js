@@ -35,6 +35,8 @@ const sandbox = {
   SES: {
     escapeHtml: s => String(s).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;'),
     i18n: { t: (k, ...args) => { let m = labels[k] || (typeof args[args.length - 1] === 'string' ? args[args.length - 1] : k); if (Array.isArray(args[0])) args[0].forEach((v, i) => { m = m.replace('{' + i + '}', v); }); return m; } },
+    // #1673: common.js の SES.errorText と同じ作法。
+    errorText: (e, fb, net) => typeof e === 'string' && e ? e : (e && (e.networkError || e.name === 'TypeError' || e.name === 'SyntaxError') ? (net || 'error.networkCheck') : ((e && e.message) || fb || 'error.processFailed')),
     toast: { error: () => {} }
   },
   fetch: (url) => {

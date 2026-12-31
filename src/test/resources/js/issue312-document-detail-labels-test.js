@@ -47,7 +47,9 @@ const sandbox = {
                 `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`
         },
         i18n: { t: (key, fallback) => fallback || key },
-        toast: { error: () => {}, success: () => {} }
+        toast: { error: () => {}, success: () => {} },
+        // #1673: common.js の SES.errorText と同じ作法。
+        errorText: (e, fb, net) => typeof e === 'string' && e ? e : (e && (e.networkError || e.name === 'TypeError' || e.name === 'SyntaxError') ? (net || 'error.networkCheck') : ((e && e.message) || fb || 'error.processFailed'))
     },
     $: function (selector) {
         if (selector === sandbox.document) {

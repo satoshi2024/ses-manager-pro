@@ -84,7 +84,12 @@ function makeSandbox(detail) {
     window: { location: { search: '' }, sessionStorage: { setItem() {}, getItem: () => null } },
     document: documentStub,
     bootstrap: { Modal: { getOrCreateInstance: () => ({ show() {}, hide() {} }) }, Tab: function () {} },
-    SES: { i18n: { t: (key, def) => def } },
+    SES: { i18n: { t: (key, def, fallback) => {
+      const tpl = Array.isArray(def) ? (fallback || key) : def;
+      return Array.isArray(def)
+        ? String(tpl).replace(/\{(\d+)\}/g, (m, i) => def[Number(i)])
+        : tpl;
+    } } },
     GL: {
       esc,
       yen: v => String(v == null ? 0 : v),
@@ -92,6 +97,8 @@ function makeSandbox(detail) {
       currentMonth: () => '2026-12',
       entryBadges: () => '',
       canOpenMenu: () => false,
+      // #1676: gl-common.js の GL.entryLink と同じ作法（開けないメニューでは番号の文字だけ）。
+      entryLink: (id, label) => esc(label),
       notifyError() {}, notifyOk() {}, notifyWarn() {},
       newRequestKey: () => 'key',
       loadLegalEntities: () => chain(new Promise(() => {})),
@@ -148,6 +155,7 @@ async function entryDetailAndCorrect(entryType, expectedType) {
   assert.ok(!html.includes('#38') && !html.includes('#40') && !html.includes('#41') && !html.includes('#42'),
     '#1667 内部IDを表示しない');
   assert.ok(html.includes('data-id="38"'), '#1667 遷移用IDは残る');
+  assert.ok(html.includes('関連リンク:'), '関連リンク見出しも言語切替に追随するkeyを使う');
 
   element('#btnOpenCorrect').handlers.click();
   assert.strictEqual(element('#enType').val(), expectedType,

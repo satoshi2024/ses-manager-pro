@@ -39,6 +39,8 @@ const sandbox = {
     },
     SES: {
         i18n: { t: (key, fallback) => fallback || key },
+        // #1673: common.js の SES.errorText と同じ作法（サーバーの理由はそのまま出す）。
+        errorText: (e, fb, net) => typeof e === 'string' && e ? e : (e && (e.networkError || e.name === 'TypeError' || e.name === 'SyntaxError') ? (net || 'error.networkCheck') : ((e && e.message) || fb || 'error.processFailed')),
         toast: { error: (msg) => toasts.push(msg), success: () => {} }
     },
     fetch: (url, opts) => { fetchCalls.push(url); return fetchImpl(url, opts); },

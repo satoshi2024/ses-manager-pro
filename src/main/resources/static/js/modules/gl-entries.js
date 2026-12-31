@@ -312,16 +312,16 @@ $(function () {
                 if (entryNumber != null) {
                     text += ' #' + entryNumber;
                     if (periodNumber != null && e.periodNumber != null && periodNumber !== e.periodNumber) {
-                        text += '（第' + periodNumber + '期）';
+                        text += SES.i18n.t('gl.entry.link.period', [periodNumber], '（第{0}期）');
                     }
                 }
-                return '<a href="#" class="btn-jump-entry me-2" data-id="' + id + '">' + text + '</a>';
+                return '<a href="#" class="btn-jump-entry me-2" data-id="' + id + '">' + GL.esc(text) + '</a>';
             };
-            if (e.originalEntryId) links.push(entryLink('元仕訳', e.originalEntryId, e.originalEntryNumber, e.originalPeriodNumber));
-            if (e.reversalEntryId) links.push(entryLink('取消仕訳', e.reversalEntryId, e.reversalEntryNumber, e.reversalPeriodNumber));
-            if (e.linkedReversalEntryId) links.push(entryLink('この仕訳の取消', e.linkedReversalEntryId, e.linkedReversalEntryNumber, e.linkedReversalPeriodNumber));
+            if (e.originalEntryId) links.push(entryLink(SES.i18n.t('gl.entry.link.original', '元仕訳'), e.originalEntryId, e.originalEntryNumber, e.originalPeriodNumber));
+            if (e.reversalEntryId) links.push(entryLink(SES.i18n.t('gl.entry.link.reversal', '取消仕訳'), e.reversalEntryId, e.reversalEntryNumber, e.reversalPeriodNumber));
+            if (e.linkedReversalEntryId) links.push(entryLink(SES.i18n.t('gl.entry.link.reversalOfThis', 'この仕訳の取消'), e.linkedReversalEntryId, e.linkedReversalEntryNumber, e.linkedReversalPeriodNumber));
             (e.linkedCorrections || []).forEach(function (c) {
-                links.push(entryLink('訂正仕訳', c.id, c.entryNumber, c.periodNumber));
+                links.push(entryLink(SES.i18n.t('gl.entry.link.correction', '訂正仕訳'), c.id, c.entryNumber, c.periodNumber));
             });
             if (['INVOICE', 'INVOICE_PAYMENT', 'INVOICE_RETURN'].includes(e.sourceType) && e.sourceId && GL.canOpenMenu('invoice')) {
                 links.push('<a href="/invoice?highlight=' + e.sourceId + '" class="me-2">' + GL.esc(SES.i18n.t('gl.entry.sourceInvoice', '請求書')) + ' #' + e.sourceId + '</a>');
@@ -339,7 +339,7 @@ $(function () {
                 + '<div class="col-md-3"><strong>入力者:</strong> ' + GL.esc(e.enteredByName || '') + '</div>'
                 + '<div class="col-md-3"><strong>確定者:</strong> ' + GL.esc(e.confirmedByName || '') + '</div>';
             if (e.reason) html += '<div class="col-12"><strong>理由:</strong> ' + GL.esc(e.reason) + '</div>';
-            if (links.length) html += '<div class="col-12"><strong>関連リンク:</strong> ' + links.join(' ') + '</div>';
+            if (links.length) html += '<div class="col-12"><strong>' + GL.esc(SES.i18n.t('gl.entry.link.related', '関連リンク')) + ':</strong> ' + links.join(' ') + '</div>';
             html += '</div><table class="table table-sm table-bordered"><thead><tr><th>借貸</th><th>科目</th><th class="text-end">金額</th><th>税区分</th><th class="text-end">税額</th><th>補助先</th><th>行摘要</th></tr></thead><tbody>';
             (e.lines || []).forEach(function (l) {
                 html += '<tr><td>' + (l.side === 'DEBIT' ? '借方' : '貸方') + '</td>'

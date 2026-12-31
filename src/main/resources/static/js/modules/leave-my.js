@@ -174,10 +174,11 @@
     function t(key, ...args) { return SES.i18n.t(key, ...args); }
     function esc(value) { return SES.escapeHtml(String(value ?? '')); }
     function clearError() { document.getElementById('leaveError').classList.add('d-none'); }
-    // 申請等の通信失敗は、送信されていないことと次の操作を画面の言語で知らせる（#1673）。
+    // 申請等の通信失敗は、応答が失われただけでも起きるため未送信とは断定せず、
+    // 送信できたか確認できないことと一覧での確認を画面の言語で知らせる（#1673）。
     function showSubmitError(error) {
         showError(error, t('leave.networkError',
-            '通信できませんでした。申請は送信されていません。接続を確認して、もう一度お試しください。'));
+            '通信できませんでした。送信できたか確認できません。一覧を確認してください。'));
     }
     function showError(error, networkMessage) {
         const el = document.getElementById('leaveError');

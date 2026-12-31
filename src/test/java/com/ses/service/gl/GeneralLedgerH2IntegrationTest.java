@@ -227,6 +227,104 @@ class GeneralLedgerH2IntegrationTest {
         assertThat(saved.getNormalBusinessCycleMonths()).isEqualTo(1);
     }
 
+    /** 低3: 修正前の編集で表示順0になった科目を、編集画面の表示順・有効欄で直せる。 */
+    @Test
+    void reviewC_表示順0の残留科目を明示送信で直せて無効も戻せる() {
+        foundationService.saveSetting(settingReq(ENTITY_A, "TAXABLE", "EXCLUSIVE"));
+        foundationService.initializeDefaultAccounts(ENTITY_A);
+        AccountView meeting = accountsByCode(ENTITY_A).get("6210");
+
+        // 修正前の編集で起きた状態（表示順0・無効）を再現する
+        AccountSaveRequest broken = toSaveReq(meeting, meeting.getCategory(), meeting.getName());
+        broken.setSortOrder(0);
+        broken.setEnabled(0);
+        AccountView zero = foundationService.updateAccount(meeting.getId(), broken);
+        assertThat(zero.getSortOrder()).isZero();
+        assertThat(foundationService.listAccounts(ENTITY_A, true).get(0).getCode()).isEqualTo("6210");
+
+        // 編集画面で表示順と有効を直して保存する
+        AccountSaveRequest fix = toSaveReq(zero, zero.getCategory(), zero.getName());
+        fix.setSortOrder(6210);
+        fix.setEnabled(1);
+        fix.setVersion(zero.getVersion());
+        AccountView fixed = foundationService.updateAccount(meeting.getId(), fix);
+        assertThat(fixed.getSortOrder()).isEqualTo(6210);
+        assertThat(fixed.getEnabled()).isEqualTo(1);
+        assertThat(foundationService.listAccounts(ENTITY_A, true).get(0).getCode()).isNotEqualTo("6210");
+
+        // 負の表示順と0/1以外の有効値は断る
+        AccountSaveRequest negative = toSaveReq(fixed, fixed.getCategory(), fixed.getName());
+        negative.setSortOrder(-1);
+        assertThatThrownBy(() -> foundationService.updateAccount(meeting.getId(), negative))
+                .isInstanceOfSatisfying(BusinessException.class, e -> {
+                    assertThat(e.getCode()).isEqualTo(400);
+                    assertThat(e.getMessageKey()).isEqualTo("error.gl.validation.sortOrderRange");
+                });
+        AccountSaveRequest badEnabled = toSaveReq(fixed, fixed.getCategory(), fixed.getName());
+        badEnabled.setEnabled(2);
+        assertThatThrownBy(() -> foundationService.updateAccount(meeting.getId(), badEnabled))
+                .isInstanceOfSatisfying(BusinessException.class, e ->
+                        assertThat(e.getMessageKey()).isEqualTo("error.gl.validation.enabledRange"));
+    }
+
+    /** 低4: 適用開始日を別の既存設定の日付へ変えた場合は重複案内、本当の競合だけ楽観ロック。 */
+    @Test
+    void reviewC_設定の適用開始日重複と更新競合を区別する() {
+        var first = foundationService.saveSetting(settingReq(ENTITY_A, "TAXABLE", "EXCLUSIVE"));
+
+        // 未登録の日付へ変えると新しい設定ができ、元の設定は残る
+        SettingSaveRequest secondReq = settingReq(ENTITY_A, "TAXABLE", "EXCLUSIVE");
+        secondReq.setId(first.getId());
+        secondReq.setVersion(first.getVersion());
+        secondReq.setEffectiveFrom(LocalDate.of(2026, 1, 1));
+        secondReq.setBookkeepingStartDate(LocalDate.of(2026, 1, 1));
+        var createdSecond = foundationService.saveSetting(secondReq);
+        assertThat(createdSecond.getId()).isNotEqualTo(first.getId());
+        assertThat(foundationService.listSettings(ENTITY_A)).hasSize(2);
+        // 画面が一覧から得るのと同じく、DB上の version を読み直して使う
+        var firstSaved = foundationService.listSettings(ENTITY_A).stream()
+                .filter(s -> s.getId().equals(first.getId())).findFirst().orElseThrow();
+        var second = foundationService.listSettings(ENTITY_A).stream()
+                .filter(s -> s.getId().equals(createdSecond.getId())).findFirst().orElseThrow();
+
+        // 開いた設定（first）の適用開始日を別設定（second）の日付へ変える。
+        // version が偶然一致しても別設定を上書きせず、重複として案内する。
+        SettingSaveRequest collide = settingReq(ENTITY_A, "TAXABLE", "EXCLUSIVE");
+        collide.setId(first.getId());
+        collide.setVersion(second.getVersion());
+        collide.setEffectiveFrom(LocalDate.of(2026, 1, 1));
+        collide.setBookkeepingStartDate(LocalDate.of(2026, 1, 1));
+        collide.setTaxRoundingMode("HALF_UP");
+        assertThatThrownBy(() -> foundationService.saveSetting(collide))
+                .isInstanceOfSatisfying(BusinessException.class, e -> {
+                    assertThat(e.getCode()).isEqualTo(409);
+                    assertThat(e.getMessageKey()).isEqualTo("error.gl.setting.duplicateEffectiveFrom");
+                });
+        assertThat(foundationService.listSettings(ENTITY_A))
+                .filteredOn(s -> s.getId().equals(second.getId()))
+                .singleElement()
+                .extracting(s -> s.getTaxRoundingMode()).isEqualTo("DOWN");
+
+        // 同じ設定の古い version は本当の競合として楽観ロックのまま
+        SettingSaveRequest stale = settingReq(ENTITY_A, "TAXABLE", "EXCLUSIVE");
+        stale.setId(first.getId());
+        stale.setVersion(firstSaved.getVersion() + 99);
+        assertThatThrownBy(() -> foundationService.saveSetting(stale))
+                .isInstanceOfSatisfying(BusinessException.class, e -> {
+                    assertThat(e.getCode()).isEqualTo(409);
+                    assertThat(e.getMessageKey()).isEqualTo("error.common.optimisticLock");
+                });
+
+        // 一覧からその設定自体を開いた場合（id・version一致）は更新できる
+        SettingSaveRequest editSecond = settingReq(ENTITY_A, "TAXABLE", "EXCLUSIVE");
+        editSecond.setId(second.getId());
+        editSecond.setVersion(second.getVersion());
+        editSecond.setEffectiveFrom(LocalDate.of(2026, 1, 1));
+        editSecond.setBookkeepingStartDate(LocalDate.of(2026, 1, 1));
+        editSecond.setTaxRoundingMode("HALF_UP");
+        assertThat(foundationService.saveSetting(editSecond).getTaxRoundingMode()).isEqualTo("HALF_UP");
+    }
+
     @Test
     void ac02_権限チェックで営業HR要員は拒否されglViewerは閲覧専用になる() {
         assertThat(ActionPermissionResolver.resolve("GET", "/api/general-ledger/books/journal/export-csv"))

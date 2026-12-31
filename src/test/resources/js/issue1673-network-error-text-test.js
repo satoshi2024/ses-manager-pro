@@ -1,7 +1,8 @@
 /*
  * #1673: 切断中の休暇申請で英語の「Failed to fetch」だけが出ないこと。
  * SES.errorText と SES.api の例外文言が画面の言語になり、休暇申請画面が
- * 未送信案内（leave.networkError）を使うことを実物のJSで確かめる。
+ * 送信できたか確認できない案内（leave.networkError）を使うことを実物のJSで確かめる。
+ * 応答喪失でも起きるため「送信されていない」と断定しない。
  * 実行: node src/test/resources/js/issue1673-network-error-text-test.js
  */
 'use strict';
@@ -50,8 +51,8 @@ async function main() {
     const errorText = sandbox.SES.errorText;
     assert.strictEqual(errorText(new TypeError('Failed to fetch'), 'fallback'),
         '通信エラーが発生しました。ネットワーク接続を確認してください。');
-    assert.strictEqual(errorText(new TypeError('Failed to fetch'), 'fallback', '未送信案内'),
-        '未送信案内', '通信失敗時の専用文言を優先する');
+    assert.strictEqual(errorText(new TypeError('Failed to fetch'), 'fallback', '送信可否不明案内'),
+        '送信可否不明案内', '通信失敗時の専用文言を優先する');
     assert.strictEqual(errorText(new SyntaxError('Unexpected token < in JSON'), 'fallback'),
         '通信エラーが発生しました。ネットワーク接続を確認してください。');
     assert.strictEqual(errorText(new Error('サーバーの理由'), 'fallback'), 'サーバーの理由',
@@ -84,18 +85,24 @@ async function main() {
         error.status === 401
         && error.message === 'セッションが切れました。再ログインしてください。');
 
-    // ---- 休暇申請画面: 申請等の通信失敗は未送信案内、生の error.message を出さない ----
+    // ---- 休暇申請画面: 申請等の通信失敗は送信可否不明案内、生の error.message を出さない ----
     const leaveMy = read('src/main/resources/static/js/modules/leave-my.js');
-    assert.ok(leaveMy.includes("t('leave.networkError'"), '未送信案内のkeyを使う');
+    assert.ok(leaveMy.includes("t('leave.networkError'"), '送信可否不明案内のkeyを使う');
+    assert.ok(leaveMy.includes('送信できたか確認できません。一覧を確認してください'),
+        '未送信と断定せず一覧確認を案内する');
+    assert.ok(!leaveMy.includes('送信されていません'), '未送信と断定しない');
     assert.strictEqual((leaveMy.match(/catch\(showSubmitError\)/g) || []).length, 4,
-        '申請・取消・取下げ・再提出の全入口で未送信案内を使う');
+        '申請・取消・取下げ・再提出の全入口で送信可否不明案内を使う');
     assert.ok(!leaveMy.includes('error.message'), '生の例外文言を出さない');
 
     // ---- 4言語bundleに leave.networkError がある ----
     for (const bundle of ['messages.properties', 'messages_en.properties',
             'messages_zh_CN.properties', 'messages_ko.properties']) {
-        assert.ok(read('src/main/resources/' + bundle).includes('\nleave.networkError='),
-            bundle + ' に leave.networkError がある');
+        const line = read('src/main/resources/' + bundle).split('\n')
+            .find(l => l.startsWith('leave.networkError='));
+        assert.ok(line, bundle + ' に leave.networkError がある');
+        assert.ok(!/送信されていません|has not been submitted|제출되지 않았습니다|尚未提交/.test(line),
+            bundle + ' は未送信と断定しない: ' + line);
     }
 
     console.log('issue1673-network-error-text-test: OK');

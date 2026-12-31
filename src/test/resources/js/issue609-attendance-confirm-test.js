@@ -44,6 +44,8 @@ const sandbox = {
     i18n: { t: (k, fb) => (Array.isArray(fb) ? k : (fb || k)) },
     csrf: { header: () => ({}) },
     swal: { themeConfig: () => ({}) },
+    // #1673: common.js の SES.errorText と同じ作法。
+    errorText: (e, fb, net) => typeof e === 'string' && e ? e : (e && (e.networkError || e.name === 'TypeError' || e.name === 'SyntaxError') ? (net || 'error.networkCheck') : ((e && e.message) || fb || 'error.processFailed')),
     toast: { success: (m) => toasts.push(m), error: () => {} }
   },
   fetch: (url, options) => {

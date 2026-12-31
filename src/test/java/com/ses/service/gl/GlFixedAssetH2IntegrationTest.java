@@ -240,6 +240,9 @@ class GlFixedAssetH2IntegrationTest {
         List<DepreciationHistoryView> histories = fixedAssetService.listDepreciationHistory(ENTITY_ID, p1.getId());
         DepreciationHistoryView smeHist = histories.stream()
                 .filter(h -> h.getFixedAssetId().equals(sme.getId())).findFirst().orElseThrow();
+        // 画面表示用に内部IDでなく仕訳番号も返す
+        assertThat(smeHist.getEntryNumber()).isNotNull()
+                .isEqualTo(entryService.getEntry(smeHist.getEntryId()).getEntryNumber());
         ReverseRequest rev = new ReverseRequest();
         rev.setReason("償却取消テスト");
         entryService.reverseEntry(smeHist.getEntryId(), rev);
@@ -405,6 +408,9 @@ class GlFixedAssetH2IntegrationTest {
         EntryView posted = entryService.postDraft(g1.getCreatedDraftIds().get(0));
         DeferralView afterPost = fixedAssetService.listDeferrals(ENTITY_ID).get(0);
         assertThat(afterPost.getLines().get(0).getStatus()).isEqualTo("POSTED");
+        // 画面表示用に内部IDでなく仕訳番号も返す（遷移用IDは残る）
+        assertThat(afterPost.getLines().get(0).getEntryId()).isEqualTo(posted.getId());
+        assertThat(afterPost.getLines().get(0).getEntryNumber()).isEqualTo(posted.getEntryNumber());
         assertThat(afterPost.getRemainingBalance()).isEqualByComparingTo("91667");
 
         ReverseRequest rev = new ReverseRequest();

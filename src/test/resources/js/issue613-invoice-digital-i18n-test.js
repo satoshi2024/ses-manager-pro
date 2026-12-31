@@ -21,7 +21,9 @@ const sandbox = {
     api: { get: () => Promise.resolve(apiData), post: () => Promise.resolve({}) },
     swal: { themeConfig: () => ({}) },
     toast: { success: () => {}, error: () => {} },
-    csrf: { header: () => ({}) }
+    csrf: { header: () => ({}) },
+    // #1673: common.js の SES.errorText と同じ作法。
+    errorText: (e, fb, net) => typeof e === 'string' && e ? e : (e && (e.networkError || e.name === 'TypeError' || e.name === 'SyntaxError') ? (net || 'error.networkCheck') : ((e && e.message) || fb || 'error.processFailed'))
   }
 };
 vm.createContext(sandbox);
