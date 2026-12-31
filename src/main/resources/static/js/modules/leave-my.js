@@ -22,7 +22,7 @@
                 fetch(`/api/my/leave/${encodeURIComponent(button.dataset.id)}/cancel`, {
                     method: 'POST', headers: Object.assign({'Content-Type': 'application/json'}, SES.csrf.header()),
                     body: JSON.stringify({ reason: result.value.trim() })
-                }).then(read).then(handle).catch(showError);
+                }).then(read).then(handle).catch(showSubmitError);
             });
             return;
         }
@@ -40,7 +40,7 @@
                 fetch(`/api/my/leave/${encodeURIComponent(withdraw.dataset.id)}/withdraw`, {
                     method: 'POST', headers: Object.assign({'Content-Type': 'application/json'}, SES.csrf.header()),
                     body: JSON.stringify({})
-                }).then(read).then(handle).catch(showError);
+                }).then(read).then(handle).catch(showSubmitError);
             });
             return;
         }
@@ -48,7 +48,7 @@
         if (resubmit) {
             fetch(`/api/my/leave/${encodeURIComponent(resubmit.dataset.id)}/resubmit`, {
                 method: 'POST', headers: SES.csrf.header()
-            }).then(read).then(handle).catch(showError);
+            }).then(read).then(handle).catch(showSubmitError);
         }
     });
     load();
@@ -165,7 +165,7 @@
             reason: value('leaveReason') || null
         };
         fetch('/api/my/leave', { method: 'POST', headers: Object.assign({'Content-Type': 'application/json'}, SES.csrf.header()), body: JSON.stringify(body) })
-            .then(read).then(handle).catch(showError);
+            .then(read).then(handle).catch(showSubmitError);
     }
 
     function handle(data) { if (data.code !== 200) return showError(data.message); clearError(); form.reset(); load(); loadBalance(); }
@@ -174,12 +174,17 @@
     function t(key, ...args) { return SES.i18n.t(key, ...args); }
     function esc(value) { return SES.escapeHtml(String(value ?? '')); }
     function clearError() { document.getElementById('leaveError').classList.add('d-none'); }
-    function showError(error) {
+    // 申請等の通信失敗は、送信されていないことと次の操作を画面の言語で知らせる（#1673）。
+    function showSubmitError(error) {
+        showError(error, t('leave.networkError',
+            '通信できませんでした。申請は送信されていません。接続を確認して、もう一度お試しください。'));
+    }
+    function showError(error, networkMessage) {
         const el = document.getElementById('leaveError');
-        const message = error && error.message ? error.message : error;
+        const message = SES.errorText(error, t('leave.error', '休暇の処理に失敗しました'), networkMessage);
         // #1192: 未紐付けは共通案内（入力無効化付き）だけにし、短い文言を重ねない。
         if (SES.myNotLinked.isMessage(message)) { SES.myNotLinked.show(); el.classList.add('d-none'); return; }
-        el.textContent = message || t('leave.error', '休暇の処理に失敗しました');
+        el.textContent = message;
         el.classList.remove('d-none');
     }
 })();

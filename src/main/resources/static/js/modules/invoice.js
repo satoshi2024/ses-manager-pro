@@ -296,7 +296,7 @@ function loadInvoices(page = window.invoiceCurrentPage) {
         }
     }).catch(error => {
         console.error(error);
-        SES.toast.error(error.message || SES.i18n.t('invoice.msg.listFetchFailed'));
+        SES.toast.error(SES.errorText(error, SES.i18n.t('invoice.msg.listFetchFailed')));
         // 空の表のままにせず失敗と再試行を残す（#1232）
         SES.listLoadError.show('#invoiceTable tbody', 13, function() { loadInvoices(page); }, failureReason);
     });
@@ -486,7 +486,7 @@ function loadBpPayments() {
         }
     }).catch(error => {
         console.error(error);
-        SES.toast.error(error.message || SES.i18n.t('error.getDataFailed', 'BP支払一覧の取得に失敗しました。'));
+        SES.toast.error(SES.errorText(error, SES.i18n.t('error.getDataFailed', 'BP支払一覧の取得に失敗しました。')));
     });
 }
 
@@ -690,7 +690,7 @@ async function updateBpPaymentStatus(id, status) {
         }
     }).catch(error => {
         console.error(error);
-        SES.toast.error(error.message || SES.i18n.t('error.getDataFailed', '支払状態の変更申請に失敗しました。'));
+        SES.toast.error(SES.errorText(error, SES.i18n.t('error.getDataFailed', '支払状態の変更申請に失敗しました。')));
     });
 }
 
@@ -911,7 +911,7 @@ function showAgingDetail(customerId, bucket) {
         html += '</tbody></table></div>';
         if (rows.length === 0) html = '<div class="text-muted">' + SES.escapeHtml(SES.i18n.t('invoice.empty')) + '</div>';
         Swal.fire({ title: '請求明細', html: html, width: 640, ...(SES.swal && typeof SES.swal.themeConfig === 'function' ? SES.swal.themeConfig() : {}) });
-    }).catch(err => SES.toast.error(err.message));
+    }).catch(err => SES.toast.error(SES.errorText(err)));
 }
 
 function exportAging() {
@@ -1273,7 +1273,7 @@ function loadGenerateCustomerOptions() {
         })
         .catch(error => {
             console.error(error);
-            SES.toast.error(error.message || SES.i18n.t('invoice.msg.customerListFetchFailed'));
+            SES.toast.error(SES.errorText(error, SES.i18n.t('invoice.msg.customerListFetchFailed')));
         });
 }
 
@@ -1306,7 +1306,7 @@ function openDigitalInvoiceModal(invoiceId) {
         });
     }).catch(error => {
         console.error(error);
-        SES.toast.error(error.message || SES.i18n.t('invoice.digital.previewFailed', '請求書送付情報の取得に失敗しました。'));
+        SES.toast.error(SES.errorText(error, SES.i18n.t('invoice.digital.previewFailed', '請求書送付情報の取得に失敗しました。')));
     });
 }
 
@@ -1319,7 +1319,7 @@ function dispatchDigitalInvoice(invoiceId) {
         return loadInvoices();
     }).catch(error => {
         console.error(error);
-        SES.toast.error(error.message || SES.i18n.t('invoice.digital.dispatchFailed', '請求書の送付処理に失敗しました。'));
+        SES.toast.error(SES.errorText(error, SES.i18n.t('invoice.digital.dispatchFailed', '請求書の送付処理に失敗しました。')));
     });
 }
 
@@ -1465,7 +1465,7 @@ document.addEventListener('DOMContentLoaded', () => {
         }).then(() => {
             SES.toast.success(SES.i18n.t('common.msg.saveSuccess', '保存しました'));
             loadInvoices();
-        }).catch(error => SES.toast.error(error.message));
+        }).catch(error => SES.toast.error(SES.errorText(error)));
     });
     document.getElementById('btnAddInvoiceItem')?.addEventListener('click', () => {
         if (!invoiceEditId) return;
@@ -1489,7 +1489,7 @@ document.addEventListener('DOMContentLoaded', () => {
             form.querySelector('[name="unit"]').value = '式';
             return reloadInvoiceEdit();
         }).then(() => loadInvoices())
-            .catch(error => SES.toast.error(error.message));
+            .catch(error => SES.toast.error(SES.errorText(error)));
     });
 });
 
@@ -1499,7 +1499,7 @@ function deleteInvoiceItem(itemId) {
         `/api/invoices/${encodeURIComponent(invoiceEditId)}/items/${encodeURIComponent(itemId)}`, 'DELETE')
         .then(() => reloadInvoiceEdit())
         .then(() => loadInvoices())
-        .catch(error => SES.toast.error(error.message));
+        .catch(error => SES.toast.error(SES.errorText(error)));
 }
 
 let invoiceReturnId = null;
@@ -1551,7 +1551,7 @@ function createReturnInvoice(invoiceId, invoiceNo) {
             });
             bootstrap.Modal.getOrCreateInstance(document.getElementById('invoiceReturnModal')).show();
         })
-        .catch(error => SES.toast.error(error.message));
+        .catch(error => SES.toast.error(SES.errorText(error)));
 }
 
 document.addEventListener('DOMContentLoaded', () => {
@@ -1587,6 +1587,6 @@ document.addEventListener('DOMContentLoaded', () => {
             SES.toast.success(SES.i18n.t('invoice.alert.returnSuccess', '返還請求書を発行しました。')
                 + (data.data && data.data.invoiceNo ? ' ' + data.data.invoiceNo : ''));
             loadInvoices();
-        }).catch(error => SES.toast.error(error.message));
+        }).catch(error => SES.toast.error(SES.errorText(error)));
     });
 });

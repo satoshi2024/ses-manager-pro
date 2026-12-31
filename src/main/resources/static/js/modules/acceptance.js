@@ -183,7 +183,7 @@ document.addEventListener('click', async (e) => {
             loadAcceptances(1);
         }).catch(error => {
             console.error(error);
-            SES.toast.error(error.message || SES.i18n.t('acceptance.msg.submitFailed'));
+            SES.toast.error(SES.errorText(error, SES.i18n.t('acceptance.msg.submitFailed')));
         });
     } else if (e.target.closest('.btn-accept')) {
         const btn = e.target.closest('.btn-accept');
@@ -193,7 +193,7 @@ document.addEventListener('click', async (e) => {
             loadAcceptances(1);
         }).catch(error => {
             console.error(error);
-            SES.toast.error(error.message || SES.i18n.t('acceptance.msg.acceptFailed'));
+            SES.toast.error(SES.errorText(error, SES.i18n.t('acceptance.msg.acceptFailed')));
         });
     } else if (e.target.closest('.btn-reject')) {
         const btn = e.target.closest('.btn-reject');
@@ -221,7 +221,7 @@ document.addEventListener('click', async (e) => {
                 loadAcceptances(1);
             }).catch(error => {
                 console.error(error);
-                SES.toast.error(error.message || SES.i18n.t('acceptance.msg.returnFailed'));
+                SES.toast.error(SES.errorText(error, SES.i18n.t('acceptance.msg.returnFailed')));
             });
         });
     } else if (e.target.closest('.btn-resubmit')) {
@@ -232,7 +232,7 @@ document.addEventListener('click', async (e) => {
             loadAcceptances(1);
         }).catch(error => {
             console.error(error);
-            SES.toast.error(error.message || SES.i18n.t('acceptance.msg.resubmitFailed'));
+            SES.toast.error(SES.errorText(error, SES.i18n.t('acceptance.msg.resubmitFailed')));
         });
     } else if (e.target.closest('.btn-cancel-approval')) {
         const btn = e.target.closest('.btn-cancel-approval');
@@ -261,7 +261,7 @@ document.addEventListener('click', async (e) => {
             loadAcceptances(1);
         }).catch(error => {
             console.error(error);
-            SES.toast.error(error.message || SES.i18n.t('acceptance.msg.approvalRequestFailed'));
+            SES.toast.error(SES.errorText(error, SES.i18n.t('acceptance.msg.approvalRequestFailed')));
         });
     } else if (e.target.closest('.btn-doc-upload')) {
         const btn = e.target.closest('.btn-doc-upload');
@@ -275,7 +275,7 @@ document.addEventListener('click', async (e) => {
                 loadAcceptances(1);
             }).catch(error => {
                 console.error(error);
-                SES.toast.error(error.message || SES.i18n.t('error.networkError', '通信エラー'));
+                SES.toast.error(SES.errorText(error, SES.i18n.t('error.networkError', '通信エラー')));
             });
         };
         input.click();

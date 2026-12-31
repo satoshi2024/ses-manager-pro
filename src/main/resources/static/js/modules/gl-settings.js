@@ -1,10 +1,15 @@
 /* 会計設定・会計期間・勘定科目・税区分・ひな形・履歴 */
 $(function () {
     'use strict';
+    const tt = function (key, args) { return SES.i18n.t(key, args || []); };
 
     let entityId = null;
     let periods = [];
     let accounts = [];
+    // 楽観ロック用に画面が持った version（保存で送り返す。#1675）
+    let settingVersion = null;
+    let periodVersion = null;
+    let accountVersion = null;
 
     function syncExemptGuard() {
         const payer = $('#setTaxPayerType').val();
@@ -38,6 +43,7 @@ $(function () {
                 $('#setBookkeepingStart').val(GL.today());
             } else {
                 $('#glNotConfiguredBanner').addClass('d-none');
+                settingVersion = s.version != null ? s.version : null;
                 $('#setEffectiveFrom').val(s.effectiveFrom || '');
                 $('#setBookkeepingStart').val(s.bookkeepingStartDate || '');
                 $('#setTaxPayerType').val(s.taxPayerType || 'TAXABLE');
@@ -56,21 +62,21 @@ $(function () {
         GL.api('/api/general-ledger/settings?legalEntityId=' + entityId).then(function (list) {
             const $b = $('#glSettingHistoryBody').empty();
             if (!list || list.length === 0) {
-                $b.append('<tr><td colspan="6" class="text-center text-muted py-3">ありません</td></tr>');
+                $b.append('<tr><td colspan="6" class="text-center text-muted py-3">' + GL.esc(tt('gl.js.empty')) + '</td></tr>');
                 return;
             }
             list.forEach(function (s) {
                 $b.append('<tr><td>' + GL.esc(s.effectiveFrom) + '</td><td>' + GL.esc(s.bookkeepingStartDate) + '</td>'
                     + '<td>' + GL.esc(s.taxPayerType) + '</td><td>' + GL.esc(s.taxAccountingMethod) + '</td>'
                     + '<td>' + GL.esc(s.taxRoundingMode) + '</td>'
-                    + '<td>' + GL.esc(s.normalBusinessCycleMonths) + 'か月'
-                    + (s.normalBusinessCycleDays ? ' / ' + GL.esc(s.normalBusinessCycleDays) + '日' : '') + '</td></tr>');
+                    + '<td>' + GL.esc(tt('gl.settings.js.cycleMonths', [s.normalBusinessCycleMonths]))
+                    + (s.normalBusinessCycleDays ? ' / ' + GL.esc(tt('gl.settings.js.cycleDays', [s.normalBusinessCycleDays])) : '') + '</td></tr>');
             });
         }).fail(GL.notifyError);
 
         GL.api('/api/general-ledger/meta').then(function (m) {
             if (m && m.defaultFiscalYearStartMonth) {
-                $('#glFiscalHint').text('会社の既定会計年度開始月: ' + m.defaultFiscalYearStartMonth + '月');
+                $('#glFiscalHint').text(tt('gl.settings.js.fiscalHint', [m.defaultFiscalYearStartMonth]));
             }
         });
     }
@@ -80,12 +86,12 @@ $(function () {
             periods = list || [];
             const $b = $('#glPeriodBody').empty();
             if (periods.length === 0) {
-                $b.append('<tr><td colspan="7" class="text-center text-muted py-3">ありません</td></tr>');
+                $b.append('<tr><td colspan="7" class="text-center text-muted py-3">' + GL.esc(tt('gl.js.empty')) + '</td></tr>');
                 return;
             }
             periods.forEach(function (p) {
                 const editBtn = p.status === 'FINALIZED' ? ''
-                    : '<button type="button" class="btn btn-sm btn-outline-primary btn-edit-period" data-id="' + p.id + '">編集</button>';
+                    : '<button type="button" class="btn btn-sm btn-outline-primary btn-edit-period" data-id="' + p.id + '">' + GL.esc(tt('common.edit')) + '</button>';
                 $b.append('<tr><td>' + GL.esc(p.periodNumber) + '</td><td>' + GL.esc(p.name) + '</td>'
                     + '<td>' + GL.esc(p.startDate) + '</td><td>' + GL.esc(p.endDate) + '</td>'
                     + '<td><span class="badge bg-secondary">' + GL.esc(p.status) + '</span></td>'
@@ -99,23 +105,23 @@ $(function () {
             accounts = list || [];
             const $b = $('#glAccountBody').empty();
             if (accounts.length === 0) {
-                $b.append('<tr><td colspan="9" class="text-center text-muted py-3">ありません（「初期科目を投入」から作成できます）</td></tr>');
+                $b.append('<tr><td colspan="9" class="text-center text-muted py-3">' + GL.esc(tt('gl.settings.js.accountsEmpty')) + '</td></tr>');
                 return;
             }
             accounts.forEach(function (a) {
                 const etaxBadge = a.hasEtaxCode
                     ? '<span class="badge bg-success">' + GL.esc(a.etaxAccountCode) + '</span>'
-                    : '<span class="badge bg-light text-muted">未設定</span>';
+                    : '<span class="badge bg-light text-muted">' + GL.esc(tt('gl.settings.js.notSet')) + '</span>';
                 const usedBadge = a.usedInPostedEntry
-                    ? '<span class="badge bg-info text-dark">使用中</span>'
+                    ? '<span class="badge bg-info text-dark">' + GL.esc(tt('gl.settings.js.inUse')) + '</span>'
                     : '<span class="text-muted small">—</span>';
                 const delBtn = a.usedInPostedEntry ? ''
-                    : ' <button type="button" class="btn btn-sm btn-outline-danger btn-del-acct" data-id="' + a.id + '">削除</button>';
+                    : ' <button type="button" class="btn btn-sm btn-outline-danger btn-del-acct" data-id="' + a.id + '">' + GL.esc(tt('common.delete')) + '</button>';
                 $b.append('<tr><td><code>' + GL.esc(a.code) + '</code></td><td>' + GL.esc(a.name) + '</td>'
                     + '<td>' + GL.esc(a.category) + '</td><td>' + GL.esc(a.displaySection) + '</td>'
                     + '<td>' + GL.esc(a.normalBalance) + '</td><td>' + GL.esc(a.subledgerType) + '</td>'
                     + '<td>' + etaxBadge + '</td><td>' + usedBadge + '</td>'
-                    + '<td><button type="button" class="btn btn-sm btn-outline-primary btn-edit-acct" data-id="' + a.id + '">編集</button>' + delBtn + '</td></tr>');
+                    + '<td><button type="button" class="btn btn-sm btn-outline-primary btn-edit-acct" data-id="' + a.id + '">' + GL.esc(tt('common.edit')) + '</button>' + delBtn + '</td></tr>');
             });
         }).fail(GL.notifyError);
     }
@@ -125,7 +131,7 @@ $(function () {
         GL.api('/api/general-ledger/tax-codes?asOf=' + encodeURIComponent(asOf)).then(function (list) {
             const $b = $('#glTaxBody').empty();
             if (!list || list.length === 0) {
-                $b.append('<tr><td colspan="7" class="text-center text-muted py-3">ありません</td></tr>');
+                $b.append('<tr><td colspan="7" class="text-center text-muted py-3">' + GL.esc(tt('gl.js.empty')) + '</td></tr>');
                 return;
             }
             list.forEach(function (t) {
@@ -133,9 +139,9 @@ $(function () {
                 const natPct = (Number(t.nationalRate) * 100).toFixed(2) + '%';
                 const locPct = (Number(t.localRate) * 100).toFixed(2) + '%';
                 const dedPct = (Number(t.deductibleRatio) * 100).toFixed(0) + '%';
-                const periodStr = GL.esc(t.effectiveFrom) + ' 〜 ' + GL.esc(t.effectiveTo || '無期限');
+                const periodStr = GL.esc(t.effectiveFrom) + ' 〜 ' + GL.esc(t.effectiveTo || tt('gl.settings.js.noExpiry'));
                 const nextStr = t.nextChangeDate
-                    ? GL.esc(t.nextChangeDate) + ' (' + (Number(t.nextTaxRate) * 100).toFixed(0) + '% / 控除' + (Number(t.nextDeductibleRatio) * 100).toFixed(0) + '%)'
+                    ? GL.esc(t.nextChangeDate) + ' (' + (Number(t.nextTaxRate) * 100).toFixed(0) + '% / ' + tt('gl.settings.js.deduction', [(Number(t.nextDeductibleRatio) * 100).toFixed(0)]) + ')'
                     : '—';
                 $b.append('<tr><td><code>' + GL.esc(t.code) + '</code></td><td>' + GL.esc(t.name) + '</td>'
                     + '<td>' + ratePct + '</td><td class="small">' + natPct + ' / ' + locPct + '</td>'
@@ -148,16 +154,16 @@ $(function () {
         GL.api('/api/general-ledger/templates').then(function (list) {
             const $b = $('#glTemplateBody').empty();
             if (!list || list.length === 0) {
-                $b.append('<tr><td colspan="5" class="text-center text-muted py-3">ありません</td></tr>');
+                $b.append('<tr><td colspan="5" class="text-center text-muted py-3">' + GL.esc(tt('gl.js.empty')) + '</td></tr>');
                 return;
             }
             list.forEach(function (t) {
                 const linesDesc = (t.lines || []).map(function (l) {
-                    return GL.esc(l.side === 'DEBIT' ? '借' : '貸') + ':' + GL.esc(l.accountCode) + ' ' + GL.esc(l.description || '');
+                    return GL.esc(l.side === 'DEBIT' ? tt('gl.settings.js.debitShort') : tt('gl.settings.js.creditShort')) + ':' + GL.esc(l.accountCode) + ' ' + GL.esc(l.description || '');
                 }).join(' / ');
                 $b.append('<tr><td><code>' + GL.esc(t.templateCode) + '</code></td><td>' + GL.esc(t.name) + '</td>'
                     + '<td>' + GL.esc(t.defaultSummary) + '</td>'
-                    + '<td>' + (t.recurringMonthly === 1 ? '毎月' + GL.esc(t.recurringDay || '') + '日' : '—') + '</td>'
+                    + '<td>' + (t.recurringMonthly === 1 ? GL.esc(tt('gl.settings.js.monthlyDay', [t.recurringDay || ''])) : '—') + '</td>'
                     + '<td class="small">' + linesDesc + '</td></tr>');
             });
         }).fail(GL.notifyError);
@@ -234,7 +240,7 @@ $(function () {
         GL.api(url).then(function (list) {
             const $b = $('#glHistoryBody').empty();
             if (!list || list.length === 0) {
-                $b.append('<tr><td colspan="6" class="text-center text-muted py-3">ありません</td></tr>');
+                $b.append('<tr><td colspan="6" class="text-center text-muted py-3">' + GL.esc(tt('gl.js.empty')) + '</td></tr>');
                 return;
             }
             list.forEach(function (h) {
@@ -270,10 +276,11 @@ $(function () {
                 depreciationPostingFrequency: $('#setDeprFreq').val() || 'YEAR_END',
                 outsourcingDisplaySection: $('#setOutsourcingSec').val() || 'COST_OF_SALES',
                 smallAmountExceptionEnabled: $('#setSmallAmountEnabled').is(':checked') ? 1 : 0,
-                reason: $('#setReason').val() || null
+                reason: $('#setReason').val() || null,
+                version: settingVersion
             }
         }).then(function () {
-            GL.notifyOk('会計設定を保存しました');
+            GL.notifyOk(tt('gl.settings.js.settingSaved'));
             loadSettings();
             loadHistory();
         }).fail(GL.notifyError);
@@ -282,6 +289,7 @@ $(function () {
     $('#btnNewPeriod').on('click', function () {
         if (!entityId) { GL.notifyWarn(SES.i18n.t('error.gl.validation.legalEntityRequired', '法人を指定してください。')); return; }
         $('#perId').val('');
+        periodVersion = null;
         $('#perNumber').val(periods.length + 1);
         $('#perName').val('第' + (periods.length + 1) + '期');
         $('#perStart').val('');
@@ -295,6 +303,7 @@ $(function () {
         const p = periods.find(function (x) { return x.id === id; });
         if (!p) return;
         $('#perId').val(p.id);
+        periodVersion = p.version != null ? p.version : null;
         $('#perNumber').val(p.periodNumber);
         $('#perName').val(p.name);
         $('#perStart').val(p.startDate);
@@ -311,14 +320,15 @@ $(function () {
             name: $('#perName').val(),
             startDate: $('#perStart').val(),
             endDate: $('#perEnd').val(),
-            reason: $('#perReason').val() || null
+            reason: $('#perReason').val() || null,
+            version: periodVersion
         };
         GL.api(id ? '/api/general-ledger/periods/' + id : '/api/general-ledger/periods', {
             method: id ? 'PUT' : 'POST',
             json: body
         }).then(function () {
             bootstrap.Modal.getInstance(document.getElementById('glPeriodModal')).hide();
-            GL.notifyOk('会計期間を保存しました');
+            GL.notifyOk(tt('gl.settings.js.periodSaved'));
             loadPeriods();
             loadHistory();
         }).fail(GL.notifyError);
@@ -328,7 +338,7 @@ $(function () {
         if (!entityId) { GL.notifyWarn(SES.i18n.t('error.gl.validation.legalEntityRequired', '法人を指定してください。')); return; }
         GL.api('/api/general-ledger/accounts/initialize-defaults?legalEntityId=' + entityId, { method: 'POST' })
             .then(function (res) {
-                GL.notifyOk('初期科目を ' + res.inserted + ' 件投入しました');
+                GL.notifyOk(tt('gl.settings.js.initialAccountsInserted', [res.inserted]));
                 loadAccounts();
                 loadHistory();
             }).fail(GL.notifyError);
@@ -336,6 +346,7 @@ $(function () {
 
     $('#btnNewAccount').on('click', function () {
         $('#acctId').val('');
+        accountVersion = null;
         $('#acctCode,#acctName,#acctKana,#acctDefaultTax,#acctEtax,#acctDetailType,#acctValidTo,#acctReason').val('');
         $('#acctValidFrom').val('2000-01-01');
         $('#acctCategory,#acctNormal').prop('disabled', false);
@@ -348,6 +359,7 @@ $(function () {
         const a = accounts.find(function (x) { return x.id === id; });
         if (!a) return;
         $('#acctId').val(a.id);
+        accountVersion = a.version != null ? a.version : null;
         $('#acctCode').val(a.code).prop('disabled', a.usedInPostedEntry);
         $('#acctName').val(a.name);
         $('#acctKana').val(a.nameKana || '');
@@ -380,14 +392,15 @@ $(function () {
             detailStatementType: $('#acctDetailType').val() || null,
             validFrom: $('#acctValidFrom').val() || '2000-01-01',
             validTo: $('#acctValidTo').val() || null,
-            reason: $('#acctReason').val() || null
+            reason: $('#acctReason').val() || null,
+            version: accountVersion
         };
         GL.api(id ? '/api/general-ledger/accounts/' + id : '/api/general-ledger/accounts', {
             method: id ? 'PUT' : 'POST',
             json: body
         }).then(function () {
             bootstrap.Modal.getInstance(document.getElementById('glAccountModal')).hide();
-            GL.notifyOk('勘定科目を保存しました');
+            GL.notifyOk(tt('gl.settings.js.accountSaved'));
             loadAccounts();
             loadHistory();
         }).fail(GL.notifyError);
@@ -396,15 +409,15 @@ $(function () {
     $(document).on('click', '.btn-del-acct', function () {
         const id = Number($(this).data('id'));
         Swal.fire({
-            title: '勘定科目を削除しますか？',
+            title: tt('gl.settings.js.deleteAccountTitle'),
             icon: 'warning',
             showCancelButton: true,
-            confirmButtonText: '削除',
-            cancelButtonText: 'キャンセル'
+            confirmButtonText: tt('common.delete'),
+            cancelButtonText: tt('common.cancel')
         }).then(function (r) {
             if (!r.isConfirmed) return;
             GL.api('/api/general-ledger/accounts/' + id, { method: 'DELETE' }).then(function () {
-                GL.notifyOk('削除しました');
+                GL.notifyOk(tt('common.deleted'));
                 loadAccounts();
                 loadHistory();
             }).fail(GL.notifyError);
@@ -420,9 +433,9 @@ $(function () {
             const created = Number((res && res.created) || 0);
             const pending = Number((res && res.pending) || 0);
             if (pending > 0) {
-                GL.notifyWarn('下書きを ' + created + ' 件作成しました（止まった項目が ' + pending + ' 件あります。仕訳・下書き画面の「止まった一覧」を確認してください）');
+                GL.notifyWarn(tt('gl.settings.js.draftsCreatedPending', [created, pending]));
             } else {
-                GL.notifyOk('下書きを ' + created + ' 件作成しました');
+                GL.notifyOk(tt('gl.settings.js.draftsCreated', [created]));
             }
         }).fail(GL.notifyError);
     });

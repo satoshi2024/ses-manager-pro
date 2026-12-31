@@ -32,19 +32,23 @@ public final class GlFoundationDtos {
         @NotBlank(message = "error.gl.validation.taxPayerTypeRequired")
         private String taxPayerType;
         private String taxCalculationMethod = "GENERAL";
-        private Integer smallAmountExceptionEnabled = 1;
-        private String depreciationPostingFrequency = "YEAR_END";
-        private String outsourcingDisplaySection = "COST_OF_SALES";
+        // 既定値をDTOに持たせると「未送信」と「明示送信」が区別できず、編集で既存値が
+        // 既定値へ戻る（#1675）。null=未送信として、更新時は既存値を保持し新規時だけ既定値を入れる。
+        private Integer smallAmountExceptionEnabled;
+        private String depreciationPostingFrequency;
+        private String outsourcingDisplaySection;
         @NotBlank(message = "error.gl.validation.taxRoundingModeRequired")
         private String taxRoundingMode;
         @Min(value = 1, message = "error.gl.validation.cycleMonthsRange")
         @Max(value = 2, message = "error.gl.validation.cycleMonthsRange")
-        private Integer normalBusinessCycleMonths = 2;
+        private Integer normalBusinessCycleMonths;
         @Min(value = 1, message = "error.gl.validation.cycleDaysRange")
         @Max(value = 60, message = "error.gl.validation.cycleDaysRange")
         private Integer normalBusinessCycleDays;
         @Size(max = 500, message = "error.gl.validation.reasonTooLong")
         private String reason;
+        /** 画面が持った version。送られたときだけ照合し、違えば409（未送信は互換）。 */
+        private Integer version;
     }
 
     @Data
@@ -63,6 +67,8 @@ public final class GlFoundationDtos {
         private LocalDate endDate;
         @Size(max = 500, message = "error.gl.validation.reasonTooLong")
         private String reason;
+        /** 画面が持った version。送られたときだけ照合し、違えば409（未送信は互換）。 */
+        private Integer version;
     }
 
     @Data
@@ -83,8 +89,8 @@ public final class GlFoundationDtos {
         private String displaySection;
         @NotBlank(message = "error.gl.validation.normalBalanceRequired")
         private String normalBalance;
-        @NotBlank(message = "error.gl.validation.subledgerTypeRequired")
-        private String subledgerType = "NONE";
+        // 未送信（null/空）は更新時に既存値を保持し、新規時だけ NONE を入れる（#1675）
+        private String subledgerType;
         @Size(max = 40, message = "error.gl.validation.codeTooLong")
         private String defaultTaxCode;
         @Size(max = 20, message = "error.gl.validation.codeTooLong")
@@ -93,10 +99,13 @@ public final class GlFoundationDtos {
         private String detailStatementType;
         private LocalDate validFrom;
         private LocalDate validTo;
-        private Integer sortOrder = 0;
-        private Integer enabled = 1;
+        // 編集画面に欄が無い項目。未送信（null）は既存値を保持し、明示送信（0含む）だけを反映する（#1675）
+        private Integer sortOrder;
+        private Integer enabled;
         @Size(max = 500, message = "error.gl.validation.reasonTooLong")
         private String reason;
+        /** 画面が持った version。送られたときだけ照合し、違えば409（未送信は互換）。 */
+        private Integer version;
     }
 
     @Data
@@ -119,6 +128,7 @@ public final class GlFoundationDtos {
         private Integer enabled;
         private boolean usedInPostedEntry;
         private boolean hasEtaxCode;
+        private Integer version;
     }
 
     @Data

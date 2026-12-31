@@ -1,12 +1,15 @@
 /* 帳簿（仕訳帳・総勘定元帳・補助簿・試算表）・CSV/PDF・照合点検 */
 $(function () {
     'use strict';
+    const t = function (key, args) { return SES.i18n.t(key, args || []); };
 
     let entityId = null;
     let accounts = [];
     let currentBook = 'journal';
     let journalPage = 1;
     let queryTaxCode = null;
+    let initialFrom = null;
+    let initialTo = null;
     const JOURNAL_PAGE_SIZE = 50;
 
     function filterParams() {
@@ -42,7 +45,7 @@ $(function () {
     function loadAccounts() {
         return GL.api('/api/general-ledger/accounts?legalEntityId=' + entityId + '&includeDisabled=true').then(function (list) {
             accounts = list || [];
-            const $sel = $('#bkAccount').empty().append('<option value="">すべて</option>');
+            const $sel = $('#bkAccount').empty().append('<option value="">' + GL.esc(t('common.all')) + '</option>');
             accounts.forEach(function (a) {
                 $sel.append('<option value="' + a.id + '">' + GL.esc(a.code + ' ' + a.name) + '</option>');
             });
@@ -55,19 +58,19 @@ $(function () {
             .then(function (d) {
                 const $b = $('#glDiagBanner').removeClass('alert-secondary alert-success alert-danger');
                 const parts = [];
-                parts.push('仕訳帳=試算表: ' + (d.journalTrialBalanceMatch ? 'OK' : '不一致'));
-                parts.push('補助簿=元帳(売掛金): ' + (d.subledgerGlMatch ? 'OK' : '不一致'));
-                parts.push('業務売掛=会計売掛: ' + (d.businessArMatch
+                parts.push(t('gl.books.js.diagJournalTb') + ': ' + (d.journalTrialBalanceMatch ? 'OK' : t('gl.js.mismatch')));
+                parts.push(t('gl.books.js.diagSubledger') + ': ' + (d.subledgerGlMatch ? 'OK' : t('gl.js.mismatch')));
+                parts.push(t('gl.books.js.diagBusinessAr') + ': ' + (d.businessArMatch
                     ? 'OK'
-                    : ('差額あり（業務 ¥' + GL.yen(d.businessArTotal) + ' / 会計 ¥' + GL.yen(d.glArBalance)
-                        + ' / 請求書差異 ' + (d.arMismatches || []).length + '件）')));
-                let html = '<strong>照合の点検 (' + GL.esc(d.dateTo) + '):</strong> ' + parts.join(' / ');
+                    : t('gl.books.js.diagArDiff', [GL.yen(d.businessArTotal), GL.yen(d.glArBalance),
+                        (d.arMismatches || []).length])));
+                let html = '<strong>' + GL.esc(t('gl.books.js.diagTitle', [d.dateTo])) + '</strong> ' + parts.join(' / ');
                 if (d.arMismatches && d.arMismatches.length > 0) {
                     html += '<div class="mt-1">' + d.arMismatches.map(function (m) {
                         const invText = GL.esc(m.invoiceNo);
                         const link = GL.canOpenMenu('invoice')
                             ? '<a href="/invoice?highlight=' + m.invoiceId + '">' + invText + '</a>' : invText;
-                        return link + ' (業務 ' + GL.yen(m.businessBalance) + ' / 会計 ' + GL.yen(m.glBalance) + ')';
+                        return link + ' ' + GL.esc(t('gl.books.js.diagArItem', [GL.yen(m.businessBalance), GL.yen(m.glBalance)]));
                     }).join(', ') + '</div>';
                 }
                 $b.addClass(d.allOk ? 'alert-success' : 'alert-danger').html(html);
@@ -82,7 +85,7 @@ $(function () {
             const $b = $('#bkJournalBody').empty();
             const list = (page && page.items) ? page.items : [];
             if (list.length === 0) {
-                $b.append('<tr><td colspan="7" class="text-center text-muted py-3">ありません</td></tr>');
+                $b.append('<tr><td colspan="7" class="text-center text-muted py-3">' + GL.esc(t('gl.js.empty')) + '</td></tr>');
                 $('#bkJournalPager').empty();
                 return;
             }
@@ -91,9 +94,9 @@ $(function () {
                     .map(function (l) { return GL.esc(l.accountCode + ' ' + l.accountName + ' ' + GL.yen(l.amount)); }).join('<br>');
                 const credits = (e.lines || []).filter(function (l) { return l.side === 'CREDIT'; })
                     .map(function (l) { return GL.esc(l.accountCode + ' ' + l.accountName + ' ' + GL.yen(l.amount)); }).join('<br>');
-                $b.append('<tr><td>' + GL.esc(e.entryNumber) + '</td><td>' + GL.esc(e.transactionDate) + '</td>'
+                $b.append('<tr><td>' + GL.entryLink(e.id, e.entryNumber, e.legalEntityId || entityId) + '</td><td>' + GL.esc(e.transactionDate) + '</td>'
                     + '<td>' + GL.esc(e.entryType) + '</td><td class="small">' + debits + '</td>'
-                    + '<td class="small">' + credits + '</td><td>' + GL.esc(e.summary) + '</td>'
+                    + '<td class="small">' + credits + '</td><td>' + GL.esc(e.summary) + GL.sourceLink(e.sourceType, e.sourceId) + '</td>'
                     + '<td>' + GL.entryBadges(e) + '</td></tr>');
             });
             const total = Number(page.total || 0);
@@ -103,10 +106,10 @@ $(function () {
             const start = (cur - 1) * sz + 1;
             const end = Math.min(total, cur * sz);
             $('#bkJournalPager').html(
-                '<span class="small text-muted">' + start + '〜' + end + ' / ' + total + '件</span>'
+                '<span class="small text-muted">' + GL.esc(t('gl.js.pager', [start, end, total])) + '</span>'
                 + '<div class="btn-group btn-group-sm">'
-                + '<button type="button" class="btn btn-outline-secondary" id="bkJournalPrev"' + (cur <= 1 ? ' disabled' : '') + '>前へ</button>'
-                + '<button type="button" class="btn btn-outline-secondary" id="bkJournalNext"' + (cur >= totalPages ? ' disabled' : '') + '>次へ</button>'
+                + '<button type="button" class="btn btn-outline-secondary" id="bkJournalPrev"' + (cur <= 1 ? ' disabled' : '') + '>' + GL.esc(t('gl.js.prev')) + '</button>'
+                + '<button type="button" class="btn btn-outline-secondary" id="bkJournalNext"' + (cur >= totalPages ? ' disabled' : '') + '>' + GL.esc(t('gl.js.next')) + '</button>'
                 + '</div>'
             );
         }).fail(GL.notifyError);
@@ -116,24 +119,23 @@ $(function () {
         const acctId = $('#bkAccount').val();
         const $b = $('#bkLedgerBody').empty();
         if (!acctId) {
-            $('#bkLedgerTitle').text('上の検索条件で科目を選択してください');
-            $b.append('<tr><td colspan="7" class="text-center text-muted py-3">科目を選択してください</td></tr>');
+            $('#bkLedgerTitle').text(t('gl.books.js.selectAccountTitle'));
+            $b.append('<tr><td colspan="7" class="text-center text-muted py-3">' + GL.esc(t('gl.books.js.selectAccount')) + '</td></tr>');
             return;
         }
         const p = filterParams();
         GL.api('/api/general-ledger/books/general-ledger?' + p.toString()).then(function (gl) {
-            $('#bkLedgerTitle').text(gl.accountCode + ' ' + gl.accountName + '（前期繰越: ' + GL.yen(gl.openingBalance) + '）');
-            $b.append('<tr class="table-light"><td></td><td></td><td>前期繰越</td><td></td><td></td><td></td><td class="text-end">' + GL.yen(gl.openingBalance) + '</td></tr>');
+            $('#bkLedgerTitle').text(t('gl.books.js.ledgerTitle', [gl.accountCode + ' ' + gl.accountName, GL.yen(gl.openingBalance)]));
+            $b.append('<tr class="table-light"><td></td><td></td><td>' + GL.esc(t('gl.books.js.openingCarry')) + '</td><td></td><td></td><td></td><td class="text-end">' + GL.yen(gl.openingBalance) + '</td></tr>');
             (gl.rows || []).forEach(function (r) {
-                const srcLink = (r.sourceType === 'INVOICE' && r.sourceId && GL.canOpenMenu('invoice'))
-                    ? ' <a href="/invoice?highlight=' + r.sourceId + '" class="small">[請求書]</a>' : '';
-                $b.append('<tr><td>' + GL.esc(r.transactionDate) + '</td><td>' + GL.esc(r.entryNumber) + '</td>'
+                const srcLink = GL.sourceLink(r.sourceType, r.sourceId);
+                $b.append('<tr><td>' + GL.esc(r.transactionDate) + '</td><td>' + GL.entryLink(r.entryId, r.entryNumber, entityId) + '</td>'
                     + '<td>' + GL.esc(r.counterpartAccount) + '</td><td>' + GL.esc(r.summary) + srcLink + '</td>'
                     + '<td class="text-end">' + (Number(r.debit) ? GL.yen(r.debit) : '') + '</td>'
                     + '<td class="text-end">' + (Number(r.credit) ? GL.yen(r.credit) : '') + '</td>'
                     + '<td class="text-end">' + GL.yen(r.balance) + '</td></tr>');
             });
-            $b.append('<tr class="table-secondary fw-bold"><td colspan="4">合計</td>'
+            $b.append('<tr class="table-secondary fw-bold"><td colspan="4">' + GL.esc(t('gl.js.total')) + '</td>'
                 + '<td class="text-end">' + GL.yen(gl.totalDebit) + '</td>'
                 + '<td class="text-end">' + GL.yen(gl.totalCredit) + '</td>'
                 + '<td class="text-end">' + GL.yen(gl.closingBalance) + '</td></tr>');
@@ -144,21 +146,21 @@ $(function () {
         const p = filterParams();
         p.set('kind', $('#bkSubledgerKind').val());
         GL.api('/api/general-ledger/books/subledger?' + p.toString()).then(function (sub) {
-            $('#bkSubledgerTotal').text('期末残高合計: ' + GL.yen(sub.closingBalance));
+            $('#bkSubledgerTotal').text(t('gl.books.js.subledgerTotal', [GL.yen(sub.closingBalance)]));
             const $c = $('#bkSubledgerContainer').empty();
             if (!sub.groups || sub.groups.length === 0) {
-                $c.append('<div class="card"><div class="card-body text-center text-muted py-3">ありません</div></div>');
+                $c.append('<div class="card"><div class="card-body text-center text-muted py-3">' + GL.esc(t('gl.js.empty')) + '</div></div>');
                 return;
             }
             sub.groups.forEach(function (g) {
                 let html = '<div class="card mb-2"><div class="card-header py-1 small fw-bold d-flex justify-content-between">'
                     + '<span>' + GL.esc(g.accountCode + ' ' + g.accountName + ' / ' + g.partnerName) + '</span>'
-                    + '<span>期首 ' + GL.yen(g.openingBalance) + ' → 期末 ' + GL.yen(g.closingBalance) + '</span></div>'
+                    + '<span>' + GL.esc(t('gl.books.js.subledgerGroup', [GL.yen(g.openingBalance), GL.yen(g.closingBalance)])) + '</span></div>'
                     + '<div class="card-body table-responsive p-0"><table class="table table-sm mb-0">'
-                    + '<thead><tr><th>取引日</th><th>番号</th><th>摘要</th><th class="text-end">借方</th><th class="text-end">貸方</th><th class="text-end">残高</th></tr></thead><tbody>';
+                    + '<thead><tr><th>' + GL.esc(t('gl.books.js.colDate')) + '</th><th>' + GL.esc(t('gl.books.js.colNumber')) + '</th><th>' + GL.esc(t('gl.books.js.colSummary')) + '</th><th class="text-end">' + GL.esc(t('gl.books.js.colDebit')) + '</th><th class="text-end">' + GL.esc(t('gl.books.js.colCredit')) + '</th><th class="text-end">' + GL.esc(t('gl.books.js.colBalance')) + '</th></tr></thead><tbody>';
                 (g.rows || []).forEach(function (r) {
-                    html += '<tr><td>' + GL.esc(r.transactionDate) + '</td><td>' + GL.esc(r.entryNumber) + '</td>'
-                        + '<td>' + GL.esc(r.summary) + (r.description ? ' / ' + GL.esc(r.description) : '') + '</td>'
+                    html += '<tr><td>' + GL.esc(r.transactionDate) + '</td><td>' + GL.entryLink(r.entryId, r.entryNumber, entityId) + '</td>'
+                        + '<td>' + GL.esc(r.summary) + (r.description ? ' / ' + GL.esc(r.description) : '') + GL.sourceLink(r.sourceType, r.sourceId) + '</td>'
                         + '<td class="text-end">' + (Number(r.debit) ? GL.yen(r.debit) : '') + '</td>'
                         + '<td class="text-end">' + (Number(r.credit) ? GL.yen(r.credit) : '') + '</td>'
                         + '<td class="text-end">' + GL.yen(r.balance) + '</td></tr>';
@@ -174,11 +176,11 @@ $(function () {
         GL.api('/api/general-ledger/books/trial-balance?' + p.toString()).then(function (tb) {
             const $b = $('#bkTbBody').empty();
             if (!tb.rows || tb.rows.length === 0) {
-                $b.append('<tr><td colspan="8" class="text-center text-muted py-3">ありません</td></tr>');
+                $b.append('<tr><td colspan="8" class="text-center text-muted py-3">' + GL.esc(t('gl.js.empty')) + '</td></tr>');
                 return;
             }
             if (tb.provisionalOpening) {
-                $b.append('<tr class="table-warning"><td colspan="8" class="small">前期が未確定のため、期首残高は<strong>「仮」</strong>表示です。前期確定後に自動で確定残高へ置き換わります。</td></tr>');
+                $b.append('<tr class="table-warning"><td colspan="8" class="small">' + GL.esc(t('gl.books.js.provisionalOpening')) + '</td></tr>');
             }
             tb.rows.forEach(function (r) {
                 $b.append('<tr><td><code>' + GL.esc(r.accountCode) + '</code></td>'
@@ -190,7 +192,7 @@ $(function () {
                     + '<td class="text-end">' + GL.yen(r.closingDebit) + '</td>'
                     + '<td class="text-end">' + GL.yen(r.closingCredit) + '</td></tr>');
             });
-            $b.append('<tr class="table-secondary fw-bold"><td colspan="2">合計</td>'
+            $b.append('<tr class="table-secondary fw-bold"><td colspan="2">' + GL.esc(t('gl.js.total')) + '</td>'
                 + '<td class="text-end">' + GL.yen(tb.sumOpeningDebit) + '</td>'
                 + '<td class="text-end">' + GL.yen(tb.sumOpeningCredit) + '</td>'
                 + '<td class="text-end">' + GL.yen(tb.sumPeriodDebit) + '</td>'
@@ -225,6 +227,9 @@ $(function () {
     $('#bkReset').on('click', function () {
         journalPage = 1;
         queryTaxCode = null;
+        // 開始日・終了日も開いた時の値へ戻す（#1666。残すと前の範囲のまま検索してしまう）
+        $('#bkFrom').val(initialFrom || (GL.currentMonth() + '-01'));
+        $('#bkTo').val(initialTo || GL.today());
         $('#bkMinAmt,#bkMaxAmt,#bkPartner,#bkSummary,#bkAccount,#bkEntryNo,#bkEnteredFrom,#bkEnteredTo').val('');
         $('#bkIncludeClosing').prop('checked', true);
         $('#bkLateOnly').prop('checked', false);
@@ -239,8 +244,10 @@ $(function () {
     if (query.get('legalEntityId')) {
         window.sessionStorage.setItem('gl_legal_entity_id', query.get('legalEntityId'));
     }
-    $('#bkFrom').val(query.get('dateFrom') || (GL.currentMonth() + '-01'));
-    $('#bkTo').val(query.get('dateTo') || GL.today());
+    initialFrom = query.get('dateFrom') || (GL.currentMonth() + '-01');
+    initialTo = query.get('dateTo') || GL.today();
+    $('#bkFrom').val(initialFrom);
+    $('#bkTo').val(initialTo);
     function applyQueryAccount() {
         if (query.get('accountId')) {
             $('#bkAccount').val(query.get('accountId'));

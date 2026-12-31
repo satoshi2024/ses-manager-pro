@@ -157,6 +157,76 @@ class GeneralLedgerH2IntegrationTest {
         assertThat(posted.getLines().get(0).getAccountName()).isEqualTo("普通預金");
     }
 
+    /** #1675: 編集で表示順・有効/無効等の未送信項目を既定値へ戻さない。明示送信だけを反映する。 */
+    @Test
+    void issue1675_科目編集で表示順と無効状態が保持され明示送信だけ反映される() {
+        foundationService.saveSetting(settingReq(ENTITY_A, "TAXABLE", "EXCLUSIVE"));
+        foundationService.initializeDefaultAccounts(ENTITY_A);
+        AccountView meeting = accountsByCode(ENTITY_A).get("6210");
+        assertThat(meeting.getSortOrder()).isEqualTo(6210);
+
+        // 編集画面と同じく表示順・有効/無効を送らず名称だけ変える
+        AccountSaveRequest rename = toSaveReq(meeting, meeting.getCategory(), "会議費（改）");
+        rename.setEnabled(null);
+        rename.setSortOrder(null);
+        rename.setSubledgerType(null);
+        rename.setValidFrom(null);
+        rename.setVersion(meeting.getVersion());
+        AccountView renamed = foundationService.updateAccount(meeting.getId(), rename);
+        assertThat(renamed.getSortOrder()).isEqualTo(6210);
+        assertThat(renamed.getEnabled()).isEqualTo(1);
+        assertThat(renamed.getSubledgerType()).isEqualTo(meeting.getSubledgerType());
+        assertThat(renamed.getValidFrom()).isEqualTo(meeting.getValidFrom());
+
+        // 明示送信（表示順0・無効0）は反映され、その後の未送信編集でも保持される
+        AccountSaveRequest explicit = toSaveReq(renamed, renamed.getCategory(), renamed.getName());
+        explicit.setSortOrder(0);
+        explicit.setEnabled(0);
+        AccountView disabled = foundationService.updateAccount(meeting.getId(), explicit);
+        assertThat(disabled.getSortOrder()).isEqualTo(0);
+        assertThat(disabled.getEnabled()).isEqualTo(0);
+        AccountSaveRequest renameAgain = toSaveReq(disabled, disabled.getCategory(), "会議費（再）");
+        renameAgain.setEnabled(null);
+        renameAgain.setSortOrder(null);
+        AccountView kept = foundationService.updateAccount(meeting.getId(), renameAgain);
+        assertThat(kept.getSortOrder()).isEqualTo(0);
+        assertThat(kept.getEnabled()).isEqualTo(0);
+
+        // 古い version での更新は409
+        AccountSaveRequest stale = toSaveReq(kept, kept.getCategory(), "会議費（古）");
+        stale.setVersion(kept.getVersion() - 1);
+        assertThatThrownBy(() -> foundationService.updateAccount(meeting.getId(), stale))
+                .isInstanceOf(BusinessException.class);
+
+        // 新規科目の表示順未送信はコード数値が既定になり先頭へ出ない
+        AccountSaveRequest create = new AccountSaveRequest();
+        create.setLegalEntityId(ENTITY_A);
+        create.setCode("6290");
+        create.setName("雑費（追加）");
+        create.setCategory("EXPENSE");
+        create.setDisplaySection("SGA");
+        create.setNormalBalance("DEBIT");
+        AccountView created = foundationService.createAccount(create);
+        assertThat(created.getSortOrder()).isEqualTo(6290);
+        assertThat(created.getEnabled()).isEqualTo(1);
+        assertThat(created.getSubledgerType()).isEqualTo("NONE");
+
+        // 会計設定も未送信の任意項目は既存値を保持する
+        SettingSaveRequest setting = settingReq(ENTITY_A, "TAXABLE", "EXCLUSIVE");
+        setting.setSmallAmountExceptionEnabled(0);
+        setting.setDepreciationPostingFrequency("MONTHLY");
+        setting.setOutsourcingDisplaySection("SGA");
+        setting.setNormalBusinessCycleMonths(1);
+        foundationService.saveSetting(setting);
+        SettingSaveRequest partial = settingReq(ENTITY_A, "TAXABLE", "EXCLUSIVE");
+        partial.setNormalBusinessCycleMonths(null);
+        var saved = foundationService.saveSetting(partial);
+        assertThat(saved.getSmallAmountExceptionEnabled()).isEqualTo(0);
+        assertThat(saved.getDepreciationPostingFrequency()).isEqualTo("MONTHLY");
+        assertThat(saved.getOutsourcingDisplaySection()).isEqualTo("SGA");
+        assertThat(saved.getNormalBusinessCycleMonths()).isEqualTo(1);
+    }
+
     @Test
     void ac02_権限チェックで営業HR要員は拒否されglViewerは閲覧専用になる() {
         assertThat(ActionPermissionResolver.resolve("GET", "/api/general-ledger/books/journal/export-csv"))
@@ -563,6 +633,55 @@ class GeneralLedgerH2IntegrationTest {
         EntryView postedVer = entryService.postDraft(dv1.getId(), dv1.getVersion());
         assertThat(postedVer.getSummary()).isEqualTo("版管理テスト更新");
         assertThat(p2.getId()).isNotNull();
+    }
+
+    @Test
+    void ac1677_金額の桁上限を超える仕訳は500でなく400で断る() {
+        seedBasicEntity(ENTITY_A, LocalDate.of(2026, 1, 1), LocalDate.of(2026, 12, 31));
+        Map<String, AccountView> accts = accountsByCode(ENTITY_A);
+        Long debit = accts.get("1120").getId();
+        Long credit = accts.get("4110").getId();
+
+        // 18桁の上限ちょうどは確定できる
+        EntryView max = entryService.postDirect(entryReq(ENTITY_A, LocalDate.of(2026, 5, 10), "NORMAL", "上限ちょうど",
+                line("DEBIT", debit, "999999999999999999", null, null),
+                line("CREDIT", credit, "999999999999999999", null, null)));
+        assertThat(max.getTotalDebit()).isEqualByComparingTo("999999999999999999");
+
+        // 19桁は即時確定・下書きとも400（#1677。DB例外の500にしない）
+        assertThatThrownBy(() -> entryService.postDirect(entryReq(ENTITY_A, LocalDate.of(2026, 5, 10), "NORMAL", "19桁",
+                line("DEBIT", debit, "9999999999999999999", null, null),
+                line("CREDIT", credit, "9999999999999999999", null, null))))
+                .isInstanceOf(BusinessException.class)
+                .hasMessageContaining("error.gl.validation.amountTooLarge");
+        assertThatThrownBy(() -> entryService.createDraft(entryReq(ENTITY_A, LocalDate.of(2026, 5, 10), "NORMAL", "19桁下書き",
+                line("DEBIT", debit, "1000000000000000000", null, null),
+                line("CREDIT", credit, "1000000000000000000", null, null))))
+                .isInstanceOf(BusinessException.class)
+                .hasMessageContaining("error.gl.validation.amountTooLarge");
+
+        // 明細が上限内でも合計が上限を超えれば400
+        assertThatThrownBy(() -> entryService.postDirect(entryReq(ENTITY_A, LocalDate.of(2026, 5, 10), "NORMAL", "合計超過",
+                line("DEBIT", debit, "999999999999999999", null, null),
+                line("DEBIT", debit, "1", null, null),
+                line("CREDIT", credit, "999999999999999999", null, null),
+                line("CREDIT", credit, "1", null, null))))
+                .isInstanceOf(BusinessException.class)
+                .hasMessageContaining("error.gl.validation.amountTooLarge");
+
+        // 税額・数量・単価の桁超過も400
+        LineRequest taxTooLarge = line("DEBIT", debit, "1000", null, null);
+        taxTooLarge.setTaxAmount(new BigDecimal("9999999999999999999"));
+        assertThatThrownBy(() -> entryService.createDraft(entryReq(ENTITY_A, LocalDate.of(2026, 5, 10), "NORMAL", "税額19桁",
+                taxTooLarge, line("CREDIT", credit, "1000", null, null))))
+                .isInstanceOf(BusinessException.class)
+                .hasMessageContaining("error.gl.validation.amountTooLarge");
+        LineRequest qtyTooLarge = line("DEBIT", debit, "1000", null, null);
+        qtyTooLarge.setQuantity(new BigDecimal("9999999999999.99"));
+        assertThatThrownBy(() -> entryService.createDraft(entryReq(ENTITY_A, LocalDate.of(2026, 5, 10), "NORMAL", "数量超過",
+                qtyTooLarge, line("CREDIT", credit, "1000", null, null))))
+                .isInstanceOf(BusinessException.class)
+                .hasMessageContaining("error.gl.validation.numberTooLarge");
     }
 
     private GlPeriod seedBasicEntity(Long entityId, LocalDate start, LocalDate end) {

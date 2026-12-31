@@ -264,7 +264,7 @@ async function testCommonForbiddenHandling() {
     fetchResponse = forbidden('このactionへのアクセス権限がありません');
     await assert.rejects(
         sandbox.SES.api.get('/api/my/timesheet', { month: '2026-12' }),
-        (err) => err.message === 'Forbidden');
+        (err) => err.status === 403 && err.message === 'アクセス権限がありません。');
     assert.deepStrictEqual(toasts, ['アクセス権限がありません。']);
 }
 

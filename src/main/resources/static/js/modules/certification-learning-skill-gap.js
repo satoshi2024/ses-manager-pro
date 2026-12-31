@@ -27,10 +27,8 @@
 
     function showCertificationError(error, fallback) {
         console.error(error);
-        const message = error && error.message ? error.message : '';
-        // SES.api はサーバーエラー等を既に日本語トーストで通知してから英語の内部メッセージで投げる。
-        // そのまま再トーストすると「Server Error」等の英語が重なって出るため、通知済みは出さない。
-        if (['Server Error', 'Forbidden', 'Unauthorized', 'Session timeout'].indexOf(message) >= 0) return;
+        // SES.api の例外文言は画面の言語（#1673）。共通トーストで通知済みの分は重ねない。
+        const message = SES.errorText(error, '');
         if (message && SES.toast._lastErrorMessage === message
                 && Date.now() - (SES.toast._lastErrorAt || 0) < 3000) return;
         SES.toast.error(message || fallback);

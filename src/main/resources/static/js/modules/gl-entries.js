@@ -306,11 +306,22 @@ $(function () {
         GL.api('/api/general-ledger/entries/' + id).then(function (e) {
             activeEntry = e;
             const links = [];
-            if (e.originalEntryId) links.push('<a href="#" class="btn-jump-entry me-2" data-id="' + e.originalEntryId + '">元仕訳 #' + e.originalEntryId + '</a>');
-            if (e.reversalEntryId) links.push('<a href="#" class="btn-jump-entry me-2" data-id="' + e.reversalEntryId + '">取消仕訳 #' + e.reversalEntryId + '</a>');
-            if (e.linkedReversalEntryId) links.push('<a href="#" class="btn-jump-entry me-2" data-id="' + e.linkedReversalEntryId + '">この仕訳の取消 #' + e.linkedReversalEntryId + '</a>');
-            (e.linkedCorrectionEntryIds || []).forEach(function (cid) {
-                links.push('<a href="#" class="btn-jump-entry me-2" data-id="' + cid + '">訂正仕訳 #' + cid + '</a>');
+            // 「#n」は内部IDでなく仕訳番号。期が違うときだけ期番号も付ける（#1667）
+            const entryLink = function (label, id, entryNumber, periodNumber) {
+                let text = label;
+                if (entryNumber != null) {
+                    text += ' #' + entryNumber;
+                    if (periodNumber != null && e.periodNumber != null && periodNumber !== e.periodNumber) {
+                        text += '（第' + periodNumber + '期）';
+                    }
+                }
+                return '<a href="#" class="btn-jump-entry me-2" data-id="' + id + '">' + text + '</a>';
+            };
+            if (e.originalEntryId) links.push(entryLink('元仕訳', e.originalEntryId, e.originalEntryNumber, e.originalPeriodNumber));
+            if (e.reversalEntryId) links.push(entryLink('取消仕訳', e.reversalEntryId, e.reversalEntryNumber, e.reversalPeriodNumber));
+            if (e.linkedReversalEntryId) links.push(entryLink('この仕訳の取消', e.linkedReversalEntryId, e.linkedReversalEntryNumber, e.linkedReversalPeriodNumber));
+            (e.linkedCorrections || []).forEach(function (c) {
+                links.push(entryLink('訂正仕訳', c.id, c.entryNumber, c.periodNumber));
             });
             if (['INVOICE', 'INVOICE_PAYMENT', 'INVOICE_RETURN'].includes(e.sourceType) && e.sourceId && GL.canOpenMenu('invoice')) {
                 links.push('<a href="/invoice?highlight=' + e.sourceId + '" class="me-2">' + GL.esc(SES.i18n.t('gl.entry.sourceInvoice', '請求書')) + ' #' + e.sourceId + '</a>');
@@ -366,7 +377,8 @@ $(function () {
         $('#enDraftVersion').val('');
         $('#glEntryModalTitle').text('新規仕訳');
         $('#enDate').val(GL.today());
-        $('#enType').val('NORMAL');
+        $('#enType option[value="CORRECTION"]').remove();
+        $('#enType').prop('disabled', false).val('NORMAL');
         $('#enSummary').val('');
         $('#enPriorMonth').prop('checked', false);
         $('#enTemplateSelect').val('');
@@ -498,7 +510,8 @@ $(function () {
             $('#enDraftVersion').val(d.version == null ? '' : d.version);
             $('#glEntryModalTitle').text('下書き編集');
             $('#enDate').val(d.transactionDate);
-            $('#enType').val(d.entryType);
+            $('#enType option[value="CORRECTION"]').remove();
+            $('#enType').prop('disabled', false).val(d.entryType);
             $('#enSummary').val(d.summary);
             $('#enPriorMonth').prop('checked', d.priorMonthFlag === 1);
             $('#enLinesBody').empty();
@@ -605,7 +618,13 @@ $(function () {
             $('#enDraftId').val('');
             $('#glEntryModalTitle').text('訂正仕訳（元 #' + targetEntry.entryNumber + ' を取消＋新規登録）');
             $('#enDate').val(targetEntry.transactionDate);
-            $('#enType').val('NORMAL');
+            // 訂正後の種別はサーバーが決める（決算整理は決算整理のまま、それ以外は CORRECTION）。
+            // 画面も保存される種別を表示し、変えられないようにする（#1670）
+            const correctedType = targetEntry.entryType === 'CLOSING_ADJ' ? 'CLOSING_ADJ' : 'CORRECTION';
+            if (!$('#enType option[value="' + correctedType + '"]').length) {
+                $('#enType').append('<option value="' + correctedType + '">' + correctedType + '</option>');
+            }
+            $('#enType').val(correctedType).prop('disabled', true);
             $('#enSummary').val(targetEntry.summary);
             $('#enLinesBody').empty();
             $('#btnSaveDraft').hide();
@@ -655,7 +674,13 @@ $(function () {
     $('#searchForm').on('submit', function (e) { e.preventDefault(); postedPage = 1; loadPosted(); });
     $('#epReset').on('click', function () { postedPage = 1; $('#epFrom,#epTo,#epSummary,#epType').val(''); loadPosted(); });
 
-    const openInvoiceId = new URLSearchParams(window.location.search).get('invoiceId');
+    const queryParams = new URLSearchParams(window.location.search);
+    const openInvoiceId = queryParams.get('invoiceId');
+    const openEntryId = queryParams.get('entryId');
+    // 帳簿の行から来た場合は、その法人の仕訳として開く（閲覧可否は詳細APIの法人scopeで判定する）
+    if (queryParams.get('legalEntityId') && /^\d+$/.test(queryParams.get('legalEntityId'))) {
+        window.sessionStorage.setItem('gl_legal_entity_id', queryParams.get('legalEntityId'));
+    }
     GL.loadLegalEntities('#glLegalEntitySelect', function (id) {
         entityId = id;
         loadMasters().then(function () { loadDrafts(); loadPosted(); loadPending(); });
@@ -665,7 +690,9 @@ $(function () {
             loadDrafts();
             loadPosted();
             loadPending();
-            if (openInvoiceId && /^\d+$/.test(openInvoiceId)) {
+            if (openEntryId && /^\d+$/.test(openEntryId)) {
+                openEntryDetail(Number(openEntryId));
+            } else if (openInvoiceId && /^\d+$/.test(openInvoiceId)) {
                 GL.api('/api/general-ledger/entries/by-invoice/' + openInvoiceId + '?legalEntityId=' + entityId)
                     .then(function (list) {
                         if (list && list.length > 0) {

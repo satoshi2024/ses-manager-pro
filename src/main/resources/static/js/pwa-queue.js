@@ -554,10 +554,14 @@
                 const cursor = request.result;
                 if (!cursor) { request._pwaResult = count; return; }
                 const record = cursor.value;
-                // confirmRestoreが復元候補にする条件（現在epoch・PENDING/CONFLICT・payloadあり）だけを数える。
+                // confirmRestoreが復元候補にする条件（現在epoch・PENDING/CONFLICT/ERROR）だけを数える。
+                // 同期エラー（ERROR）を数えないと、画面を移った後に復元の入口が出ず、
+                // 下書きを見ることも破棄することもできなくなる（#1672）。
+                // payloadが無いERROR（期限切れ・移行で内容を消したもの）も理由の表示と破棄のため数える。
                 // 撤回済みepochのrecordを「復元できる」と数えない（P3-N4-4）。
                 if (!allowedIds.has(cursor.primaryKey) && record && record.revocationEpoch === epoch
-                        && ['PENDING', 'CONFLICT'].includes(record.status) && record.payload) count++;
+                        && (['PENDING', 'CONFLICT'].includes(record.status) && record.payload
+                            || record.status === 'ERROR')) count++;
                 cursor.continue();
             };
             return request;
@@ -994,8 +998,7 @@
         if (renderGeneration === state.documentGeneration) {
             // 撤回後に遅れて完了したrenderで件数を戻さない。
             state.unsentRequestIds = new Set(records
-                .filter(record => record.status === 'PENDING' || record.status === 'CONFLICT'
-                    || (record.status === 'ERROR' && record.payload))
+                .filter(record => ['PENDING', 'CONFLICT', 'ERROR'].includes(record.status))
                 .map(record => record.clientRequestId));
         }
         updateUnloadGuard();
@@ -2137,10 +2140,12 @@
             if (!restorePermitIsCurrent()) return [];
             const records = await readAllowedRecords();
             if (!restorePermitIsCurrent()) return [];
-            return records.filter(record => ['PENDING', 'CONFLICT'].includes(record.status))
+            return records.filter(record => ['PENDING', 'CONFLICT', 'ERROR'].includes(record.status))
                 .map(record => ({ clientRequestId: record.clientRequestId,
                     screen: record.screen, month: record.month, status: record.status,
                     createdAt: record.createdAt, payload: record.payload,
+                    // 同期エラーの理由（#1672）。復元後に内容と並べて出し、破棄できるようにする。
+                    error: record.status === 'ERROR' ? (record.error || null) : null,
                     // 競合の比較表示用（sanitize済みの項目だけ。#1241）。
                     conflict: record.status === 'CONFLICT' && record.conflict ? {
                         serverVersion: record.conflict.serverVersion,
@@ -2244,13 +2249,19 @@
             const records = await readRestoreScope(oldScope);
             const restorable = [];
             for (const record of records) {
+                // 同期エラー（ERROR）も復元し、理由と内容を見て破棄・再入力できるようにする（#1672）。
+                // 送信はflushがPENDINGだけを送るため、ERRORが自動で再送されることはない。
+                const isError = record.status === 'ERROR';
                 if (record.userScope !== oldScope || record.revocationEpoch !== readRevocationEpoch()
-                        || !['PENDING', 'CONFLICT'].includes(record.status) || !record.payload
+                        || !['PENDING', 'CONFLICT', 'ERROR'].includes(record.status)
+                        || (!isError && !record.payload)
                         || !record.createdAt || record.createdAt > Date.now() + 5 * 60 * 1000
                         || record.createdAt < Date.now() - MAX_AGE_MS) continue;
                 try {
-                    validatePayload(record, String(record.method).toUpperCase(), record.payload);
-                    if (await commandHash(record) !== record.payloadHash) continue;
+                    if (record.payload) {
+                        validatePayload(record, String(record.method).toUpperCase(), record.payload);
+                        if (await commandHash(record) !== record.payloadHash) continue;
+                    }
                     restorable.push(record.clientRequestId);
                 } catch (_) { /* 不正recordは復元候補に含めない */ }
             }

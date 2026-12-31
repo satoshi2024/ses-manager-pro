@@ -1,5 +1,6 @@
 package com.ses.dto.gl;
 
+import jakarta.validation.constraints.Digits;
 import jakarta.validation.constraints.NotNull;
 import jakarta.validation.constraints.Size;
 import lombok.Data;
@@ -83,11 +84,13 @@ public final class GlAutoPostingDtos {
     @Data
     public static class BpPaymentTaxUpdateRequest {
         private BigDecimal taxRate;
+        @Digits(integer = 18, fraction = 100, message = "error.gl.validation.amountTooLarge")
         private BigDecimal taxAmount;
         private Boolean taxAmountFromInvoice;
         private LocalDate serviceEndDate;
         private Boolean companyBearsPayment;
         private Long paidBankAccountId;
+        @Digits(integer = 18, fraction = 100, message = "error.gl.validation.amountTooLarge")
         private BigDecimal bankTransferFee;
     }
 
@@ -130,6 +133,7 @@ public final class GlAutoPostingDtos {
         private String expenseAccountCode;
         @Size(max = 40, message = "error.gl.validation.codeTooLong")
         private String taxCode;
+        @Digits(integer = 18, fraction = 100, message = "error.gl.validation.amountTooLarge")
         private BigDecimal taxAmount;
         @Size(max = 30, message = "error.gl.validation.codeTooLong")
         private String ledgerOnlyReason;
