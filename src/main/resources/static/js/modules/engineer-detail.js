@@ -527,7 +527,10 @@ function renderCareers(careers) {
     });
 }
 
+let editingCareerVersion = null; // 編集画面を開いた時の版（#1696）
+
 function openCareerModal() {
+    editingCareerVersion = null;
     $('#career-form')[0].reset();
     $('#car-id').val('');
     bootstrap.Modal.getOrCreateInstance(document.getElementById('careerModal')).show();
@@ -540,6 +543,7 @@ function editCareer(id) {
         success: function(res) {
             if (res.code === 200 && res.data) {
                 const car = res.data;
+                editingCareerVersion = car.version;
                 $('#car-id').val(car.id);
                 $('#car-periodFrom').val(car.periodFrom);
                 $('#car-periodTo').val(car.periodTo || '');
@@ -590,6 +594,7 @@ function saveCareer() {
     
     if (id) {
         data.id = parseInt(id);
+        data.version = editingCareerVersion;
     }
     
     if (!data.periodFrom || !data.projectName) {
@@ -1022,7 +1027,10 @@ function renderFollowups(followups) {
     });
 }
 
+let editingFollowupVersion = null; // 編集画面を開いた時の版（#1696）
+
 function openFollowupModal() {
+    editingFollowupVersion = null;
     $('#followup-form')[0].reset();
     $('#fu-id').val('');
     bootstrap.Modal.getOrCreateInstance(document.getElementById('followupModal')).show();
@@ -1035,6 +1043,7 @@ function editFollowup(id) {
         success: function(res) {
             if (res.code === 200 && res.data) {
                 const fu = res.data;
+                editingFollowupVersion = fu.version;
                 $('#fu-id').val(fu.id);
                 $('#fu-followupType').val(fu.followupType);
                 $('#fu-followupDate').val(fu.followupDate);
@@ -1063,6 +1072,7 @@ function saveFollowup() {
 
     if (id) {
         data.id = parseInt(id);
+        data.version = editingFollowupVersion;
     }
 
     if (!data.followupType || !data.followupDate) {

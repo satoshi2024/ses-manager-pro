@@ -2157,8 +2157,12 @@ public class ComplianceDocumentServiceImpl implements ComplianceDocumentService 
                 changed = true;
             }
         }
-        if (changed) {
-            deliveryMapper.updateById(delivery);
+        if (changed && deliveryMapper.updateById(delivery) != 1) {
+            // 版違いで0件（#1697）。これは画面入力の保存ではなく既存行の自己修復で、
+            // 今回の読取りはメモリ上の版IDで続けられる。409で download や再生成を
+            // 止めず、DB の修復は次回のアクセスで再試行する。
+            log.warn("版IDの修復が並行更新と重なり保存されませんでした。次回アクセスで再試行します: deliveryId={}",
+                    delivery.getId());
         }
     }
 
@@ -2240,7 +2244,11 @@ public class ComplianceDocumentServiceImpl implements ComplianceDocumentService 
                 && !java.util.Objects.equals(delivery.getLedgerRetentionDueDate(),
                         ledgerData.retention().dueDate())) {
             delivery.setLedgerRetentionDueDate(ledgerData.retention().dueDate());
-            deliveryMapper.updateById(delivery);
+            if (deliveryMapper.updateById(delivery) != 1) {
+                // 版違いで0件（#1697）。保存期限がそろっていないのに
+                // 「確定して保管」が成功と出ないよう409で止める。
+                throw BusinessException.of(409, "contract.compliance.versionConflict");
+            }
         }
     }
 

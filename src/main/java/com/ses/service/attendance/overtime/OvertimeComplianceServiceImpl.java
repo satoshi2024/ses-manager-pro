@@ -276,8 +276,21 @@ public class OvertimeComplianceServiceImpl implements OvertimeComplianceService 
         if (existing == null || existing.getNotifiedAt() != null) {
             return;
         }
-        existing.setNotifiedAt(LocalDateTime.now());
-        overtimeFollowupMapper.updateById(existing);
+        // notified_at の1列だけを、未通知の行に限って書く（#1697）。全列の
+        // 書き戻しでは対応状態の並行更新と重なると版違いで0件になり、通知済みが
+        // 保存されず次回また通知する。0件は並行して通知済みになった場合で、
+        // 通知は既に送られているためここでは止めない。
+        int updated = overtimeFollowupMapper.update(null,
+                new com.baomidou.mybatisplus.core.conditions.update.LambdaUpdateWrapper<OvertimeFollowup>()
+                        .eq(OvertimeFollowup::getId, existing.getId())
+                        .isNull(OvertimeFollowup::getNotifiedAt)
+                        .set(OvertimeFollowup::getNotifiedAt, LocalDateTime.now())
+                        .set(OvertimeFollowup::getUpdatedAt, LocalDateTime.now())
+                        .setSql("version = COALESCE(version, 0) + 1"));
+        if (updated != 1) {
+            log.debug("時間外フォローの通知済み記録は並行更新により既に記録済みです: followupId={}",
+                    existing.getId());
+        }
     }
 
     private List<OvertimeMonthMinutes> buildAgreementYearMonths(Long engineerId, YearMonth target,

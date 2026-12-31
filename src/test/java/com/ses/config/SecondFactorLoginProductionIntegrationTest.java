@@ -1330,6 +1330,8 @@ class SecondFactorLoginProductionIntegrationTest {
         String beforeRoleChange = issue(SALES, UserActivationPurpose.INITIAL);
         com.ses.entity.SysUser change = new com.ses.entity.SysUser();
         change.setRole("HR");
+        change.setVersion(jdbc.queryForObject("SELECT version FROM sys_user WHERE username = ?",
+                Integer.class, SALES));
         sysUserService.updateUser(userId(SALES), change, operator());
         assertUnusable(beforeRoleChange);
         String beforeDisable = issue(SALES, UserActivationPurpose.INITIAL);
@@ -1510,7 +1512,9 @@ class SecondFactorLoginProductionIntegrationTest {
         assertThat(status(json(post("/api/users"), created + ",\"password\":\"Admin-Chosen-2026\"}"), admin)).isEqualTo(400);
         assertThat(status(json(post("/api/users"), created + "}"), admin)).isEqualTo(200);
         MockHttpServletResponse refused = response(json(put("/api/users/" + userId(SALES)), "{\"username\":\"" + SALES
-                + "\",\"role\":\"営業\",\"password\":\"Admin-Chosen-2026\"}"), admin);
+                + "\",\"role\":\"営業\",\"version\":" + jdbc.queryForObject(
+                        "SELECT version FROM sys_user WHERE username = ?", Integer.class, SALES)
+                + ",\"password\":\"Admin-Chosen-2026\"}"), admin);
         assertThat(refused.getStatus()).isEqualTo(400);
         assertThat(json(refused).get("message").asText()).contains("設定コード");
         assertThat(tryLogin(SALES, PASSWORD)).as("変わっていない").isEqualTo("/mfa/setup");
@@ -1519,7 +1523,9 @@ class SecondFactorLoginProductionIntegrationTest {
         assertThat(secret).isNotBlank();
         // 対照: 緊急の口座は今の手順のまま（管理者が設定できる）
         assertThat(status(json(put("/api/users/" + userId(BREAK_GLASS)), "{\"username\":\"" + BREAK_GLASS
-                + "\",\"role\":\"管理者\",\"password\":\"Break-Glass-Chosen-2026\"}"), admin)).isEqualTo(200);
+                + "\",\"role\":\"管理者\",\"version\":" + jdbc.queryForObject(
+                        "SELECT version FROM sys_user WHERE username = ?", Integer.class, BREAK_GLASS)
+                + ",\"password\":\"Break-Glass-Chosen-2026\"}"), admin)).isEqualTo(200);
     }
 
     @Test
@@ -1865,9 +1871,13 @@ class SecondFactorLoginProductionIntegrationTest {
         Long successor = userId(CREATED);
         com.ses.entity.SysUser rename = new com.ses.entity.SysUser();
         rename.setUsername("ent-auth-sf-former");
+        rename.setVersion(jdbc.queryForObject("SELECT version FROM sys_user WHERE username = ?",
+                Integer.class, SALES));
         sysUserService.updateUser(userId(SALES), rename, operator());
         rename = new com.ses.entity.SysUser();
         rename.setUsername(SALES);
+        rename.setVersion(jdbc.queryForObject("SELECT version FROM sys_user WHERE id = ?",
+                Integer.class, successor));
         sysUserService.updateUser(successor, rename, operator());
         assertThat(accountActivityService.activity(successor).events()).extracting(event -> event.kind().name())
                 .doesNotContain("FAILED");
@@ -2367,6 +2377,8 @@ class SecondFactorLoginProductionIntegrationTest {
                 .hasMessage("error.common.optimisticLock");
         assertThat(jdbc.queryForObject("SELECT role FROM sys_user WHERE username = ?", String.class, SALES)).isEqualTo("管理者");
         jdbc.update("UPDATE sys_user SET role = '営業' WHERE username = ?", SALES);
+        change.setVersion(jdbc.queryForObject("SELECT version FROM sys_user WHERE username = ?",
+                Integer.class, SALES));
         sysUserService.updateUser(userId(SALES), change, operator());
         assertThat(jdbc.queryForObject("SELECT role FROM sys_user WHERE username = ?", String.class, SALES)).isEqualTo("HR");
     }

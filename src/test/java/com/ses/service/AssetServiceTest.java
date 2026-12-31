@@ -264,6 +264,7 @@ class AssetServiceTest extends BaseIntegrationTest {
         // 編集でも負の価格へは変更できず、元の値が残る。
         Asset edit = new Asset();
         edit.setId(ok.getId());
+        edit.setVersion(0);
         edit.setPurchasePrice(new BigDecimal("-1"));
         assertThatThrownBy(() -> assetService.updateAsset(edit, 1L))
                 .isInstanceOf(BusinessException.class)
@@ -303,6 +304,7 @@ class AssetServiceTest extends BaseIntegrationTest {
         // 編集でも桁超過へは変更できず、元の値が残る。
         Asset edit = new Asset();
         edit.setId(ok.getId());
+        edit.setVersion(0);
         edit.setPurchasePrice(new BigDecimal("99999999999.99"));
         assertThatThrownBy(() -> assetService.updateAsset(edit, 1L))
                 .isInstanceOf(BusinessException.class)
@@ -344,6 +346,7 @@ class AssetServiceTest extends BaseIntegrationTest {
         assetService.createAsset(ok, 1L);
         Asset editCategory = new Asset();
         editCategory.setId(ok.getId());
+        editCategory.setVersion(0);
         editCategory.setCategory("PRINTER");
         assertThatThrownBy(() -> assetService.updateAsset(editCategory, 1L))
                 .isInstanceOf(BusinessException.class)
@@ -351,6 +354,7 @@ class AssetServiceTest extends BaseIntegrationTest {
                 .isEqualTo("error.asset.validation.categoryInvalid");
         Asset editOwner = new Asset();
         editOwner.setId(ok.getId());
+        editOwner.setVersion(0);
         editOwner.setOwnerCompanyId(987654321L);
         assertThatThrownBy(() -> assetService.updateAsset(editOwner, 1L))
                 .isInstanceOf(BusinessException.class)
@@ -380,6 +384,7 @@ class AssetServiceTest extends BaseIntegrationTest {
         // シリアルNo等は送らない（未送信）ので既存値が残ること。
         Asset edit = new Asset();
         edit.setId(asset.getId());
+        edit.setVersion(0);
         edit.setLocation("QA1-倉庫");
         edit.setPurchasePrice(null);
         edit.setLeaseExpiry(null);
@@ -705,7 +710,7 @@ class AssetServiceTest extends BaseIntegrationTest {
         AssetLostIncident updated = assetLostIncidentService.update(
                 asset.getId(), "MDMで端末を隔離", "CONFIRMED", requestedAt, executedAt, confirmedAt,
                 "POLICE-2026-0001", "APPLIED", LocalDateTime.now().minusMinutes(30),
-                List.of(evidence.getId()), 1L);
+                List.of(evidence.getId()), 1L, initial.getVersion());
         assertThat(updated.getRemoteWipeStatus()).isEqualTo("CONFIRMED");
         assertThat(updated.getRemoteWipeRequestedAt()).isEqualTo(requestedAt);
         assertThat(updated.getRemoteWipeExecutedAt()).isEqualTo(executedAt);
@@ -719,6 +724,7 @@ class AssetServiceTest extends BaseIntegrationTest {
         // #988: 画面からの全項目の更新は空の日時・届出番号を消し、関連文書は送らなければ変えない。
         com.ses.dto.asset.AssetLostIncidentUpdateRequest form = new com.ses.dto.asset.AssetLostIncidentUpdateRequest();
         form.setReplaceAll(true);
+        form.setVersion(updated.getVersion());
         form.setIncidentDetails("駅で紛失");
         form.setRemoteWipeStatus("EXECUTED");
         form.setRemoteWipeExecutedAt(executedAt);
@@ -889,4 +895,93 @@ class AssetServiceTest extends BaseIntegrationTest {
                     () -> assetService.disposeAsset(1L, reason, 1L, null)).getCode());
         }
     }
+
+    @Test
+    @DisplayName("#1693 資産編集: 古い版・版なしは409/400で先の値と履歴が残る")
+    void assetStaleVersionRejected() {
+        Asset asset = Asset.builder()
+                .assetTag("AST-1693-" + System.nanoTime()).assetName("同時編集端末").category("PC")
+                .location("倉庫A").note("初期備考").build();
+        assetService.createAsset(asset, 1L);
+        Integer openedVersion = assetService.getById(asset.getId()).getVersion();
+
+        Asset a = new Asset();
+        a.setId(asset.getId());
+        a.setVersion(openedVersion);
+        a.setLocation("倉庫B");
+        assetService.updateAsset(a, 1L);
+        long updatedEvents = assetEventMapper.selectByAssetId(asset.getId()).stream()
+                .filter(e -> "UPDATED".equals(e.getEventType())).count();
+
+        Asset b = new Asset();
+        b.setId(asset.getId());
+        b.setVersion(openedVersion);
+        b.setLocation("倉庫A");
+        b.setNote("Bの備考");
+        assertThatThrownBy(() -> assetService.updateAsset(b, 1L))
+                .isInstanceOf(BusinessException.class)
+                .satisfies(e -> {
+                    assertThat(((BusinessException) e).getCode()).isEqualTo(409);
+                    assertThat(((BusinessException) e).getMessageKey())
+                            .isEqualTo("error.common.optimisticLock");
+                });
+
+        Asset noVersion = new Asset();
+        noVersion.setId(asset.getId());
+        noVersion.setNote("版なし");
+        assertThatThrownBy(() -> assetService.updateAsset(noVersion, 1L))
+                .isInstanceOf(BusinessException.class)
+                .satisfies(e -> assertThat(((BusinessException) e).getCode()).isEqualTo(400));
+
+        Asset after = assetService.getById(asset.getId());
+        assertThat(after.getLocation()).isEqualTo("倉庫B");
+        assertThat(after.getNote()).isEqualTo("初期備考");
+        assertThat(assetEventMapper.selectByAssetId(asset.getId()).stream()
+                .filter(e -> "UPDATED".equals(e.getEventType())).count())
+                .isEqualTo(updatedEvents);
+    }
+
+    @Test
+    @EnableDefaultTenantTestContext
+    @DisplayName("#1693 紛失対応: 古い版・版なしは409/400で受理番号が消えない")
+    void lostIncidentStaleVersionRejected() {
+        Asset asset = Asset.builder()
+                .assetTag("AST-1693-LOST-" + System.nanoTime()).assetName("紛失端末").category("PC")
+                .build();
+        assetService.createAsset(asset, 1L);
+        assetService.reportLost(asset.getId(), "出張先で紛失", 1L, null);
+        AssetLostIncident opened = assetLostIncidentService.getByAssetId(asset.getId());
+
+        com.ses.dto.asset.AssetLostIncidentUpdateRequest a =
+                new com.ses.dto.asset.AssetLostIncidentUpdateRequest();
+        a.setReplaceAll(true);
+        a.setVersion(opened.getVersion());
+        a.setIncidentDetails("出張先で紛失");
+        a.setRemoteWipeStatus("REQUESTED");
+        a.setPoliceReportNumber("POLICE-1693");
+        a.setInsuranceClaimStatus("NOT_APPLIED");
+        assetLostIncidentService.replace(asset.getId(), a, 1L);
+
+        com.ses.dto.asset.AssetLostIncidentUpdateRequest b =
+                new com.ses.dto.asset.AssetLostIncidentUpdateRequest();
+        b.setReplaceAll(true);
+        b.setVersion(opened.getVersion());
+        b.setIncidentDetails("出張先で紛失");
+        b.setRemoteWipeStatus("EXECUTED");
+        b.setPoliceReportNumber("");
+        b.setInsuranceClaimStatus("NOT_APPLIED");
+        assertThatThrownBy(() -> assetLostIncidentService.replace(asset.getId(), b, 1L))
+                .isInstanceOf(BusinessException.class)
+                .satisfies(e -> assertThat(((BusinessException) e).getCode()).isEqualTo(409));
+
+        b.setVersion(null);
+        assertThatThrownBy(() -> assetLostIncidentService.replace(asset.getId(), b, 1L))
+                .isInstanceOf(BusinessException.class)
+                .satisfies(e -> assertThat(((BusinessException) e).getCode()).isEqualTo(400));
+
+        AssetLostIncident after = assetLostIncidentService.getByAssetId(asset.getId());
+        assertThat(after.getPoliceReportNumber()).isEqualTo("POLICE-1693");
+        assertThat(after.getRemoteWipeStatus()).isEqualTo("REQUESTED");
+    }
+
 }

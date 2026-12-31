@@ -66,6 +66,7 @@ public class QuotationServiceImplTest {
         q.setCustomerId(1L);
         q.setTitle("金融システム開発");
         q.setUnitPrice(new BigDecimal("700000"));
+        q.setVersion(0);
         return q;
     }
 
@@ -541,6 +542,7 @@ public class QuotationServiceImplTest {
 
         Quotation edit = valid();
         edit.setId(1L);
+        edit.setVersion(7);
         quotationService.updateWithBusinessRules(edit);
 
         org.mockito.ArgumentCaptor<Quotation> cap = org.mockito.ArgumentCaptor.forClass(Quotation.class);

@@ -420,8 +420,17 @@ public class SystemConfigServiceImpl implements SystemConfigService {
         if (!authorizationKeys.isEmpty()) {
             authorizationEpochFence.lockForUpdate(AuthorizationEpochAnchor.global());
         }
-        // 認可キーの旧値はcacheではなくDBからlocking readで読む（cacheはafterCommitでしか失効しない）。
-        Map<String, String> beforeAuthorizationValues = readAuthorizationValues(authorizationKeys);
+        // #1688: expectedValue（画面を開いた時の値）が付いた行は、書く前に全行を
+        // key順にlocking readして現在のDB値と比べる。1行でも違えば409で全体を断り、
+        // 同じ送信の他の項目も保存しない。lockはcommitまで保持されるため、
+        // 確認と書込みの間に別の保存が割り込んで古い値で上書きすることもない。
+        // 認可キーは全体epoch行（lock rank 1）を先にlock済みで、その後にkey順で取る。
+        // 認可キーの旧値もこのlocking readの結果を使う（cacheはafterCommitでしか失効しない）。
+        Map<String, String> currentValues = verifyExpectedValues(configs);
+        Map<String, String> beforeAuthorizationValues = new TreeMap<>();
+        for (String key : authorizationKeys) {
+            beforeAuthorizationValues.put(key, currentValues.get(key));
+        }
         String previousScopeValue = authorizationKeys.contains(AuthorizationConfigKeys.SALES_OWN_DATA_ONLY)
                 ? beforeAuthorizationValues.get(AuthorizationConfigKeys.SALES_OWN_DATA_ONLY)
                 : null;
@@ -445,8 +454,13 @@ public class SystemConfigServiceImpl implements SystemConfigService {
                     finalScopeValue = c.getConfigValue();
                 }
                 // 認可キーも含め、全体epoch行をlockしたこの経路だけが内部の書込みを直接呼ぶ（putは認可キーを拒否する）。
-                write(c.getConfigKey(), c.getConfigValue(), c.getDescription(),
-                        requireSchema(c.getConfigKey()), true);
+                try {
+                    write(c.getConfigKey(), c.getConfigValue(), c.getDescription(),
+                            requireSchema(c.getConfigKey()), true);
+                } catch (org.springframework.dao.DuplicateKeyException e) {
+                    // #1688: 行が無かったキーを同時に作った競合。古い画面からの保存として409で知らせる。
+                    throw BusinessException.of(409, "error.common.optimisticLock");
+                }
             }
         }
         if (!authorizationKeys.isEmpty()) {
@@ -458,6 +472,53 @@ public class SystemConfigServiceImpl implements SystemConfigService {
             // ScopeChangeInvalidatorはトランザクションのafterCommitでのみ世代を進める。
             scopeChangeInvalidator.invalidate();
         }
+    }
+
+    /**
+     * #1688: expectedValue付きの行について、現在のDB値（locking read）と画面を開いた時の値を比べる。
+     * 伏せ字のまま送られてきた秘密の項目は書かないので比べない。伏せ字を新しい値へ変えた行も、
+     * 画面が元の秘密の値を知らないため比べようがなく対象外とする（従来どおり書く）。
+     * 行が無いキーは、expectedValueが空（未設定として開いた）場合だけ通す。
+     * DB値NULLと画面の空欄は同じ「未設定」として扱う。
+     */
+    private Map<String, String> verifyExpectedValues(List<SystemConfig> configs) {
+        if (configs == null) {
+            return Map.of();
+        }
+        Map<String, String> expectedByKey = new TreeMap<>();
+        // expectedValueの無い行も含め、送信された全keyをkey順にlockしてから書く。
+        // 書込み順（payload順）でlockを取ると、逆順の同時保存とdeadlockし得るため。
+        Set<String> keysToLock = new TreeSet<>();
+        for (SystemConfig c : configs) {
+            if (c.getConfigKey() != null) {
+                keysToLock.add(c.getConfigKey());
+            }
+            if (!c.isExpectedValueProvided()) {
+                continue;
+            }
+            if (MASKED_KEYS.contains(c.getConfigKey())
+                    && (MASK_PLACEHOLDER.equals(c.getConfigValue())
+                            || MASK_PLACEHOLDER.equals(c.getExpectedValue()))) {
+                continue;
+            }
+            expectedByKey.put(c.getConfigKey(), c.getExpectedValue());
+        }
+        Map<String, String> currentByKey = new TreeMap<>();
+        for (String key : keysToLock) {
+            SystemConfig row = systemConfigMapper.selectByIdForUpdate(key);
+            currentByKey.put(key, row == null ? null : row.getConfigValue());
+        }
+        for (Map.Entry<String, String> e : expectedByKey.entrySet()) {
+            if (!Objects.equals(normalizeConfigValue(currentByKey.get(e.getKey())),
+                    normalizeConfigValue(e.getValue()))) {
+                throw BusinessException.of(409, "error.common.optimisticLock");
+            }
+        }
+        return currentByKey;
+    }
+
+    private static String normalizeConfigValue(String value) {
+        return value == null ? "" : value;
     }
 
     /**

@@ -239,10 +239,21 @@ public class SalesOrderServiceImpl extends ServiceImpl<SalesOrderMapper, SalesOr
     @Override
     @Transactional(rollbackFor = Exception.class)
     public SalesOrder updateFromRequest(Long id, SalesOrderSaveRequest request) {
-        SalesOrder order = require(id);
+        // #1691: 行ロックの中で状態と版を確かめる。ロックなしで読むと、同時保存の
+        // 後勝ちで明細（物理削除→再作成）だけが差し替わり、受注後の明細も変わり得る。
+        SalesOrder order = id == null ? null : this.baseMapper.selectByIdForUpdate(id);
+        if (order == null) {
+            throw BusinessException.of(404, "error.scope.notFound");
+        }
         assertAllowedOrder(id);
         if (!StatusConstants.ORDER_DRAFT.equals(order.getStatus())) {
             throw BusinessException.of(409, "error.order.notEditable", order.getStatus());
+        }
+        if (request.getVersion() == null) {
+            throw BusinessException.of(400, "error.common.optimisticLock");
+        }
+        if (!Objects.equals(request.getVersion(), order.getVersion())) {
+            throw BusinessException.of(409, "error.common.optimisticLock");
         }
         if (request.getCustomerId() != null && !Objects.equals(order.getCustomerId(), request.getCustomerId())) {
             dataScopeService.assertAllowedCustomer(request.getCustomerId());
@@ -283,7 +294,10 @@ public class SalesOrderServiceImpl extends ServiceImpl<SalesOrderMapper, SalesOr
             throw BusinessException.of("error.order.dateRangeInvalid");
         }
         try {
-            this.baseMapper.updateById(order);
+            if (this.baseMapper.updateById(order) != 1) {
+                // 明細に触る前に止める（見出しと明細が別々の人の内容になる混在を作らない）。
+                throw BusinessException.of(409, "error.common.optimisticLock");
+            }
         } catch (DuplicateKeyException e) {
             SalesOrder other = order.getQuotationId() == null ? null : findByQuotationId(order.getQuotationId());
             if (other != null && !Objects.equals(other.getId(), order.getId())) {
@@ -300,13 +314,19 @@ public class SalesOrderServiceImpl extends ServiceImpl<SalesOrderMapper, SalesOr
     @Override
     @Transactional(rollbackFor = Exception.class)
     public void deleteOrder(Long id) {
-        SalesOrder order = require(id);
+        // #1691: 状態確認と削除の間に「受注」が割り込まないよう行ロックの中で確かめる。
+        SalesOrder order = id == null ? null : this.baseMapper.selectByIdForUpdate(id);
+        if (order == null) {
+            throw BusinessException.of(404, "error.scope.notFound");
+        }
         assertAllowedOrder(id);
         if (!StatusConstants.ORDER_DRAFT.equals(order.getStatus())) {
             throw BusinessException.of(409, "error.order.deleteNotAllowed", order.getStatus());
         }
         lineMapper.deletePhysicalByOrderId(id);
-        this.baseMapper.deleteById(id);
+        if (this.baseMapper.deleteById(id) != 1) {
+            throw BusinessException.of(409, "error.common.optimisticLock");
+        }
     }
 
     @Override
