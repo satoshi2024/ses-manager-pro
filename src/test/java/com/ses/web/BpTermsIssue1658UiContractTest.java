@@ -28,6 +28,7 @@ class BpTermsIssue1658UiContractTest {
                 "id=\"termsPaymentDayInput\"",
                 "id=\"termsFeeBearerInput\"",
                 "id=\"termsFeeBearerPayeeHint\"",
+                "th:text=\"#{bpCompany.terms.feeBearerPayeeHint}\"",
                 "onclick=\"saveTerms()\"",
                 "#{bpCompany.terms.formTitle}");
 
@@ -42,12 +43,12 @@ class BpTermsIssue1658UiContractTest {
                 "feeBearer: $('#termsFeeBearerInput').val()",
                 // 受注者(BP)負担の選択時案内と先日付条件の保存後案内。
                 "function updateTermsFeeBearerHint()",
-                "bpCompany.terms.feeBearerPayeeHint",
                 "feeBearerInput.onchange = updateTermsFeeBearerHint",
                 "bpCompany.terms.futureEffectiveSaved",
                 // 末日は31（30日を末日と表示しない）。
                 "day === 31")
-                .doesNotContain("t.paymentDay === 30");
+                // 案内文言は th:text 表示で、JSは表示切替のみ（文言差し替えをしない）。
+                .doesNotContain("t.paymentDay === 30", "bpCompany.terms.feeBearerPayeeHint");
     }
 
     @Test

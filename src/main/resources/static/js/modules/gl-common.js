@@ -307,6 +307,7 @@ window.GL = (function () {
             FIXED_ASSET_DISPOSAL: ['gl.label.sourceType.FIXED_ASSET_DISPOSAL', '固定資産の除売却'],
             DEFERRAL_TRANSFER: ['gl.label.sourceType.DEFERRAL_TRANSFER', '前払費用の振替'],
             ACCOUNT: ['gl.label.sourceType.ACCOUNT', '勘定科目'],
+            RECURRING_TEMPLATE: ['gl.label.sourceType.RECURRING_TEMPLATE', '定型仕訳'],
             TRANSFER: ['gl.label.sourceType.TRANSFER', '口座間振替'],
             GL_ENTRY: ['gl.label.sourceType.GL_ENTRY', '既存仕訳']
         },

@@ -239,8 +239,10 @@ public class GlobalControllerAdvice {
      */
     @ModelAttribute("glCanWrite")
     public boolean glCanWrite(Authentication authentication, HttpServletRequest request) {
-        String uri = request == null ? null : request.getRequestURI();
-        if (uri == null || !(uri.equals("/general-ledger") || uri.startsWith("/general-ledger/"))) {
+        // 判定はアプリ内pathで行う。生のURIはcontext path・X-Forwarded-Prefix・%エンコードを含み、
+        // 会計画面に到達しているのに判定だけ外れて閲覧専用に書き込みボタンが出てしまう。
+        String uri = com.ses.common.util.RequestPaths.pathWithinApplication(request);
+        if (!(uri.equals("/general-ledger") || uri.startsWith("/general-ledger/"))) {
             return true;
         }
         if (authentication == null || isBootstrapSession(request)) {

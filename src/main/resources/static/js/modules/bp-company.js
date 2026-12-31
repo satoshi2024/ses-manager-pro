@@ -708,15 +708,13 @@ function termsPaymentMonthLabel(offset) {
 }
 
 /**
- * 受注者(BP)負担を選んだときの案内（#1658）。この画面には例外理由と承認の
- * 入力欄が無いため、保存だけでは承認済みにならないことを知らせる。
+ * 受注者(BP)負担を選んだときの案内（#1658）。文言はテンプレート側で
+ * th:text 表示済みのため、ここでは表示切替だけを行う。承認を記録する画面・APIが無い現状では、このまま
+ * 保存すると契約開始とBP発注が止まる旨を案内する。
  */
 function updateTermsFeeBearerHint() {
     const wrap = document.getElementById('termsFeeBearerPayeeHintWrap');
-    const hint = document.getElementById('termsFeeBearerPayeeHint');
-    if (!wrap || !hint) return;
-    hint.textContent = bpMessage('bpCompany.terms.feeBearerPayeeHint',
-        '受注者(BP)負担には書面による事前合意・正当な理由・承認記録が必要です。この画面には例外理由と承認の入力欄がないため、未登録の場合は別途登録・承認してください。');
+    if (!wrap) return;
     wrap.classList.toggle('d-none', $('#termsFeeBearerInput').val() !== 'PAYEE');
 }
 

@@ -237,6 +237,13 @@ class GlobalControllerAdvicePermissionTest {
 
         assertEquals(false, advice.glCanWrite(viewer, glRequest));
 
+        // context path・%エンコード付きでも会計画面として判定する（生のURIで判定すると素通りする）
+        org.springframework.mock.web.MockHttpServletRequest prefixedRequest =
+                new org.springframework.mock.web.MockHttpServletRequest(
+                        "GET", "/ses/general%2Dledger/settings");
+        prefixedRequest.setContextPath("/ses");
+        assertEquals(false, advice.glCanWrite(viewer, prefixedRequest));
+
         when(authorizationService.isAllowed(viewer, "general-ledger.update")).thenReturn(true);
         assertEquals(true, advice.glCanWrite(viewer, glRequest));
 
