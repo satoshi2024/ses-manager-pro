@@ -369,9 +369,47 @@ public class DocumentTextExtractorImplTest {
         assertFalse(text.contains("alert"), text);
     }
 
+    /** #1708: head の閉じタグが省略された html でも、body 以降の本文が消えない（架空データ）。 */
+    @Test
+    void extract_eml_htmlOnly_headCloseOmitted_keepsBody() {
+        String eml = "From: sender@example.invalid\n"
+                + "Subject: html head close omitted\n"
+                + "MIME-Version: 1.0\n"
+                + "Content-Type: text/html; charset=UTF-8\n"
+                + "\n"
+                + "<html><head><title>題名は捨てる</title>"
+                + "<body><p>案件の本文です</p></body></html>\n";
+        String text = extractBytes("html-head-close-omitted.eml", "eml", eml);
+        assertTrue(text.contains("案件の本文です"), text);
+        assertFalse(text.contains("題名は捨てる"), text);
+        assertFalse(text.contains("<head"), text);
+        assertFalse(text.contains("<body"), text);
+    }
+
+    /**
+     * #1708: head の閉じタグも body 開始タグも無い html では、head タグだけを除去して
+     * 以降を本文として残す（打ち切って本文を全て失わない。架空データ）。
+     */
+    @Test
+    void extract_eml_htmlOnly_headCloseOmittedWithoutBody_keepsBody() {
+        String eml = "From: sender@example.invalid\n"
+                + "Subject: html head close omitted without body\n"
+                + "MIME-Version: 1.0\n"
+                + "Content-Type: text/html; charset=UTF-8\n"
+                + "\n"
+                + "<html><head><style>.x{color:red}</style>"
+                + "<p>案件の本文です</p></html>\n";
+        String text = extractBytes("html-head-close-omitted-no-body.eml", "eml", eml);
+        assertTrue(text.contains("案件の本文です"), text);
+        assertFalse(text.contains("color:red"), text);
+        assertFalse(text.contains("<head"), text);
+    }
+
     /**
      * 閉じていないコメント・style・{@code <} が各100万字あっても二次方にならず、
      * そこまでの本文は残して以降を打ち切る。上限は flaky 回避のため緩く取る。
+     * 閉じの無い head の大量繰り返し（body 開始タグの有無どちらも）もここで見る:
+     * head の閉じ・body の不在を覚えずに探索し直すと二次方になって時間切れになる。
      */
     @Test
     void extract_eml_htmlOnly_unclosedMarkupMillionChars_returnsQuickly() {
@@ -386,6 +424,7 @@ public class DocumentTextExtractorImplTest {
                 "<style>".repeat(150_000),
                 "<script>".repeat(125_000),
                 "<head>".repeat(170_000),
+                "<head><body>".repeat(80_000),
                 "<".repeat(1_000_000)};
         for (int i = 0; i < payloads.length; i++) {
             String eml = head + payloads[i] + "\n";
@@ -395,6 +434,7 @@ public class DocumentTextExtractorImplTest {
             assertTrue(text.contains("架空案件の本文です。"), text);
             assertFalse(text.contains("<!--"), text);
             assertFalse(text.contains("<style"), text);
+            assertFalse(text.contains("<head"), text);
             assertFalse(text.contains("<<"), text);
         }
 

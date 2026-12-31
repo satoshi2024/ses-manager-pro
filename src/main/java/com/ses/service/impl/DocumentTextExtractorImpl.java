@@ -636,7 +636,10 @@ public class DocumentTextExtractorImpl implements DocumentTextExtractor, Documen
      *
      * <p>正規表現の多段置換は、閉じていないコメント・style 開始タグ・{@code <} が
      * 大量にあると開始位置ごとに末尾まで読み直して二次方になる（細工された html 本文での DoS）。
-     * そのため indexOf で前進するだけの1回走査にし、閉じが無ければそこで打ち切って以降を捨てる。</p>
+     * そのため indexOf で前進するだけの1回走査にする。コメントと script/style は
+     * 閉じが無ければそこで打ち切って以降を捨てる。head は閉じタグの省略が許されるため、
+     * 閉じが無ければ body 開始タグの手前までを捨て、body も無ければ head タグだけを
+     * 除去して以降を本文として残す（打ち切ると本文が全て消えるため）。</p>
      */
     private static String htmlToText(String html) {
         if (html == null || html.isBlank()) {
@@ -646,6 +649,11 @@ public class DocumentTextExtractorImpl implements DocumentTextExtractor, Documen
         String lower = asciiLower(html);
         StringBuilder out = new StringBuilder(html.length());
         int length = html.length();
+        // 以降に head の閉じタグ／body 開始タグが無いと分かったら覚えておく。
+        // 覚えないと、閉じの無い head が大量にある入力で head ごとに末尾まで
+        // 探索し直して二次方になる（不在は後ろの位置でも不在のまま）。
+        boolean headCloseAbsent = false;
+        boolean bodyTagAbsent = false;
         int i = 0;
         while (i < length) {
             int lt = html.indexOf('<', i);
@@ -677,11 +685,32 @@ public class DocumentTextExtractorImpl implements DocumentTextExtractor, Documen
                 if (openEnd < 0) {
                     break;
                 }
-                int closeEnd = findRawTextClose(lower, rawTextTag, openEnd + 1);
-                if (closeEnd < 0) {
-                    break;
+                boolean head = "head".equals(rawTextTag);
+                if (!head || !headCloseAbsent) {
+                    int closeEnd = findRawTextClose(lower, rawTextTag, openEnd + 1);
+                    if (closeEnd >= 0) {
+                        i = closeEnd;
+                        continue;
+                    }
+                    if (!head) {
+                        // script/style の閉じ忘れは従来どおりそこで打ち切る。
+                        break;
+                    }
+                    headCloseAbsent = true;
                 }
-                i = closeEnd;
+                // head の閉じタグ省略: body 開始タグの手前まで捨てる。
+                // body も無ければ head タグだけを普通のタグとして除去して進む。
+                if (bodyTagAbsent) {
+                    i = openEnd + 1;
+                    continue;
+                }
+                int bodyStart = findBodyTagStart(lower, openEnd + 1);
+                if (bodyStart < 0) {
+                    bodyTagAbsent = true;
+                    i = openEnd + 1;
+                } else {
+                    i = bodyStart;
+                }
                 continue;
             }
             int gt = html.indexOf('>', lt + 1);
@@ -767,7 +796,27 @@ public class DocumentTextExtractorImpl implements DocumentTextExtractor, Documen
         }
     }
 
-    /** {@code <br\s*/?>} と対象要素の閉じタグ {@code </名前\s*>} かどうか。 */
+    /**
+     * body 開始タグ（要素名の直後が空白・スラッシュ・閉じ括弧のもの）の位置を返す。無ければ -1。
+     * 候補ごとに走査位置を進めるため、全体で線形時間に収まる。
+     */
+    private static int findBodyTagStart(String lower, int from) {
+        int searchFrom = from;
+        while (true) {
+            int candidate = lower.indexOf("<body", searchFrom);
+            if (candidate < 0) {
+                return -1;
+            }
+            int after = candidate + "<body".length();
+            if (after >= lower.length() || isHtmlSpace(lower.charAt(after))
+                    || lower.charAt(after) == '/' || lower.charAt(after) == '>') {
+                return candidate;
+            }
+            searchFrom = candidate + 2;
+        }
+    }
+
+    /** br 要素（空白と末尾のスラッシュを許す）と対象要素の閉じタグかどうか。 */
     private static boolean isLineBreakTag(String lower, int lt, int gt) {
         if (lt + 1 < gt && lower.charAt(lt + 1) == '/') {
             int nameStart = lt + 2;
