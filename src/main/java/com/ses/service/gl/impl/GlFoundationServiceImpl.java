@@ -138,7 +138,7 @@ public class GlFoundationServiceImpl implements GlFoundationService {
                 throw BusinessException.of(409, "error.gl.setting.duplicateEffectiveFrom",
                         request.getEffectiveFrom().toString());
             }
-            syncOutsourcingDisplaySection(tenantId, entityId, created.getOutsourcingDisplaySection(), request.getReason());
+            syncOutsourcingDisplaySection(tenantId, entityId, created, request.getReason());
             historyService.record(tenantId, entityId, "SETTING", created.getId(), "CREATE",
                     null, created, scopeService.currentUserId(), scopeService.currentUserName(), request.getReason());
             return created;
@@ -173,7 +173,7 @@ public class GlFoundationServiceImpl implements GlFoundationService {
             throw BusinessException.of(409, "error.common.optimisticLock");
         }
         existing.setVersion(existing.getVersion() + 1);
-        syncOutsourcingDisplaySection(tenantId, entityId, existing.getOutsourcingDisplaySection(), request.getReason());
+        syncOutsourcingDisplaySection(tenantId, entityId, existing, request.getReason());
         historyService.record(tenantId, entityId, "SETTING", existing.getId(), "UPDATE",
                 before, existing, scopeService.currentUserId(), scopeService.currentUserName(), request.getReason());
         return existing;
@@ -253,9 +253,19 @@ public class GlFoundationServiceImpl implements GlFoundationService {
         target.setNormalBusinessCycleDays(req.getNormalBusinessCycleDays());
     }
 
-    /** 外注費（5110）の表示区分を会計設定に合わせて同期する（#1576）。 */
-    private void syncOutsourcingDisplaySection(String tenantId, Long entityId, String section, String reason) {
+    /**
+     * 外注費（5110）の表示区分を会計設定に合わせて同期する（#1576）。
+     * 科目マスタは現在の表示区分を持つため、保存した設定が今日時点で有効な設定
+     * （適用開始日が今日以前で最新のもの）のときだけ同期する。過去の設定（より新しい
+     * 設定に置き換わったもの）や未来の設定を保存しても現在の表示区分は変えない。
+     */
+    private void syncOutsourcingDisplaySection(String tenantId, Long entityId, GlSetting saved, String reason) {
+        String section = saved.getOutsourcingDisplaySection();
         if (section == null || section.isBlank()) return;
+        GlSetting effectiveToday = settingMapper.selectEffective(tenantId, entityId, LocalDate.now(clock));
+        if (effectiveToday == null || !Objects.equals(effectiveToday.getId(), saved.getId())) {
+            return;
+        }
         GlAccount outsourcing = accountMapper.selectOne(new LambdaQueryWrapper<GlAccount>()
                 .eq(GlAccount::getTenantId, tenantId)
                 .eq(GlAccount::getLegalEntityId, entityId)
@@ -436,6 +446,15 @@ public class GlFoundationServiceImpl implements GlFoundationService {
                 .eq(GlAccount::getTenantId, tenantId)
                 .eq(GlAccount::getLegalEntityId, entityId));
         Set<String> existingCodes = existing.stream().map(GlAccount::getCode).collect(Collectors.toSet());
+        // 外注費（5110）を新規投入するときは、既定値でなく今日時点で有効な設定の表示区分に合わせる。
+        String outsourcingSection = null;
+        if (!existingCodes.contains(GlDefaultAccounts.CODE_OUTSOURCING)) {
+            GlSetting effectiveToday = settingMapper.selectEffective(tenantId, entityId, LocalDate.now(clock));
+            if (effectiveToday != null && effectiveToday.getOutsourcingDisplaySection() != null
+                    && !effectiveToday.getOutsourcingDisplaySection().isBlank()) {
+                outsourcingSection = effectiveToday.getOutsourcingDisplaySection();
+            }
+        }
         int inserted = 0;
         for (GlDefaultAccounts.AccountDef def : GlDefaultAccounts.DEFAULTS) {
             if (existingCodes.contains(def.code())) {
@@ -448,7 +467,8 @@ public class GlFoundationServiceImpl implements GlFoundationService {
             account.setName(def.name());
             account.setNameKana(def.nameKana());
             account.setCategory(def.category());
-            account.setDisplaySection(def.displaySection());
+            account.setDisplaySection(GlDefaultAccounts.CODE_OUTSOURCING.equals(def.code())
+                    && outsourcingSection != null ? outsourcingSection : def.displaySection());
             account.setNormalBalance(def.normalBalance());
             account.setSubledgerType(def.subledgerType());
             account.setDefaultTaxCode(def.defaultTaxCode());

@@ -20,7 +20,9 @@ $(function () {
             .then(function (list) { bankAccounts = list || []; bankDeferred.resolve(); })
             .fail(function () { bankAccounts = []; bankDeferred.resolve(); });
         return $.when(
-            GL.api('/api/general-ledger/accounts?legalEntityId=' + entityId + '&includeDisabled=false').then(function (list) { accounts = list || []; }),
+            /* 無効科目も読み込む。候補には出さないが、下書き明細が使っている科目は
+               現在値として表示・保持する（出さないと科目欄が空に見える） */
+            GL.api('/api/general-ledger/accounts?legalEntityId=' + entityId + '&includeDisabled=true').then(function (list) { accounts = list || []; }),
             GL.api('/api/general-ledger/tax-codes').then(function (list) { taxCodes = list || []; }),
             GL.api('/api/general-ledger/templates').then(function (list) {
                 templates = list || [];
@@ -31,6 +33,24 @@ $(function () {
             }),
             bankDeferred.promise()
         );
+    }
+
+    function isEnabledAccount(a) {
+        return a.enabled !== 0;
+    }
+
+    function accountLabel(a) {
+        return a.code + ' ' + a.name
+            + (isEnabledAccount(a) ? '' : '（' + SES.i18n.t('gl.account.disabled', '無効') + '）');
+    }
+
+    /* 文字入力からの解決は有効な科目だけ（無効科目を新規に選べないようにする）。
+       明細の現在値である無効科目は隠しID側で保持する */
+    function findEnabledAccountByText(val) {
+        const code = val.split(' ')[0];
+        return accounts.find(function (a) {
+            return isEnabledAccount(a) && (a.code === code || (a.code + ' ' + a.name) === val || a.name === val);
+        }) || null;
     }
 
     function isBankAccount(acct) {
@@ -58,8 +78,7 @@ $(function () {
         }
         const val = ($tr.find('.ln-acct-input').val() || '').trim();
         if (!val) return null;
-        const code = val.split(' ')[0];
-        return accounts.find(function (a) { return a.code === code || (a.code + ' ' + a.name) === val || a.name === val; }) || null;
+        return findEnabledAccountByText(val);
     }
 
     function syncSubledgerControl($tr) {
@@ -161,7 +180,7 @@ $(function () {
     }
 
     function accountSuggestItems() {
-        return accounts.map(function (a) {
+        return accounts.filter(isEnabledAccount).map(function (a) {
             return { value: a.code + ' ' + a.name, label: a.category, id: a.id, code: a.code };
         });
     }
@@ -178,7 +197,7 @@ $(function () {
     function addLineRow(data) {
         const d = data || { side: 'DEBIT', amount: '' };
         const acct = accounts.find(function (a) { return a.id === d.accountId; });
-        const acctText = acct ? (acct.code + ' ' + acct.name) : '';
+        const acctText = acct ? accountLabel(acct) : '';
         const $tr = $('<tr></tr>');
         $tr.append('<td><select class="form-select form-select-sm ln-side">'
             + '<option value="DEBIT"' + (d.side === 'DEBIT' ? ' selected' : '') + '>借方</option>'
@@ -222,8 +241,9 @@ $(function () {
                 syncSubledgerControl($tr);
                 return;
             }
-            const code = val.split(' ')[0];
-            const found = accounts.find(function (a) { return a.code === code || (a.code + ' ' + a.name) === val || a.name === val; });
+            /* 明細の現在値（無効科目を含む）へ戻したときだけ、その科目を保持する。
+               それ以外は有効な科目だけを解決する */
+            const found = (acct && val === accountLabel(acct)) ? acct : findEnabledAccountByText(val);
             // 候補に無い文字へ書き換えた場合は古い科目IDを残さず空にする（中9）
             $tr.find('.ln-acct-id').val(found ? found.id : '');
             syncSubledgerControl($tr);
@@ -256,8 +276,7 @@ $(function () {
             const acctVal = $tr.find('.ln-acct-input').val().trim();
             let acctId = $tr.find('.ln-acct-id').val();
             if (!acctId && acctVal) {
-                const code = acctVal.split(' ')[0];
-                const found = accounts.find(function (a) { return a.code === code || a.name === acctVal; });
+                const found = findEnabledAccountByText(acctVal);
                 if (found) acctId = found.id;
             }
             const invRegRaw = $tr.find('.ln-inv-reg').val();
@@ -396,7 +415,8 @@ $(function () {
         $('#enSummary').val(tpl.defaultSummary);
         $('#enLinesBody').empty();
         (tpl.lines || []).forEach(function (tl) {
-            const acct = accounts.find(function (a) { return a.code === tl.accountCode; });
+            /* テンプレート適用は新規作成なので、無効科目は持ち込まず空欄で選び直させる */
+            const acct = accounts.find(function (a) { return a.code === tl.accountCode && isEnabledAccount(a); });
             addLineRow({ side: tl.side, accountId: acct ? acct.id : null, taxCode: tl.taxCode, description: tl.description });
         });
     });

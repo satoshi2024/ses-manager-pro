@@ -45,6 +45,7 @@ import java.nio.charset.Charset;
 import java.nio.charset.StandardCharsets;
 import java.time.LocalDate;
 import java.time.LocalDateTime;
+import java.time.ZoneId;
 import java.util.List;
 import java.util.Map;
 import java.util.Random;
@@ -323,6 +324,45 @@ class GeneralLedgerH2IntegrationTest {
         editSecond.setBookkeepingStartDate(LocalDate.of(2026, 1, 1));
         editSecond.setTaxRoundingMode("HALF_UP");
         assertThat(foundationService.saveSetting(editSecond).getTaxRoundingMode()).isEqualTo("HALF_UP");
+    }
+
+    /**
+     * PR #1684 第2回review低1: 過去・未来の設定を保存しても外注費（5110）の現在の
+     * 表示区分は変わらず、今日時点で有効な設定の保存だけが同期する。
+     */
+    @Test
+    void reviewR2_過去と未来の設定保存で外注費表示区分が変わらない() {
+        LocalDate today = LocalDate.now(ZoneId.of("Asia/Tokyo"));
+        foundationService.initializeDefaultAccounts(ENTITY_A);
+        assertThat(accountsByCode(ENTITY_A).get("5110").getDisplaySection()).isEqualTo("COST_OF_SALES");
+
+        // 過去設定（売上原価）の後に現在有効な設定（販管費）を作ると販管費へ同期する
+        var past = foundationService.saveSetting(settingReqAt(ENTITY_A, today.minusYears(2), "COST_OF_SALES"));
+        var current = foundationService.saveSetting(settingReqAt(ENTITY_A, today.minusYears(1), "SGA"));
+        assertThat(accountsByCode(ENTITY_A).get("5110").getDisplaySection()).isEqualTo("SGA");
+
+        // 指摘の再現: 過去設定の変更理由だけ直して保存しても販管費のまま
+        foundationService.saveSetting(editSettingReq(ENTITY_A, past.getId(), "COST_OF_SALES", "理由だけ修正"));
+        assertThat(accountsByCode(ENTITY_A).get("5110").getDisplaySection()).isEqualTo("SGA");
+
+        // さらに過去の設定を新規作成しても販管費のまま
+        foundationService.saveSetting(settingReqAt(ENTITY_A, today.minusYears(3), "COST_OF_SALES"));
+        assertThat(accountsByCode(ENTITY_A).get("5110").getDisplaySection()).isEqualTo("SGA");
+
+        // 未来設定の新規作成・編集でも今日の表示区分は変えない
+        var future = foundationService.saveSetting(settingReqAt(ENTITY_A, today.plusYears(1), "COST_OF_SALES"));
+        assertThat(accountsByCode(ENTITY_A).get("5110").getDisplaySection()).isEqualTo("SGA");
+        foundationService.saveSetting(editSettingReq(ENTITY_A, future.getId(), "COST_OF_SALES", "理由だけ修正"));
+        assertThat(accountsByCode(ENTITY_A).get("5110").getDisplaySection()).isEqualTo("SGA");
+
+        // 今日時点で有効な設定の編集はこれまでどおり同期する
+        foundationService.saveSetting(editSettingReq(ENTITY_A, current.getId(), "COST_OF_SALES", "区分変更"));
+        assertThat(accountsByCode(ENTITY_A).get("5110").getDisplaySection()).isEqualTo("COST_OF_SALES");
+
+        // 初期科目の投入時も今日時点で有効な設定（販管費）に合わせる
+        foundationService.saveSetting(settingReqAt(ENTITY_B, today.minusYears(1), "SGA"));
+        foundationService.initializeDefaultAccounts(ENTITY_B);
+        assertThat(accountsByCode(ENTITY_B).get("5110").getDisplaySection()).isEqualTo("SGA");
     }
 
     @Test
@@ -810,6 +850,25 @@ class GeneralLedgerH2IntegrationTest {
         r.setTaxCalculationMethod("GENERAL");
         r.setTaxRoundingMode("DOWN");
         r.setNormalBusinessCycleMonths(2);
+        return r;
+    }
+
+    private static SettingSaveRequest settingReqAt(Long entityId, LocalDate effectiveFrom, String outsourcingSection) {
+        SettingSaveRequest r = settingReq(entityId, "TAXABLE", "EXCLUSIVE");
+        r.setEffectiveFrom(effectiveFrom);
+        r.setBookkeepingStartDate(effectiveFrom);
+        r.setOutsourcingDisplaySection(outsourcingSection);
+        return r;
+    }
+
+    /** 一覧から読み直した id・version で既存設定の編集リクエストを作る。 */
+    private SettingSaveRequest editSettingReq(Long entityId, Long settingId, String outsourcingSection, String reason) {
+        var saved = foundationService.listSettings(entityId).stream()
+                .filter(s -> s.getId().equals(settingId)).findFirst().orElseThrow();
+        SettingSaveRequest r = settingReqAt(entityId, saved.getEffectiveFrom(), outsourcingSection);
+        r.setId(saved.getId());
+        r.setVersion(saved.getVersion());
+        r.setReason(reason);
         return r;
     }
 
