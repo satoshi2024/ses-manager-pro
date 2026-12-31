@@ -215,10 +215,7 @@
     function showError(error) {
         const el = document.getElementById('leaveError');
         // read() が投げる Error にはサーバーの理由が入っているため、そのまま表示する（#227）
-        const message = typeof error === 'string' ? error : (error && error.message);
-        const text = message && String(message).trim()
-            ? String(message)
-            : t('leave.error', '休暇の処理に失敗しました');
+        const text = SES.errorText(error, t('leave.error', '休暇の処理に失敗しました'));
         el.textContent = text;
         el.classList.remove('d-none');
     }

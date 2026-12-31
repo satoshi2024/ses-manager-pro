@@ -322,7 +322,7 @@ function saveExpense() {
     }).catch(error => {
         // pwaQueue経由はSES.apiの共通トーストを通らないため、入力エラーをここで表示する（#475）。
         // モーダルは閉じず入力を残し、修正して再保存できるようにする。
-        SES.toast.error((error && error.message) || SES.i18n.t('common.error', '処理に失敗しました'));
+        SES.toast.error(SES.errorText(error, SES.i18n.t('common.error', '処理に失敗しました')));
     });
 }
 

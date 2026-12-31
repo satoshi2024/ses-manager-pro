@@ -121,7 +121,7 @@ public class GlFoundationServiceImpl implements GlFoundationService {
             GlSetting created = new GlSetting();
             created.setTenantId(tenantId);
             created.setLegalEntityId(entityId);
-            applySettingFields(created, request);
+            applySettingFields(created, request, true);
             created.setCreatedBy(scopeService.currentUserId());
             created.setUpdatedBy(scopeService.currentUserId());
             settingMapper.insert(created);
@@ -130,8 +130,11 @@ public class GlFoundationServiceImpl implements GlFoundationService {
                     null, created, scopeService.currentUserId(), scopeService.currentUserName(), request.getReason());
             return created;
         }
+        if (request.getVersion() != null && !Objects.equals(existing.getVersion(), request.getVersion())) {
+            throw BusinessException.of(409, "error.common.optimisticLock");
+        }
         GlSetting before = copySetting(existing);
-        applySettingFields(existing, request);
+        applySettingFields(existing, request, false);
         existing.setUpdatedBy(scopeService.currentUserId());
         int updated = settingMapper.update(null, new UpdateWrapper<GlSetting>()
                 .eq("id", existing.getId())
@@ -199,20 +202,39 @@ public class GlFoundationServiceImpl implements GlFoundationService {
         }
     }
 
-    private void applySettingFields(GlSetting target, SettingSaveRequest req) {
+    /**
+     * 設定項目を反映する。未送信（null/空）の任意項目は、更新時は既存値を保持し
+     * 新規時だけ既定値を入れる（編集で既定値へ戻さない。#1675）。
+     * autoPostingStartDate / normalBusinessCycleDays は画面で空にして消せる項目のため null をクリアとして扱う。
+     */
+    private void applySettingFields(GlSetting target, SettingSaveRequest req, boolean create) {
         target.setEffectiveFrom(req.getEffectiveFrom());
         target.setBookkeepingStartDate(req.getBookkeepingStartDate());
         target.setAutoPostingStartDate(req.getAutoPostingStartDate());
         target.setTaxAccountingMethod(req.getTaxAccountingMethod());
         target.setTaxPayerType(req.getTaxPayerType());
         target.setTaxCalculationMethod("GENERAL");
-        target.setSmallAmountExceptionEnabled(req.getSmallAmountExceptionEnabled() == null ? 1 : req.getSmallAmountExceptionEnabled());
-        target.setDepreciationPostingFrequency(req.getDepreciationPostingFrequency() == null || req.getDepreciationPostingFrequency().isBlank()
-                ? "YEAR_END" : req.getDepreciationPostingFrequency());
-        target.setOutsourcingDisplaySection(req.getOutsourcingDisplaySection() == null || req.getOutsourcingDisplaySection().isBlank()
-                ? "COST_OF_SALES" : req.getOutsourcingDisplaySection());
+        if (req.getSmallAmountExceptionEnabled() != null) {
+            target.setSmallAmountExceptionEnabled(req.getSmallAmountExceptionEnabled());
+        } else if (create) {
+            target.setSmallAmountExceptionEnabled(1);
+        }
+        if (req.getDepreciationPostingFrequency() != null && !req.getDepreciationPostingFrequency().isBlank()) {
+            target.setDepreciationPostingFrequency(req.getDepreciationPostingFrequency());
+        } else if (create) {
+            target.setDepreciationPostingFrequency("YEAR_END");
+        }
+        if (req.getOutsourcingDisplaySection() != null && !req.getOutsourcingDisplaySection().isBlank()) {
+            target.setOutsourcingDisplaySection(req.getOutsourcingDisplaySection());
+        } else if (create) {
+            target.setOutsourcingDisplaySection("COST_OF_SALES");
+        }
         target.setTaxRoundingMode(req.getTaxRoundingMode());
-        target.setNormalBusinessCycleMonths(req.getNormalBusinessCycleMonths() == null ? 2 : req.getNormalBusinessCycleMonths());
+        if (req.getNormalBusinessCycleMonths() != null) {
+            target.setNormalBusinessCycleMonths(req.getNormalBusinessCycleMonths());
+        } else if (create) {
+            target.setNormalBusinessCycleMonths(2);
+        }
         target.setNormalBusinessCycleDays(req.getNormalBusinessCycleDays());
     }
 
@@ -288,6 +310,9 @@ public class GlFoundationServiceImpl implements GlFoundationService {
             throw BusinessException.of(404, "error.gl.period.notFound");
         }
         Long entityId = scopeService.requireLegalEntityAccess(target.getLegalEntityId());
+        if (request.getVersion() != null && !Objects.equals(target.getVersion(), request.getVersion())) {
+            throw BusinessException.of(409, "error.common.optimisticLock");
+        }
         if ("FINALIZED".equals(target.getStatus())) {
             throw BusinessException.of(409, "error.gl.period.finalized");
         }
@@ -423,7 +448,7 @@ public class GlFoundationServiceImpl implements GlFoundationService {
     public AccountView createAccount(AccountSaveRequest request) {
         String tenantId = scopeService.requireTenantId();
         Long entityId = scopeService.requireLegalEntityAccess(request.getLegalEntityId());
-        validateAccount(request);
+        validateAccount(request, null);
         Long dup = accountMapper.selectCount(new LambdaQueryWrapper<GlAccount>()
                 .eq(GlAccount::getTenantId, tenantId)
                 .eq(GlAccount::getLegalEntityId, entityId)
@@ -434,7 +459,7 @@ public class GlFoundationServiceImpl implements GlFoundationService {
         GlAccount account = new GlAccount();
         account.setTenantId(tenantId);
         account.setLegalEntityId(entityId);
-        applyAccountFields(account, request);
+        applyAccountFields(account, request, true);
         account.setCreatedBy(scopeService.currentUserId());
         account.setUpdatedBy(scopeService.currentUserId());
         accountMapper.insert(account);
@@ -452,7 +477,10 @@ public class GlFoundationServiceImpl implements GlFoundationService {
             throw BusinessException.of(404, "error.gl.account.notFound");
         }
         scopeService.assertEntityAccess(target.getTenantId(), target.getLegalEntityId());
-        validateAccount(request);
+        if (request.getVersion() != null && !Objects.equals(target.getVersion(), request.getVersion())) {
+            throw BusinessException.of(409, "error.common.optimisticLock");
+        }
+        validateAccount(request, target);
 
         long postedCount = accountMapper.countPostedLines(tenantId, accountId);
         if (postedCount > 0) {
@@ -473,7 +501,7 @@ public class GlFoundationServiceImpl implements GlFoundationService {
         }
 
         GlAccount before = copyAccount(target);
-        applyAccountFields(target, request);
+        applyAccountFields(target, request, false);
         target.setUpdatedBy(scopeService.currentUserId());
         int updated = accountMapper.updateById(target);
         if (updated != 1) {
@@ -505,7 +533,7 @@ public class GlFoundationServiceImpl implements GlFoundationService {
         accountMapper.deleteById(accountId);
     }
 
-    private void validateAccount(AccountSaveRequest req) {
+    private void validateAccount(AccountSaveRequest req, GlAccount existing) {
         if (!CATEGORIES.contains(req.getCategory())) {
             throw BusinessException.of(400, "error.gl.account.invalidCategory");
         }
@@ -515,30 +543,67 @@ public class GlFoundationServiceImpl implements GlFoundationService {
         if (!NORMAL_BALANCES.contains(req.getNormalBalance())) {
             throw BusinessException.of(400, "error.gl.account.invalidNormalBalance");
         }
-        if (!SUBLEDGER_TYPES.contains(req.getSubledgerType())) {
+        String subledgerType = req.getSubledgerType() == null || req.getSubledgerType().isBlank()
+                ? (existing == null ? "NONE" : existing.getSubledgerType()) : req.getSubledgerType();
+        if (!SUBLEDGER_TYPES.contains(subledgerType)) {
             throw BusinessException.of(400, "error.gl.account.invalidSubledgerType");
         }
-        LocalDate validFrom = req.getValidFrom() == null ? LocalDate.of(2000, 1, 1) : req.getValidFrom();
+        LocalDate validFrom = req.getValidFrom() != null ? req.getValidFrom()
+                : existing != null && existing.getValidFrom() != null ? existing.getValidFrom()
+                : LocalDate.of(2000, 1, 1);
         if (req.getValidTo() != null && req.getValidTo().isBefore(validFrom)) {
             throw BusinessException.of(400, "error.gl.period.invalidDateRange");
         }
     }
 
-    private void applyAccountFields(GlAccount target, AccountSaveRequest req) {
+    /**
+     * 科目項目を反映する。編集画面に欄が無い項目（表示順・有効/無効等）は未送信（null）なら
+     * 既存値を保持し、明示送信（表示順0・無効0含む）だけを反映する（#1675）。
+     * 新規時の表示順は初期科目と同じく科目コードの数値を既定とし、先頭へ出ないようにする。
+     */
+    private void applyAccountFields(GlAccount target, AccountSaveRequest req, boolean create) {
         target.setCode(req.getCode().trim());
         target.setName(req.getName().trim());
         target.setNameKana(blankToNull(req.getNameKana()));
         target.setCategory(req.getCategory());
         target.setDisplaySection(req.getDisplaySection());
         target.setNormalBalance(req.getNormalBalance());
-        target.setSubledgerType(req.getSubledgerType());
+        if (req.getSubledgerType() != null && !req.getSubledgerType().isBlank()) {
+            target.setSubledgerType(req.getSubledgerType());
+        } else if (create) {
+            target.setSubledgerType("NONE");
+        }
         target.setDefaultTaxCode(blankToNull(req.getDefaultTaxCode()));
         target.setEtaxAccountCode(blankToNull(req.getEtaxAccountCode()));
         target.setDetailStatementType(blankToNull(req.getDetailStatementType()));
-        target.setValidFrom(req.getValidFrom() == null ? LocalDate.of(2000, 1, 1) : req.getValidFrom());
+        if (req.getValidFrom() != null) {
+            target.setValidFrom(req.getValidFrom());
+        } else if (create) {
+            target.setValidFrom(LocalDate.of(2000, 1, 1));
+        }
         target.setValidTo(req.getValidTo());
-        target.setSortOrder(req.getSortOrder() == null ? 0 : req.getSortOrder());
-        target.setEnabled(req.getEnabled() == null ? 1 : req.getEnabled());
+        if (req.getSortOrder() != null) {
+            target.setSortOrder(req.getSortOrder());
+        } else if (create) {
+            target.setSortOrder(defaultSortOrder(req.getCode()));
+        }
+        if (req.getEnabled() != null) {
+            target.setEnabled(req.getEnabled());
+        } else if (create) {
+            target.setEnabled(1);
+        }
+    }
+
+    /** 初期科目（GlDefaultAccounts）と同じく、数字コードはその数値を表示順の既定にする。 */
+    private static int defaultSortOrder(String code) {
+        if (code == null) {
+            return 0;
+        }
+        try {
+            return Integer.parseInt(code.trim());
+        } catch (NumberFormatException e) {
+            return 0;
+        }
     }
 
     @Override
@@ -703,6 +768,7 @@ public class GlFoundationServiceImpl implements GlFoundationService {
         v.setEnabled(a.getEnabled());
         v.setUsedInPostedEntry(usedInPostedEntry);
         v.setHasEtaxCode(a.getEtaxAccountCode() != null && !a.getEtaxAccountCode().isBlank());
+        v.setVersion(a.getVersion());
         return v;
     }
 

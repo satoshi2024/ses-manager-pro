@@ -1,6 +1,7 @@
 package com.ses.scheduler.gl;
 
 import com.ses.config.gl.GeneralLedgerProperties;
+import com.ses.service.accounting.AccountingTenantContextHolder;
 import com.ses.service.accounting.AccountingTenantInventoryProperties;
 import com.ses.service.gl.GlJournalIntegrityService;
 import lombok.RequiredArgsConstructor;
@@ -30,7 +31,8 @@ public class GlJournalIntegrityScheduler {
         }
         for (String tenantId : tenantInventory.normalizedIds()) {
             try {
-                integrityService.checkTenant(tenantId, true);
+                AccountingTenantContextHolder.runWithTenant(tenantId,
+                        () -> integrityService.checkTenant(tenantId, true));
             } catch (Exception e) {
                 log.error("仕訳整合点検バッチで例外が発生しました: tenant={}", tenantId, e);
             }

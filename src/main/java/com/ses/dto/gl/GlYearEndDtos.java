@@ -1,6 +1,7 @@
 package com.ses.dto.gl;
 
 import com.ses.service.gl.GlConsumptionTaxCalculator;
+import jakarta.validation.constraints.Digits;
 import jakarta.validation.constraints.NotBlank;
 import jakarta.validation.constraints.NotNull;
 import jakarta.validation.constraints.Size;
@@ -70,6 +71,7 @@ public final class GlYearEndDtos {
         @NotNull(message = "error.gl.validation.accountRequired")
         private Long creditAccountId;
         @NotNull(message = "error.gl.validation.amountRequired")
+        @Digits(integer = 18, fraction = 100, message = "error.gl.validation.amountTooLarge")
         private BigDecimal amount;
         private String partnerName;
         @NotBlank(message = "error.gl.validation.summaryRequired")
@@ -84,6 +86,7 @@ public final class GlYearEndDtos {
         @NotNull(message = "error.gl.validation.periodRequired")
         private Long periodId;
         /** 申告ソフト計算値で上書きする場合に指定（未指定時は見積または仮受-仮払差額） */
+        @Digits(integer = 18, fraction = 100, message = "error.gl.validation.amountTooLarge")
         private BigDecimal overridePayableAmount;
     }
 
@@ -94,6 +97,7 @@ public final class GlYearEndDtos {
         @NotNull(message = "error.gl.validation.periodRequired")
         private Long periodId;
         @NotNull(message = "error.gl.validation.amountRequired")
+        @Digits(integer = 18, fraction = 100, message = "error.gl.validation.amountTooLarge")
         private BigDecimal taxAmount;
         @Size(max = 500, message = "error.gl.validation.summaryTooLong")
         private String summary;
@@ -109,6 +113,7 @@ public final class GlYearEndDtos {
         @NotNull(message = "error.gl.validation.dateRequired")
         private LocalDate transactionDate;
         @NotNull(message = "error.gl.validation.amountRequired")
+        @Digits(integer = 18, fraction = 100, message = "error.gl.validation.amountTooLarge")
         private BigDecimal amount;
         @NotNull(message = "error.gl.validation.accountRequired")
         private Long creditAccountId;

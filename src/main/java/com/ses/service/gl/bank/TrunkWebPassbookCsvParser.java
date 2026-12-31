@@ -372,7 +372,8 @@ public class TrunkWebPassbookCsvParser implements BankStatementParser {
             }
         }
         s = digits.toString().trim();
-        if (!s.matches("\\d+")) {
+        // 金額列は DECIMAL(18,0)。19桁以上は取込時のDB例外(500)にせず行エラーにする（#1677）
+        if (!s.matches("\\d+") || s.replaceFirst("^0+", "").length() > 18) {
             errors.add(new RowError(fileRow, "AMOUNT_FORMAT", label + "が読めません: " + raw));
             return null;
         }
