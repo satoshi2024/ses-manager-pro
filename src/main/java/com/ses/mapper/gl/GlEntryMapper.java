@@ -77,9 +77,11 @@ public interface GlEntryMapper extends AppendOnlyMapper<GlEntry> {
     @Select("SELECT COUNT(*) FROM t_gl_entry WHERE tenant_id = #{tenantId} AND period_id = #{periodId}")
     long countByPeriod(@Param("tenantId") String tenantId, @Param("periodId") Long periodId);
 
-    /** CSV用: 指定IDの仕訳番号を一括取得する。 */
+    /** CSV・関連リンク表示用: 指定IDの仕訳番号と期番号を一括取得する（#1667）。 */
     @Select("<script>"
-            + "SELECT id, entry_number AS entryNumber FROM t_gl_entry WHERE tenant_id = #{tenantId} AND id IN "
+            + "SELECT e.id, e.entry_number AS entryNumber, p.period_number AS periodNumber "
+            + "FROM t_gl_entry e LEFT JOIN t_gl_period p ON p.id = e.period_id "
+            + "WHERE e.tenant_id = #{tenantId} AND e.id IN "
             + "<foreach collection='ids' item='id' open='(' separator=',' close=')'>#{id}</foreach>"
             + "</script>")
     List<Map<String, Object>> selectEntryNumbersByIds(@Param("tenantId") String tenantId,

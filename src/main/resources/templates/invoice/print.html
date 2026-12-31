@@ -90,7 +90,9 @@
             unitPrice: [[#{invoice.edit.unitPrice}]],
             taxCategory: [[#{invoice.edit.taxCategory}]],
             taxExempt: [[#{invoice.edit.taxExempt}]],
+            taxNonTaxable: [[#{invoice.edit.taxNonTaxable}]],
             exemptAmount: [[#{invoice.print.exemptAmount}]],
+            nonTaxableAmount: [[#{invoice.print.nonTaxableAmount}]],
             remarks: [[#{invoice.payment.remarks}]],
             tel: [[#{invoice.print.tel}]],
             staff: [[#{invoice.print.staff}]],
@@ -287,7 +289,8 @@
                     return;
                 }
                 const taxLabel = item.taxCategory === '8R' ? labels.taxReduced
-                    : item.taxCategory === 'EXEMPT' ? labels.taxExempt : taxPct + '%';
+                    : item.taxCategory === 'EXEMPT' ? labels.taxExempt
+                    : item.taxCategory === 'NONTAX' ? labels.taxNonTaxable : taxPct + '%';
                 // #863: 要員名・期間・実績・精算幅は専用列から1回だけ描く。
                 // 旧データは itemName/detailText に埋込み済みのため重複分を出さない。
                 const display = (item.engineerDisplayName || '').trim();
@@ -344,7 +347,15 @@
                     totalsHtml += totalRow(printMessage(esc(labels.taxableSubtotal), '8'), data.taxable8);
                     totalsHtml += totalRow(printMessage(esc(labels.taxWithRate), '8'), data.tax8);
                 }
-                if (Number(data.exemptAmount || 0) !== 0) {
+                // #1682: 対象外（不課税）と非課税は分けて出す。内訳が無い旧データは従来の一括表示。
+                if (data.outOfScopeAmount != null || data.nonTaxableAmount != null) {
+                    if (Number(data.outOfScopeAmount || 0) !== 0) {
+                        totalsHtml += totalRow(esc(labels.exemptAmount), data.outOfScopeAmount);
+                    }
+                    if (Number(data.nonTaxableAmount || 0) !== 0) {
+                        totalsHtml += totalRow(esc(labels.nonTaxableAmount), data.nonTaxableAmount);
+                    }
+                } else if (Number(data.exemptAmount || 0) !== 0) {
                     totalsHtml += totalRow(esc(labels.exemptAmount), data.exemptAmount);
                 }
             } else {

@@ -219,8 +219,7 @@
     function esc(input) { return SES.escapeHtml(String(input ?? '')); }
     function showError(error) {
         const el = document.getElementById('overtimeAgreementError');
-        const message = error && error.message ? error.message : error;
-        el.textContent = message || t('overtimeAgreement.error', '36協定の処理に失敗しました');
+        el.textContent = SES.errorText(error, t('overtimeAgreement.error', '36協定の処理に失敗しました'));
         el.classList.remove('d-none');
     }
     function clearError() { document.getElementById('overtimeAgreementError').classList.add('d-none'); }

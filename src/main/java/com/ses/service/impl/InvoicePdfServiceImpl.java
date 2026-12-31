@@ -66,7 +66,7 @@ public class InvoicePdfServiceImpl implements InvoicePdfService {
                          String colDescription, String totalLabel,
                          String originalInvoiceNoLabel, String originalTransactionDateLabel,
                          String settlementRangeLabel, String actualHoursLabel,
-                         String taxableLabel, String taxLabel, String exemptLabel,
+                         String taxableLabel, String taxLabel, String exemptLabel, String nonTaxableLabel,
                          String reducedLabel,
                          String projectLabel, String periodLabel,
                          String upperLimitLabel, String lowerLimitLabel,
@@ -83,7 +83,7 @@ public class InvoicePdfServiceImpl implements InvoicePdfService {
                     bankLabel, remarksLabel, colNo, colItem, colQuantity, colUnit, colUnitPrice,
                     colAmount, colTax, colDescription, totalLabel, originalInvoiceNoLabel,
                     originalTransactionDateLabel,
-                    "精算幅", "実績", "対象 小計", "消費税", "対象外", "軽減",
+                    "精算幅", "実績", "対象 小計", "消費税", "対象外", "非課税", "軽減",
                     "案件", "期間", "上限", "下限", "式");
         }
         static Labels defaults(Locale locale) {
@@ -95,7 +95,7 @@ public class InvoicePdfServiceImpl implements InvoicePdfService {
                             "No", "Item / Description", "Qty", "Unit", "Unit Price", "Amount", "Tax",
                             "Description", "Total (incl. tax)",
                             "Original Invoice No.: ", "Original Transaction Date: ",
-                            "Settlement range", "Actual", "taxable", "Tax", "Exempt", "reduced",
+                            "Settlement range", "Actual", "taxable", "Tax", "Out of scope", "Non-taxable", "reduced",
                             "Project", "Period", "Upper limit", "Lower limit", "lot")
                     : new Labels("請求書", "返還請求書", "ご請求金額（税込）", "返還金額（税込）", "お支払期限:",
                             "下記のとおりご請求申し上げます。", "下記のとおり返還いたします。",
@@ -103,7 +103,7 @@ public class InvoicePdfServiceImpl implements InvoicePdfService {
                             "No", "品目・内容", "数量", "単位", "単価", "金額", "税率",
                             "摘要", "合計（税込）",
                             "元請求書番号: ", "元取引年月日: ",
-                            "精算幅", "実績", "対象 小計", "消費税", "対象外", "軽減",
+                            "精算幅", "実績", "対象 小計", "消費税", "対象外", "非課税", "軽減",
                             "案件", "期間", "上限", "下限", "式");
         }
     }
@@ -429,6 +429,9 @@ public class InvoicePdfServiceImpl implements InvoicePdfService {
                             + japaneseSuffix(labels.reducedLabel(), "軽減");
             case "EXEMPT" -> ja ? labels.exemptLabel()
                     : labels.exemptLabel() + japaneseSuffix(labels.exemptLabel(), "対象外");
+            // #1682: 非課税は対象外（不課税）と分けて印字する。
+            case "NONTAX" -> ja ? labels.nonTaxableLabel()
+                    : labels.nonTaxableLabel() + japaneseSuffix(labels.nonTaxableLabel(), "非課税");
             default -> taxCategory;
         };
     }
@@ -455,7 +458,20 @@ public class InvoicePdfServiceImpl implements InvoicePdfService {
                         + (ja ? sep : japaneseSuffix(labels.taxLabel(), "消費税") + sep)
                         + FormFormats.yen(detail.getTax8(), locale));
             }
-            if (detail.getExemptAmount() != null && detail.getExemptAmount().signum() != 0) {
+            // #1682: 内訳がある場合は対象外（不課税）と非課税を分けて出す。
+            // 内訳が無い旧データは従来どおり exempt_amount を一括表示する。
+            if (detail.getOutOfScopeAmount() != null || detail.getNonTaxableAmount() != null) {
+                if (detail.getOutOfScopeAmount() != null && detail.getOutOfScopeAmount().signum() != 0) {
+                    lines.add(labels.exemptLabel()
+                            + (ja ? sep : japaneseSuffix(labels.exemptLabel(), "対象外") + sep)
+                            + FormFormats.yen(detail.getOutOfScopeAmount(), locale));
+                }
+                if (detail.getNonTaxableAmount() != null && detail.getNonTaxableAmount().signum() != 0) {
+                    lines.add(labels.nonTaxableLabel()
+                            + (ja ? sep : japaneseSuffix(labels.nonTaxableLabel(), "非課税") + sep)
+                            + FormFormats.yen(detail.getNonTaxableAmount(), locale));
+                }
+            } else if (detail.getExemptAmount() != null && detail.getExemptAmount().signum() != 0) {
                 lines.add(labels.exemptLabel()
                         + (ja ? sep : japaneseSuffix(labels.exemptLabel(), "対象外") + sep)
                         + FormFormats.yen(detail.getExemptAmount(), locale));
@@ -859,6 +875,7 @@ public class InvoicePdfServiceImpl implements InvoicePdfService {
                 msg("invoice.pdf.taxable", locale, d.taxableLabel()),
                 msg("invoice.pdf.tax", locale, d.taxLabel()),
                 msg("invoice.pdf.exempt", locale, d.exemptLabel()),
+                msg("invoice.pdf.nonTaxable", locale, d.nonTaxableLabel()),
                 msg("invoice.pdf.reduced", locale, d.reducedLabel()),
                 msg("invoice.pdf.project", locale, d.projectLabel()),
                 msg("invoice.pdf.period", locale, d.periodLabel()),
@@ -879,7 +896,7 @@ public class InvoicePdfServiceImpl implements InvoicePdfService {
                     withJapanese(labels.originalInvoiceNoLabel(), "元請求書番号", locale),
                     withJapanese(labels.originalTransactionDateLabel(), "元取引年月日", locale),
                     labels.settlementRangeLabel(), labels.actualHoursLabel(), labels.taxableLabel(),
-                    labels.taxLabel(), labels.exemptLabel(), labels.reducedLabel(),
+                    labels.taxLabel(), labels.exemptLabel(), labels.nonTaxableLabel(), labels.reducedLabel(),
                     labels.projectLabel(), labels.periodLabel(), labels.upperLimitLabel(),
                     labels.lowerLimitLabel(), labels.unitLotLabel());
         }

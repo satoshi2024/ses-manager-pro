@@ -45,6 +45,7 @@ import java.nio.charset.Charset;
 import java.nio.charset.StandardCharsets;
 import java.time.LocalDate;
 import java.time.LocalDateTime;
+import java.time.ZoneId;
 import java.util.List;
 import java.util.Map;
 import java.util.Random;
@@ -155,6 +156,213 @@ class GeneralLedgerH2IntegrationTest {
         EntryView posted = entryService.getEntry(
                 bookService.searchJournal(filter(ENTITY_A)).getItems().get(0).getId());
         assertThat(posted.getLines().get(0).getAccountName()).isEqualTo("普通預金");
+    }
+
+    /** #1675: 編集で表示順・有効/無効等の未送信項目を既定値へ戻さない。明示送信だけを反映する。 */
+    @Test
+    void issue1675_科目編集で表示順と無効状態が保持され明示送信だけ反映される() {
+        foundationService.saveSetting(settingReq(ENTITY_A, "TAXABLE", "EXCLUSIVE"));
+        foundationService.initializeDefaultAccounts(ENTITY_A);
+        AccountView meeting = accountsByCode(ENTITY_A).get("6210");
+        assertThat(meeting.getSortOrder()).isEqualTo(6210);
+
+        // 編集画面と同じく表示順・有効/無効を送らず名称だけ変える
+        AccountSaveRequest rename = toSaveReq(meeting, meeting.getCategory(), "会議費（改）");
+        rename.setEnabled(null);
+        rename.setSortOrder(null);
+        rename.setSubledgerType(null);
+        rename.setValidFrom(null);
+        rename.setVersion(meeting.getVersion());
+        AccountView renamed = foundationService.updateAccount(meeting.getId(), rename);
+        assertThat(renamed.getSortOrder()).isEqualTo(6210);
+        assertThat(renamed.getEnabled()).isEqualTo(1);
+        assertThat(renamed.getSubledgerType()).isEqualTo(meeting.getSubledgerType());
+        assertThat(renamed.getValidFrom()).isEqualTo(meeting.getValidFrom());
+
+        // 明示送信（表示順0・無効0）は反映され、その後の未送信編集でも保持される
+        AccountSaveRequest explicit = toSaveReq(renamed, renamed.getCategory(), renamed.getName());
+        explicit.setSortOrder(0);
+        explicit.setEnabled(0);
+        AccountView disabled = foundationService.updateAccount(meeting.getId(), explicit);
+        assertThat(disabled.getSortOrder()).isEqualTo(0);
+        assertThat(disabled.getEnabled()).isEqualTo(0);
+        AccountSaveRequest renameAgain = toSaveReq(disabled, disabled.getCategory(), "会議費（再）");
+        renameAgain.setEnabled(null);
+        renameAgain.setSortOrder(null);
+        AccountView kept = foundationService.updateAccount(meeting.getId(), renameAgain);
+        assertThat(kept.getSortOrder()).isEqualTo(0);
+        assertThat(kept.getEnabled()).isEqualTo(0);
+
+        // 古い version での更新は409
+        AccountSaveRequest stale = toSaveReq(kept, kept.getCategory(), "会議費（古）");
+        stale.setVersion(kept.getVersion() - 1);
+        assertThatThrownBy(() -> foundationService.updateAccount(meeting.getId(), stale))
+                .isInstanceOf(BusinessException.class);
+
+        // 新規科目の表示順未送信はコード数値が既定になり先頭へ出ない
+        AccountSaveRequest create = new AccountSaveRequest();
+        create.setLegalEntityId(ENTITY_A);
+        create.setCode("6290");
+        create.setName("雑費（追加）");
+        create.setCategory("EXPENSE");
+        create.setDisplaySection("SGA");
+        create.setNormalBalance("DEBIT");
+        AccountView created = foundationService.createAccount(create);
+        assertThat(created.getSortOrder()).isEqualTo(6290);
+        assertThat(created.getEnabled()).isEqualTo(1);
+        assertThat(created.getSubledgerType()).isEqualTo("NONE");
+
+        // 会計設定も未送信の任意項目は既存値を保持する
+        SettingSaveRequest setting = settingReq(ENTITY_A, "TAXABLE", "EXCLUSIVE");
+        setting.setSmallAmountExceptionEnabled(0);
+        setting.setDepreciationPostingFrequency("MONTHLY");
+        setting.setOutsourcingDisplaySection("SGA");
+        setting.setNormalBusinessCycleMonths(1);
+        foundationService.saveSetting(setting);
+        SettingSaveRequest partial = settingReq(ENTITY_A, "TAXABLE", "EXCLUSIVE");
+        partial.setNormalBusinessCycleMonths(null);
+        var saved = foundationService.saveSetting(partial);
+        assertThat(saved.getSmallAmountExceptionEnabled()).isEqualTo(0);
+        assertThat(saved.getDepreciationPostingFrequency()).isEqualTo("MONTHLY");
+        assertThat(saved.getOutsourcingDisplaySection()).isEqualTo("SGA");
+        assertThat(saved.getNormalBusinessCycleMonths()).isEqualTo(1);
+    }
+
+    /** 低3: 修正前の編集で表示順0になった科目を、編集画面の表示順・有効欄で直せる。 */
+    @Test
+    void reviewC_表示順0の残留科目を明示送信で直せて無効も戻せる() {
+        foundationService.saveSetting(settingReq(ENTITY_A, "TAXABLE", "EXCLUSIVE"));
+        foundationService.initializeDefaultAccounts(ENTITY_A);
+        AccountView meeting = accountsByCode(ENTITY_A).get("6210");
+
+        // 修正前の編集で起きた状態（表示順0・無効）を再現する
+        AccountSaveRequest broken = toSaveReq(meeting, meeting.getCategory(), meeting.getName());
+        broken.setSortOrder(0);
+        broken.setEnabled(0);
+        AccountView zero = foundationService.updateAccount(meeting.getId(), broken);
+        assertThat(zero.getSortOrder()).isZero();
+        assertThat(foundationService.listAccounts(ENTITY_A, true).get(0).getCode()).isEqualTo("6210");
+
+        // 編集画面で表示順と有効を直して保存する
+        AccountSaveRequest fix = toSaveReq(zero, zero.getCategory(), zero.getName());
+        fix.setSortOrder(6210);
+        fix.setEnabled(1);
+        fix.setVersion(zero.getVersion());
+        AccountView fixed = foundationService.updateAccount(meeting.getId(), fix);
+        assertThat(fixed.getSortOrder()).isEqualTo(6210);
+        assertThat(fixed.getEnabled()).isEqualTo(1);
+        assertThat(foundationService.listAccounts(ENTITY_A, true).get(0).getCode()).isNotEqualTo("6210");
+
+        // 負の表示順と0/1以外の有効値は断る
+        AccountSaveRequest negative = toSaveReq(fixed, fixed.getCategory(), fixed.getName());
+        negative.setSortOrder(-1);
+        assertThatThrownBy(() -> foundationService.updateAccount(meeting.getId(), negative))
+                .isInstanceOfSatisfying(BusinessException.class, e -> {
+                    assertThat(e.getCode()).isEqualTo(400);
+                    assertThat(e.getMessageKey()).isEqualTo("error.gl.validation.sortOrderRange");
+                });
+        AccountSaveRequest badEnabled = toSaveReq(fixed, fixed.getCategory(), fixed.getName());
+        badEnabled.setEnabled(2);
+        assertThatThrownBy(() -> foundationService.updateAccount(meeting.getId(), badEnabled))
+                .isInstanceOfSatisfying(BusinessException.class, e ->
+                        assertThat(e.getMessageKey()).isEqualTo("error.gl.validation.enabledRange"));
+    }
+
+    /** 低4: 適用開始日を別の既存設定の日付へ変えた場合は重複案内、本当の競合だけ楽観ロック。 */
+    @Test
+    void reviewC_設定の適用開始日重複と更新競合を区別する() {
+        var first = foundationService.saveSetting(settingReq(ENTITY_A, "TAXABLE", "EXCLUSIVE"));
+
+        // 未登録の日付へ変えると新しい設定ができ、元の設定は残る
+        SettingSaveRequest secondReq = settingReq(ENTITY_A, "TAXABLE", "EXCLUSIVE");
+        secondReq.setId(first.getId());
+        secondReq.setVersion(first.getVersion());
+        secondReq.setEffectiveFrom(LocalDate.of(2026, 1, 1));
+        secondReq.setBookkeepingStartDate(LocalDate.of(2026, 1, 1));
+        var createdSecond = foundationService.saveSetting(secondReq);
+        assertThat(createdSecond.getId()).isNotEqualTo(first.getId());
+        assertThat(foundationService.listSettings(ENTITY_A)).hasSize(2);
+        // 画面が一覧から得るのと同じく、DB上の version を読み直して使う
+        var firstSaved = foundationService.listSettings(ENTITY_A).stream()
+                .filter(s -> s.getId().equals(first.getId())).findFirst().orElseThrow();
+        var second = foundationService.listSettings(ENTITY_A).stream()
+                .filter(s -> s.getId().equals(createdSecond.getId())).findFirst().orElseThrow();
+
+        // 開いた設定（first）の適用開始日を別設定（second）の日付へ変える。
+        // version が偶然一致しても別設定を上書きせず、重複として案内する。
+        SettingSaveRequest collide = settingReq(ENTITY_A, "TAXABLE", "EXCLUSIVE");
+        collide.setId(first.getId());
+        collide.setVersion(second.getVersion());
+        collide.setEffectiveFrom(LocalDate.of(2026, 1, 1));
+        collide.setBookkeepingStartDate(LocalDate.of(2026, 1, 1));
+        collide.setTaxRoundingMode("HALF_UP");
+        assertThatThrownBy(() -> foundationService.saveSetting(collide))
+                .isInstanceOfSatisfying(BusinessException.class, e -> {
+                    assertThat(e.getCode()).isEqualTo(409);
+                    assertThat(e.getMessageKey()).isEqualTo("error.gl.setting.duplicateEffectiveFrom");
+                });
+        assertThat(foundationService.listSettings(ENTITY_A))
+                .filteredOn(s -> s.getId().equals(second.getId()))
+                .singleElement()
+                .extracting(s -> s.getTaxRoundingMode()).isEqualTo("DOWN");
+
+        // 同じ設定の古い version は本当の競合として楽観ロックのまま
+        SettingSaveRequest stale = settingReq(ENTITY_A, "TAXABLE", "EXCLUSIVE");
+        stale.setId(first.getId());
+        stale.setVersion(firstSaved.getVersion() + 99);
+        assertThatThrownBy(() -> foundationService.saveSetting(stale))
+                .isInstanceOfSatisfying(BusinessException.class, e -> {
+                    assertThat(e.getCode()).isEqualTo(409);
+                    assertThat(e.getMessageKey()).isEqualTo("error.common.optimisticLock");
+                });
+
+        // 一覧からその設定自体を開いた場合（id・version一致）は更新できる
+        SettingSaveRequest editSecond = settingReq(ENTITY_A, "TAXABLE", "EXCLUSIVE");
+        editSecond.setId(second.getId());
+        editSecond.setVersion(second.getVersion());
+        editSecond.setEffectiveFrom(LocalDate.of(2026, 1, 1));
+        editSecond.setBookkeepingStartDate(LocalDate.of(2026, 1, 1));
+        editSecond.setTaxRoundingMode("HALF_UP");
+        assertThat(foundationService.saveSetting(editSecond).getTaxRoundingMode()).isEqualTo("HALF_UP");
+    }
+
+    /**
+     * PR #1684 第2回review低1: 過去・未来の設定を保存しても外注費（5110）の現在の
+     * 表示区分は変わらず、今日時点で有効な設定の保存だけが同期する。
+     */
+    @Test
+    void reviewR2_過去と未来の設定保存で外注費表示区分が変わらない() {
+        LocalDate today = LocalDate.now(ZoneId.of("Asia/Tokyo"));
+        foundationService.initializeDefaultAccounts(ENTITY_A);
+        assertThat(accountsByCode(ENTITY_A).get("5110").getDisplaySection()).isEqualTo("COST_OF_SALES");
+
+        // 過去設定（売上原価）の後に現在有効な設定（販管費）を作ると販管費へ同期する
+        var past = foundationService.saveSetting(settingReqAt(ENTITY_A, today.minusYears(2), "COST_OF_SALES"));
+        var current = foundationService.saveSetting(settingReqAt(ENTITY_A, today.minusYears(1), "SGA"));
+        assertThat(accountsByCode(ENTITY_A).get("5110").getDisplaySection()).isEqualTo("SGA");
+
+        // 指摘の再現: 過去設定の変更理由だけ直して保存しても販管費のまま
+        foundationService.saveSetting(editSettingReq(ENTITY_A, past.getId(), "COST_OF_SALES", "理由だけ修正"));
+        assertThat(accountsByCode(ENTITY_A).get("5110").getDisplaySection()).isEqualTo("SGA");
+
+        // さらに過去の設定を新規作成しても販管費のまま
+        foundationService.saveSetting(settingReqAt(ENTITY_A, today.minusYears(3), "COST_OF_SALES"));
+        assertThat(accountsByCode(ENTITY_A).get("5110").getDisplaySection()).isEqualTo("SGA");
+
+        // 未来設定の新規作成・編集でも今日の表示区分は変えない
+        var future = foundationService.saveSetting(settingReqAt(ENTITY_A, today.plusYears(1), "COST_OF_SALES"));
+        assertThat(accountsByCode(ENTITY_A).get("5110").getDisplaySection()).isEqualTo("SGA");
+        foundationService.saveSetting(editSettingReq(ENTITY_A, future.getId(), "COST_OF_SALES", "理由だけ修正"));
+        assertThat(accountsByCode(ENTITY_A).get("5110").getDisplaySection()).isEqualTo("SGA");
+
+        // 今日時点で有効な設定の編集はこれまでどおり同期する
+        foundationService.saveSetting(editSettingReq(ENTITY_A, current.getId(), "COST_OF_SALES", "区分変更"));
+        assertThat(accountsByCode(ENTITY_A).get("5110").getDisplaySection()).isEqualTo("COST_OF_SALES");
+
+        // 初期科目の投入時も今日時点で有効な設定（販管費）に合わせる
+        foundationService.saveSetting(settingReqAt(ENTITY_B, today.minusYears(1), "SGA"));
+        foundationService.initializeDefaultAccounts(ENTITY_B);
+        assertThat(accountsByCode(ENTITY_B).get("5110").getDisplaySection()).isEqualTo("SGA");
     }
 
     @Test
@@ -565,6 +773,55 @@ class GeneralLedgerH2IntegrationTest {
         assertThat(p2.getId()).isNotNull();
     }
 
+    @Test
+    void ac1677_金額の桁上限を超える仕訳は500でなく400で断る() {
+        seedBasicEntity(ENTITY_A, LocalDate.of(2026, 1, 1), LocalDate.of(2026, 12, 31));
+        Map<String, AccountView> accts = accountsByCode(ENTITY_A);
+        Long debit = accts.get("1120").getId();
+        Long credit = accts.get("4110").getId();
+
+        // 18桁の上限ちょうどは確定できる
+        EntryView max = entryService.postDirect(entryReq(ENTITY_A, LocalDate.of(2026, 5, 10), "NORMAL", "上限ちょうど",
+                line("DEBIT", debit, "999999999999999999", null, null),
+                line("CREDIT", credit, "999999999999999999", null, null)));
+        assertThat(max.getTotalDebit()).isEqualByComparingTo("999999999999999999");
+
+        // 19桁は即時確定・下書きとも400（#1677。DB例外の500にしない）
+        assertThatThrownBy(() -> entryService.postDirect(entryReq(ENTITY_A, LocalDate.of(2026, 5, 10), "NORMAL", "19桁",
+                line("DEBIT", debit, "9999999999999999999", null, null),
+                line("CREDIT", credit, "9999999999999999999", null, null))))
+                .isInstanceOf(BusinessException.class)
+                .hasMessageContaining("error.gl.validation.amountTooLarge");
+        assertThatThrownBy(() -> entryService.createDraft(entryReq(ENTITY_A, LocalDate.of(2026, 5, 10), "NORMAL", "19桁下書き",
+                line("DEBIT", debit, "1000000000000000000", null, null),
+                line("CREDIT", credit, "1000000000000000000", null, null))))
+                .isInstanceOf(BusinessException.class)
+                .hasMessageContaining("error.gl.validation.amountTooLarge");
+
+        // 明細が上限内でも合計が上限を超えれば400
+        assertThatThrownBy(() -> entryService.postDirect(entryReq(ENTITY_A, LocalDate.of(2026, 5, 10), "NORMAL", "合計超過",
+                line("DEBIT", debit, "999999999999999999", null, null),
+                line("DEBIT", debit, "1", null, null),
+                line("CREDIT", credit, "999999999999999999", null, null),
+                line("CREDIT", credit, "1", null, null))))
+                .isInstanceOf(BusinessException.class)
+                .hasMessageContaining("error.gl.validation.amountTooLarge");
+
+        // 税額・数量・単価の桁超過も400
+        LineRequest taxTooLarge = line("DEBIT", debit, "1000", null, null);
+        taxTooLarge.setTaxAmount(new BigDecimal("9999999999999999999"));
+        assertThatThrownBy(() -> entryService.createDraft(entryReq(ENTITY_A, LocalDate.of(2026, 5, 10), "NORMAL", "税額19桁",
+                taxTooLarge, line("CREDIT", credit, "1000", null, null))))
+                .isInstanceOf(BusinessException.class)
+                .hasMessageContaining("error.gl.validation.amountTooLarge");
+        LineRequest qtyTooLarge = line("DEBIT", debit, "1000", null, null);
+        qtyTooLarge.setQuantity(new BigDecimal("9999999999999.99"));
+        assertThatThrownBy(() -> entryService.createDraft(entryReq(ENTITY_A, LocalDate.of(2026, 5, 10), "NORMAL", "数量超過",
+                qtyTooLarge, line("CREDIT", credit, "1000", null, null))))
+                .isInstanceOf(BusinessException.class)
+                .hasMessageContaining("error.gl.validation.numberTooLarge");
+    }
+
     private GlPeriod seedBasicEntity(Long entityId, LocalDate start, LocalDate end) {
         foundationService.saveSetting(settingReq(entityId, "TAXABLE", "EXCLUSIVE"));
         GlPeriod p = foundationService.createPeriod(periodReq(entityId, 1, "第1期", start, end));
@@ -593,6 +850,25 @@ class GeneralLedgerH2IntegrationTest {
         r.setTaxCalculationMethod("GENERAL");
         r.setTaxRoundingMode("DOWN");
         r.setNormalBusinessCycleMonths(2);
+        return r;
+    }
+
+    private static SettingSaveRequest settingReqAt(Long entityId, LocalDate effectiveFrom, String outsourcingSection) {
+        SettingSaveRequest r = settingReq(entityId, "TAXABLE", "EXCLUSIVE");
+        r.setEffectiveFrom(effectiveFrom);
+        r.setBookkeepingStartDate(effectiveFrom);
+        r.setOutsourcingDisplaySection(outsourcingSection);
+        return r;
+    }
+
+    /** 一覧から読み直した id・version で既存設定の編集リクエストを作る。 */
+    private SettingSaveRequest editSettingReq(Long entityId, Long settingId, String outsourcingSection, String reason) {
+        var saved = foundationService.listSettings(entityId).stream()
+                .filter(s -> s.getId().equals(settingId)).findFirst().orElseThrow();
+        SettingSaveRequest r = settingReqAt(entityId, saved.getEffectiveFrom(), outsourcingSection);
+        r.setId(saved.getId());
+        r.setVersion(saved.getVersion());
+        r.setReason(reason);
         return r;
     }
 

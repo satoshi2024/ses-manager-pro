@@ -63,7 +63,9 @@
             .then(function (list) { bankAccounts = list || []; bankDeferred.resolve(); })
             .fail(function () { bankAccounts = []; bankDeferred.resolve(); });
         return $.when(
-            GL.api('/api/general-ledger/accounts?legalEntityId=' + entityId + '&includeDisabled=false').then(function (list) { accounts = list || []; }),
+            /* 無効科目も読み込む。候補には出さないが、下書き明細が使っている科目は
+               現在値として表示・保持する（出さないと科目欄が空に見える） */
+            GL.api('/api/general-ledger/accounts?legalEntityId=' + entityId + '&includeDisabled=true').then(function (list) { accounts = list || []; }),
             GL.api('/api/general-ledger/tax-codes').then(function (list) { taxCodes = list || []; }),
             GL.api('/api/general-ledger/templates').then(function (list) {
                 templates = list || [];
@@ -74,6 +76,24 @@
             }),
             bankDeferred.promise()
         );
+    }
+
+    function isEnabledAccount(a) {
+        return a.enabled !== 0;
+    }
+
+    function accountLabel(a) {
+        return a.code + ' ' + a.name
+            + (isEnabledAccount(a) ? '' : '（' + SES.i18n.t('gl.account.disabled', '無効') + '）');
+    }
+
+    /* 文字入力からの解決は有効な科目だけ（無効科目を新規に選べないようにする）。
+       明細の現在値である無効科目は隠しID側で保持する */
+    function findEnabledAccountByText(val) {
+        const code = val.split(' ')[0];
+        return accounts.find(function (a) {
+            return isEnabledAccount(a) && (a.code === code || (a.code + ' ' + a.name) === val || a.name === val);
+        }) || null;
     }
 
     function isBankAccount(acct) {
@@ -101,8 +121,7 @@
         }
         const val = ($tr.find('.ln-acct-input').val() || '').trim();
         if (!val) return null;
-        const code = val.split(' ')[0];
-        return accounts.find(function (a) { return a.code === code || (a.code + ' ' + a.name) === val || a.name === val; }) || null;
+        return findEnabledAccountByText(val);
     }
 
     function syncSubledgerControl($tr) {
@@ -204,7 +223,7 @@
     }
 
     function accountSuggestItems() {
-        return accounts.map(function (a) {
+        return accounts.filter(isEnabledAccount).map(function (a) {
             return { value: a.code + ' ' + a.name, label: a.category, id: a.id, code: a.code };
         });
     }
@@ -221,7 +240,7 @@
     function addLineRow(data) {
         const d = data || { side: 'DEBIT', amount: '' };
         const acct = accounts.find(function (a) { return a.id === d.accountId; });
-        const acctText = acct ? (acct.code + ' ' + acct.name) : '';
+        const acctText = acct ? accountLabel(acct) : '';
         const $tr = $('<tr></tr>');
         $tr.append('<td><select class="form-select form-select-sm ln-side">'
             + '<option value="DEBIT"' + (d.side === 'DEBIT' ? ' selected' : '') + '>借方</option>'
@@ -265,8 +284,9 @@
                 syncSubledgerControl($tr);
                 return;
             }
-            const code = val.split(' ')[0];
-            const found = accounts.find(function (a) { return a.code === code || (a.code + ' ' + a.name) === val || a.name === val; });
+            /* 明細の現在値（無効科目を含む）へ戻したときだけ、その科目を保持する。
+               それ以外は有効な科目だけを解決する */
+            const found = (acct && val === accountLabel(acct)) ? acct : findEnabledAccountByText(val);
             // 候補に無い文字へ書き換えた場合は古い科目IDを残さず空にする（中9）
             $tr.find('.ln-acct-id').val(found ? found.id : '');
             syncSubledgerControl($tr);
@@ -299,8 +319,7 @@
             const acctVal = $tr.find('.ln-acct-input').val().trim();
             let acctId = $tr.find('.ln-acct-id').val();
             if (!acctId && acctVal) {
-                const code = acctVal.split(' ')[0];
-                const found = accounts.find(function (a) { return a.code === code || a.name === acctVal; });
+                const found = findEnabledAccountByText(acctVal);
                 if (found) acctId = found.id;
             }
             const invRegRaw = $tr.find('.ln-inv-reg').val();
@@ -388,11 +407,22 @@
         GL.api('/api/general-ledger/entries/' + id).then(function (e) {
             activeEntry = e;
             const links = [];
-            if (e.originalEntryId) links.push('<a href="#" class="btn-jump-entry me-2" data-id="' + e.originalEntryId + '">元仕訳 #' + e.originalEntryId + '</a>');
-            if (e.reversalEntryId) links.push('<a href="#" class="btn-jump-entry me-2" data-id="' + e.reversalEntryId + '">取消仕訳 #' + e.reversalEntryId + '</a>');
-            if (e.linkedReversalEntryId) links.push('<a href="#" class="btn-jump-entry me-2" data-id="' + e.linkedReversalEntryId + '">この仕訳の取消 #' + e.linkedReversalEntryId + '</a>');
-            (e.linkedCorrectionEntryIds || []).forEach(function (cid) {
-                links.push('<a href="#" class="btn-jump-entry me-2" data-id="' + cid + '">訂正仕訳 #' + cid + '</a>');
+            // 「#n」は内部IDでなく仕訳番号。期が違うときだけ期番号も付ける（#1667）
+            const entryLink = function (label, id, entryNumber, periodNumber) {
+                let text = label;
+                if (entryNumber != null) {
+                    text += ' #' + entryNumber;
+                    if (periodNumber != null && e.periodNumber != null && periodNumber !== e.periodNumber) {
+                        text += SES.i18n.t('gl.entry.link.period', [periodNumber], '（第{0}期）');
+                    }
+                }
+                return '<a href="#" class="btn-jump-entry me-2" data-id="' + id + '">' + GL.esc(text) + '</a>';
+            };
+            if (e.originalEntryId) links.push(entryLink(SES.i18n.t('gl.entry.link.original', '元仕訳'), e.originalEntryId, e.originalEntryNumber, e.originalPeriodNumber));
+            if (e.reversalEntryId) links.push(entryLink(SES.i18n.t('gl.entry.link.reversal', '取消仕訳'), e.reversalEntryId, e.reversalEntryNumber, e.reversalPeriodNumber));
+            if (e.linkedReversalEntryId) links.push(entryLink(SES.i18n.t('gl.entry.link.reversalOfThis', 'この仕訳の取消'), e.linkedReversalEntryId, e.linkedReversalEntryNumber, e.linkedReversalPeriodNumber));
+            (e.linkedCorrections || []).forEach(function (c) {
+                links.push(entryLink(SES.i18n.t('gl.entry.link.correction', '訂正仕訳'), c.id, c.entryNumber, c.periodNumber));
             });
             if (['INVOICE', 'INVOICE_PAYMENT', 'INVOICE_RETURN', 'INVOICE_PAYMENT_TRANSFER'].includes(e.sourceType) && e.sourceId && GL.canOpenMenu('invoice')) {
                 links.push('<a href="/invoice?highlight=' + e.sourceId + '" class="me-2">' + GL.esc(SES.i18n.t('gl.entry.sourceInvoice', '請求書')) + ' #' + e.sourceId + '</a>');
@@ -420,7 +450,7 @@
                 + '<div class="col-md-3"><strong>入力者:</strong> ' + GL.esc(e.enteredByName || '') + '</div>'
                 + '<div class="col-md-3"><strong>確定者:</strong> ' + GL.esc(e.confirmedByName || '') + '</div>';
             if (e.reason) html += '<div class="col-12"><strong>理由:</strong> ' + GL.esc(e.reason) + '</div>';
-            if (links.length) html += '<div class="col-12"><strong>関連リンク:</strong> ' + links.join(' ') + '</div>';
+            if (links.length) html += '<div class="col-12"><strong>' + GL.esc(SES.i18n.t('gl.entry.link.related', '関連リンク')) + ':</strong> ' + links.join(' ') + '</div>';
             html += '</div><table class="table table-sm table-bordered"><thead><tr><th>借貸</th><th>科目</th><th class="text-end">金額</th><th>税区分</th><th class="text-end">税額</th><th>補助先</th><th>行摘要</th></tr></thead><tbody>';
             (e.lines || []).forEach(function (l) {
                 html += '<tr><td>' + (l.side === 'DEBIT' ? '借方' : '貸方') + '</td>'
@@ -458,7 +488,8 @@
         $('#enDraftVersion').val('');
         $('#glEntryModalTitle').text('新規仕訳');
         $('#enDate').val(GL.today());
-        $('#enType').val('NORMAL');
+        $('#enType option[value="CORRECTION"]').remove();
+        $('#enType').prop('disabled', false).val('NORMAL');
         $('#enSummary').val('');
         $('#enPriorMonth').prop('checked', false);
         $('#enTemplateSelect').val('');
@@ -476,7 +507,8 @@
         $('#enSummary').val(tpl.defaultSummary);
         $('#enLinesBody').empty();
         (tpl.lines || []).forEach(function (tl) {
-            const acct = accounts.find(function (a) { return a.code === tl.accountCode; });
+            /* テンプレート適用は新規作成なので、無効科目は持ち込まず空欄で選び直させる */
+            const acct = accounts.find(function (a) { return a.code === tl.accountCode && isEnabledAccount(a); });
             addLineRow({ side: tl.side, accountId: acct ? acct.id : null, taxCode: tl.taxCode, description: tl.description });
         });
     });
@@ -590,7 +622,8 @@
             $('#enDraftVersion').val(d.version == null ? '' : d.version);
             $('#glEntryModalTitle').text('下書き編集');
             $('#enDate').val(d.transactionDate);
-            $('#enType').val(d.entryType);
+            $('#enType option[value="CORRECTION"]').remove();
+            $('#enType').prop('disabled', false).val(d.entryType);
             $('#enSummary').val(d.summary);
             $('#enPriorMonth').prop('checked', d.priorMonthFlag === 1);
             $('#enLinesBody').empty();
@@ -703,7 +736,13 @@
             $('#enDraftId').val('');
             $('#glEntryModalTitle').text('訂正仕訳（元 #' + targetEntry.entryNumber + ' を取消＋新規登録）');
             $('#enDate').val(targetEntry.transactionDate);
-            $('#enType').val('NORMAL');
+            // 訂正後の種別はサーバーが決める（決算整理は決算整理のまま、それ以外は CORRECTION）。
+            // 画面も保存される種別を表示し、変えられないようにする（#1670）
+            const correctedType = targetEntry.entryType === 'CLOSING_ADJ' ? 'CLOSING_ADJ' : 'CORRECTION';
+            if (!$('#enType option[value="' + correctedType + '"]').length) {
+                $('#enType').append('<option value="' + correctedType + '">' + correctedType + '</option>');
+            }
+            $('#enType').val(correctedType).prop('disabled', true);
             $('#enSummary').val(targetEntry.summary);
             $('#enLinesBody').empty();
             $('#btnSaveDraft').hide();
@@ -754,9 +793,15 @@
     $('#searchForm').on('submit', function (e) { e.preventDefault(); postedPage = 1; loadPosted(); });
     $('#epReset').on('click', function () { postedPage = 1; $('#epFrom,#epTo,#epSummary,#epType').val(''); loadPosted(); });
 
-    const openInvoiceId = new URLSearchParams(window.location.search).get('invoiceId');
-    const openBpPaymentId = new URLSearchParams(window.location.search).get('bpPaymentId');
-    const openInvoicePaymentId = new URLSearchParams(window.location.search).get('invoicePaymentId');
+    const queryParams = new URLSearchParams(window.location.search);
+    const openInvoiceId = queryParams.get('invoiceId');
+    const openEntryId = queryParams.get('entryId');
+    const openBpPaymentId = queryParams.get('bpPaymentId');
+    const openInvoicePaymentId = queryParams.get('invoicePaymentId');
+    // 帳簿の行から来た場合は、その法人の仕訳として開く（閲覧可否は詳細APIの法人scopeで判定する）
+    if (queryParams.get('legalEntityId') && /^\d+$/.test(queryParams.get('legalEntityId'))) {
+        window.sessionStorage.setItem('gl_legal_entity_id', queryParams.get('legalEntityId'));
+    }
     GL.loadLegalEntities('#glLegalEntitySelect', function (id) {
         entityId = id;
         loadMasters().then(function () { loadDrafts(); loadPosted(); loadPending(); });
@@ -766,33 +811,37 @@
             loadDrafts();
             loadPosted();
             loadPending();
-            // 元データ（請求書・BP支払・入金）からの逆リンク（#1660）。
-            // 請求書は売上計上（INVOICE）の仕訳を開き、入金・返還・振替は詳細の関連リンクで辿る。
-            // BP支払・入金は計上と支払など複数の仕訳がありうるため、複数なら一覧から選ぶ。
-            const openKind = openBpPaymentId && /^\d+$/.test(openBpPaymentId) ? 'bpPayment'
-                : openInvoicePaymentId && /^\d+$/.test(openInvoicePaymentId) ? 'invoicePayment'
-                    : openInvoiceId && /^\d+$/.test(openInvoiceId) ? 'invoice' : null;
-            const openSource = openKind === 'bpPayment'
-                ? '/api/general-ledger/entries/by-bp-payment/' + openBpPaymentId
-                : openKind === 'invoicePayment'
-                    ? '/api/general-ledger/entries/by-invoice-payment/' + openInvoicePaymentId
-                    : openKind === 'invoice'
-                        ? '/api/general-ledger/entries/by-invoice/' + openInvoiceId
-                        : null;
-            if (openSource) {
-                GL.api(openSource + '?legalEntityId=' + entityId)
-                    .then(function (list) {
-                        if (!list || list.length === 0) return;
-                        relatedSourceEntries = list;
-                        if (openKind === 'invoice') {
-                            const picked = pickInvoiceEntry(list);
-                            if (picked) openEntryDetail(picked.id);
-                        } else if (list.length === 1) {
-                            openEntryDetail(list[0].id);
-                        } else {
-                            chooseSourceEntry(list);
-                        }
-                    });
+            if (openEntryId && /^\d+$/.test(openEntryId)) {
+                openEntryDetail(Number(openEntryId));
+            } else {
+                // 元データ（請求書・BP支払・入金）からの逆リンク（#1660）。
+                // 請求書は売上計上（INVOICE）の仕訳を開き、入金・返還・振替は詳細の関連リンクで辿る。
+                // BP支払・入金は計上と支払など複数の仕訳がありうるため、複数なら一覧から選ぶ。
+                const openKind = openBpPaymentId && /^\d+$/.test(openBpPaymentId) ? 'bpPayment'
+                    : openInvoicePaymentId && /^\d+$/.test(openInvoicePaymentId) ? 'invoicePayment'
+                        : openInvoiceId && /^\d+$/.test(openInvoiceId) ? 'invoice' : null;
+                const openSource = openKind === 'bpPayment'
+                    ? '/api/general-ledger/entries/by-bp-payment/' + openBpPaymentId
+                    : openKind === 'invoicePayment'
+                        ? '/api/general-ledger/entries/by-invoice-payment/' + openInvoicePaymentId
+                        : openKind === 'invoice'
+                            ? '/api/general-ledger/entries/by-invoice/' + openInvoiceId
+                            : null;
+                if (openSource) {
+                    GL.api(openSource + '?legalEntityId=' + entityId)
+                        .then(function (list) {
+                            if (!list || list.length === 0) return;
+                            relatedSourceEntries = list;
+                            if (openKind === 'invoice') {
+                                const picked = pickInvoiceEntry(list);
+                                if (picked) openEntryDetail(picked.id);
+                            } else if (list.length === 1) {
+                                openEntryDetail(list[0].id);
+                            } else {
+                                chooseSourceEntry(list);
+                            }
+                        });
+                }
             }
         });
     }).fail(GL.notifyError);

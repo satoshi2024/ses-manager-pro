@@ -118,6 +118,8 @@ public final class GlClosingDtos {
         private String sourceType;
         private Long sourceId;
         private String sourceEvent;
+        /** 再試行可能な自動仕訳依頼ID。依頼が無い停止項目は null（画面は再試行ボタンを出さない）。 */
+        private Long postingRequestId;
         private String reasonCode;
         private String reasonMessage;
         private String status;

@@ -28,6 +28,22 @@ const SES = {
     },
 
     /**
+     * 例外を利用者向け文言にする（#1673）。fetchの失敗（TypeError: Failed to fetch）や
+     * 非JSON応答の解析失敗（SyntaxError）の生の英語を画面に出さない。
+     * サーバーの文言（文字列・Error.message）は画面の言語で返るためそのまま使う。
+     * networkMessageを渡すと通信失敗時にその文言を使う（未送信の案内等）。
+     */
+    errorText: function(error, fallback, networkMessage) {
+        if (typeof error === 'string' && error) return error;
+        if (error && (error.networkError || error.name === 'TypeError'
+                || error.name === 'SyntaxError')) {
+            return networkMessage || SES.i18n.t('error.networkCheck');
+        }
+        if (error && error.message) return error.message;
+        return fallback || SES.i18n.t('error.processFailed');
+    },
+
+    /**
      * 匿名のスキルシートを出す前に、自由文の確認を促す（#1273）。電話番号とメールアドレスは
      * サーバーで伏せるが、学校名などの手がかりは機械では判断できない。
      */
@@ -248,7 +264,9 @@ const SES = {
                 if (response.redirected && (response.url.indexOf('/login') !== -1 || contentType.indexOf('text/html') !== -1)) {
                     if (SES.pwa) SES.pwa.sessionExpired();
                     window.location.href = '/login?error=timeout';
-                    throw new Error('Session timeout');
+                    const sessionError = new Error(SES.i18n.t('error.sessionExpiredRelogin'));
+                    sessionError.status = 401;
+                    throw sessionError;
                 }
 
                 // HTTPステータスエラーハンドリング
@@ -270,7 +288,9 @@ const SES = {
                     }
                     if (SES.pwa) SES.pwa.sessionExpired();
                     window.location.href = '/login?error=timeout';
-                    throw new Error('Unauthorized');
+                    const unauthorized = new Error(SES.i18n.t('error.sessionExpiredRelogin'));
+                    unauthorized.status = 401;
+                    throw unauthorized;
                 }
                 if (response.status === 403) {
                     // 管理の変更の直前の確認（ENT-AUTH-F1 裁定7）: 認証アプリの6桁を確かめたら、同じ要求を1回だけやり直す
@@ -300,20 +320,22 @@ const SES = {
                         // 画面側が403の理由を表示する呼出し（#770）。サーバーの文言を
                         // 例外へ載せて渡し、共通トーストと二重に出さない。文言が読めない
                         // 場合も status は渡すので、画面は権限エラーとして表示できる。
-                        const forbidden = new Error('Forbidden');
+                        const forbidden = new Error(serverMessage || SES.i18n.t('error.http.403'));
                         forbidden.status = 403;
                         forbidden.serverMessage = serverMessage;
                         throw forbidden;
                     }
                     SES.toast.error(SES.i18n.t('error.http.403'));
-                    const forbiddenError = new Error('Forbidden');
+                    const forbiddenError = new Error(SES.i18n.t('error.http.403'));
                     forbiddenError.status = 403;
                     forbiddenError.serverMessage = serverMessage;
                     throw forbiddenError;
                 }
                 if (response.status >= 500) {
                     SES.toast.error(SES.i18n.t('error.server'));
-                    throw new Error('Server Error');
+                    const serverError = new Error(SES.i18n.t('error.server'));
+                    serverError.status = response.status;
+                    throw serverError;
                 }
                 
                 // ApiResult形式のパース
@@ -327,8 +349,18 @@ const SES = {
                 
             } catch (error) {
                 console.error('API Error:', error);
-                if (error instanceof TypeError) {
+                if (error && error.name === 'TypeError') {
                     SES.toast.error(SES.i18n.t('error.networkCheck'));
+                    const networkError = new Error(SES.i18n.t('error.networkCheck'));
+                    networkError.networkError = true;
+                    networkError.cause = error;
+                    throw networkError;
+                }
+                if (error && error.name === 'SyntaxError') {
+                    SES.toast.error(SES.i18n.t('error.server'));
+                    const parseError = new Error(SES.i18n.t('error.server'));
+                    parseError.cause = error;
+                    throw parseError;
                 }
                 throw error;
             }

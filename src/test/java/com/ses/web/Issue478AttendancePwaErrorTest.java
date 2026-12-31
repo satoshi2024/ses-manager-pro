@@ -15,7 +15,10 @@ class Issue478AttendancePwaErrorTest {
     void エラー本文だけを表示し即時送信の4xxはキューに残さない() throws Exception {
         String attendance = Files.readString(
                 Path.of("src/main/resources/static/js/modules/attendance-my.js"), StandardCharsets.UTF_8);
-        assertThat(attendance).contains("error && error.message ? error.message : error");
+        // 本文だけ出す目的は SES.errorText（Error.message・文字列をそのまま返す。#1673）で果たす。
+        assertThat(attendance).contains(
+                "SES.errorText(error, t('attendance.error', '勤怠の処理に失敗しました'))",
+                "本文だけ出す（#478）");
         String queue = Files.readString(
                 Path.of("src/main/resources/static/js/pwa-queue.js"), StandardCharsets.UTF_8);
         assertThat(queue).contains("sendRecord(record, { immediate: true })",

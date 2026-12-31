@@ -162,7 +162,7 @@ function exportZip() {
         a.remove();
         URL.revokeObjectURL(url);
     }).catch(function (e) {
-        SES.toast.error(e.message || SES.i18n.t('document.export.failed', 'ZIPエクスポートに失敗しました'));
+        SES.toast.error(SES.errorText(e, SES.i18n.t('document.export.failed', 'ZIPエクスポートに失敗しました')));
     });
 }
 

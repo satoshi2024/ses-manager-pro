@@ -82,6 +82,8 @@ public class GlEntryServiceImpl implements GlEntryService {
 
     private static final Set<String> DRAFT_ENTRY_TYPES = Set.of("NORMAL", "OPENING", "CLOSING_ADJ", "CARRY_FORWARD");
     private static final Set<String> SIDES = Set.of("DEBIT", "CREDIT");
+    /** 金額列（DECIMAL(18,0)）に入る最大の円額。超える入力はDB例外(500)にせず400で断る（#1677）。 */
+    static final BigDecimal MAX_YEN_AMOUNT = new BigDecimal("999999999999999999");
 
     private final GlScopeService scopeService;
     private final GlFoundationService foundationService;
@@ -782,6 +784,8 @@ public class GlEntryServiceImpl implements GlEntryService {
                 if (!GlTaxCalculator.isPositiveWholeYen(snap.getAmount())) {
                     throw BusinessException.of(400, "error.gl.entry.amountMustBePositiveYen");
                 }
+                assertYenAmountFits(snap.getAmount());
+                assertYenAmountFits(snap.getTaxAmount());
                 BigDecimal amount = snap.getAmount().setScale(0, RoundingMode.UNNECESSARY);
                 if ("DEBIT".equals(snap.getSide())) {
                     debitTotal = debitTotal.add(amount);
@@ -803,6 +807,10 @@ public class GlEntryServiceImpl implements GlEntryService {
                 if (!GlTaxCalculator.isPositiveWholeYen(req.getAmount())) {
                     throw BusinessException.of(400, "error.gl.entry.amountMustBePositiveYen");
                 }
+                assertYenAmountFits(req.getAmount());
+                assertYenAmountFits(req.getTaxAmount());
+                assertDecimalFits(req.getQuantity(), 12, 2);
+                assertDecimalFits(req.getUnitPrice(), 16, 2);
                 BigDecimal amount = req.getAmount().setScale(0, RoundingMode.UNNECESSARY);
                 if ("DEBIT".equals(req.getSide())) {
                     debitTotal = debitTotal.add(amount);
@@ -861,6 +869,8 @@ public class GlEntryServiceImpl implements GlEntryService {
         if (debitTotal.compareTo(creditTotal) != 0 || debitTotal.signum() <= 0) {
             throw BusinessException.of(400, "error.gl.entry.unbalanced", debitTotal, creditTotal);
         }
+        // 明細が各々上限内でも、見出し合計（DECIMAL(18,0)）を超えれば同じく400で断る（#1677）
+        assertYenAmountFits(debitTotal);
 
         // 開始残高は未取消のものが期に1件のみ（t_gl_period FOR UPDATE 下で現在読取りし、取消後の再登録を許容）
         Long openingKey = "OPENING".equals(entryType)
@@ -1213,6 +1223,26 @@ public class GlEntryServiceImpl implements GlEntryService {
         return new DownloadedAttachment(resource, att.getOriginalName(), att.getContentType());
     }
 
+    /** 円額が DECIMAL(18,0) の範囲を超えていないか（#1677）。null は対象外。 */
+    static void assertYenAmountFits(BigDecimal value) {
+        if (value != null && value.abs().compareTo(MAX_YEN_AMOUNT) > 0) {
+            throw BusinessException.of(400, "error.gl.validation.amountTooLarge");
+        }
+    }
+
+    /** 小数つき数値が列の整数部・小数部桁数を超えていないか（#1677）。null は対象外。 */
+    static void assertDecimalFits(BigDecimal value, int integerDigits, int fractionDigits) {
+        if (value == null) {
+            return;
+        }
+        BigDecimal stripped = value.stripTrailingZeros();
+        int actualInteger = Math.max(stripped.precision() - stripped.scale(), 0);
+        int actualFraction = Math.max(stripped.scale(), 0);
+        if (actualInteger > integerDigits || actualFraction > fractionDigits) {
+            throw BusinessException.of(400, "error.gl.validation.numberTooLarge");
+        }
+    }
+
     private void validateDraftHeader(DraftSaveRequest request) {
         String type = normalizeDraftType(request.getEntryType());
         if (!DRAFT_ENTRY_TYPES.contains(type)) {
@@ -1233,6 +1263,10 @@ public class GlEntryServiceImpl implements GlEntryService {
                     || line.getAmount().stripTrailingZeros().scale() > 0) {
                 throw BusinessException.of(400, "error.gl.entry.amountMustBePositiveYen");
             }
+            assertYenAmountFits(line.getAmount());
+            assertYenAmountFits(line.getTaxAmount());
+            assertDecimalFits(line.getQuantity(), 12, 2);
+            assertDecimalFits(line.getUnitPrice(), 16, 2);
         }
         if (!allowUnbalanced) {
             BigDecimal debit = lines.stream().filter(l -> "DEBIT".equals(l.getSide()))
@@ -1390,7 +1424,68 @@ public class GlEntryServiceImpl implements GlEntryService {
                 .stream().map(this::toAttachmentView).toList();
         Long revId = entryMapper.findReversalId(tenantId, entry.getId());
         List<Long> corrIds = entryMapper.findCorrectionIds(tenantId, entry.getId());
-        return mapEntryView(entry, lines, atts, revId, corrIds);
+        EntryView view = mapEntryView(entry, lines, atts, revId, corrIds);
+        fillRelatedEntryNumbers(tenantId, entry, view, revId, corrIds);
+        return view;
+    }
+
+    /**
+     * 関連リンクの表示用に、元・取消・訂正の仕訳番号と期番号を埋める（#1667）。
+     * 内部IDは遷移用に残し、画面の「#n」は仕訳番号にする。期をまたぐ取消・訂正でも
+     * 番号を取り違えないよう、期番号も一緒に返す。
+     */
+    private void fillRelatedEntryNumbers(String tenantId, GlEntry entry, EntryView view,
+                                         Long linkedReversalId, List<Long> correctionIds) {
+        java.util.LinkedHashSet<Long> ids = new java.util.LinkedHashSet<>();
+        ids.add(entry.getId());
+        if (entry.getOriginalEntryId() != null) ids.add(entry.getOriginalEntryId());
+        if (entry.getReversalEntryId() != null) ids.add(entry.getReversalEntryId());
+        if (linkedReversalId != null) ids.add(linkedReversalId);
+        ids.addAll(correctionIds);
+        Map<Long, com.ses.dto.gl.GlJournalDtos.LinkedEntryView> byId = new HashMap<>();
+        for (Map<String, Object> row : entryMapper.selectEntryNumbersByIds(tenantId, List.copyOf(ids))) {
+            com.ses.dto.gl.GlJournalDtos.LinkedEntryView linked =
+                    new com.ses.dto.gl.GlJournalDtos.LinkedEntryView();
+            linked.setId(asLong(col(row, "id")));
+            linked.setEntryNumber(asInt(col(row, "entryNumber")));
+            linked.setPeriodNumber(asInt(col(row, "periodNumber")));
+            if (linked.getId() != null) {
+                byId.put(linked.getId(), linked);
+            }
+        }
+        view.setPeriodNumber(numberOf(byId, entry.getId(), true));
+        view.setOriginalEntryNumber(numberOf(byId, entry.getOriginalEntryId(), false));
+        view.setOriginalPeriodNumber(numberOf(byId, entry.getOriginalEntryId(), true));
+        view.setReversalEntryNumber(numberOf(byId, entry.getReversalEntryId(), false));
+        view.setReversalPeriodNumber(numberOf(byId, entry.getReversalEntryId(), true));
+        view.setLinkedReversalEntryNumber(numberOf(byId, linkedReversalId, false));
+        view.setLinkedReversalPeriodNumber(numberOf(byId, linkedReversalId, true));
+        view.setLinkedCorrections(correctionIds.stream().map(byId::get)
+                .filter(java.util.Objects::nonNull).toList());
+    }
+
+    private static Integer numberOf(Map<Long, com.ses.dto.gl.GlJournalDtos.LinkedEntryView> byId,
+                                    Long id, boolean period) {
+        com.ses.dto.gl.GlJournalDtos.LinkedEntryView linked = id == null ? null : byId.get(id);
+        return linked == null ? null : (period ? linked.getPeriodNumber() : linked.getEntryNumber());
+    }
+
+    /** H2は列名を大文字で返すため、大小文字を問わず読む。 */
+    private static Object col(Map<String, Object> row, String key) {
+        for (Map.Entry<String, Object> e : row.entrySet()) {
+            if (e.getKey().equalsIgnoreCase(key)) {
+                return e.getValue();
+            }
+        }
+        return null;
+    }
+
+    private static Long asLong(Object value) {
+        return value instanceof Number n ? n.longValue() : null;
+    }
+
+    private static Integer asInt(Object value) {
+        return value instanceof Number n ? n.intValue() : null;
     }
 
     public static EntryView mapEntryView(GlEntry entry, List<GlLine> lines,

@@ -187,7 +187,9 @@ function invoice() {
   const sandbox = run({
     console, document: { addEventListener() {} }, window: {},
     SES: { escapeHtml, i18n: { t: translator({ 'common.page.info': 'Showing {1}-{2} of {0}' }) },
-      pagination: { infoText: (total, start, end) => `Showing ${start}-${end} of ${total}` } }
+      pagination: { infoText: (total, start, end) => `Showing ${start}-${end} of ${total}` },
+      // #1673: common.js の SES.errorText と同じ作法。
+      errorText: (e, fb, net) => typeof e === 'string' && e ? e : (e && (e.networkError || e.name === 'TypeError' || e.name === 'SyntaxError') ? (net || 'error.networkCheck') : ((e && e.message) || fb || 'error.processFailed')) }
   }, 'src/main/resources/static/js/modules/invoice.js');
   // #669: 件数は表示中の範囲で数え、最終ページ・0件でも範囲が逆転しない。
   assert.strictEqual(sandbox.invoicePaginationInfo(

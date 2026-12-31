@@ -427,8 +427,10 @@ class QaFixesUiContractTest {
     @DisplayName("#227 休暇管理は再表示成功でエラーを消しサーバーの理由を表示する")
     void leaveManagement_clearsErrorOnSuccessAndShowsServerMessage() throws Exception {
         String js = read("static/js/modules/leave-management.js");
+        // サーバーの理由は SES.errorText が Error.message・文字列をそのまま返すことで表示される（#1673）。
         assertThat(js).contains("clearError();\n            render(data.data || []);",
-                "error && error.message");
+                "SES.errorText(error, t('leave.error', '休暇の処理に失敗しました'))",
+                "read() が投げる Error にはサーバーの理由が入っているため、そのまま表示する（#227）");
     }
 
 

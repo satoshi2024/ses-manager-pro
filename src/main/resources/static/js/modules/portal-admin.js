@@ -34,7 +34,7 @@
 
     function reportError(error, fallback) {
         console.error(error);
-        Toast.error(error && error.message ? error.message : fallback);
+        Toast.error(SES.errorText(error, fallback));
     }
 
     let selectedOrgId = null;

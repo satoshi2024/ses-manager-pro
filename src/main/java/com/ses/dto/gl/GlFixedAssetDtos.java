@@ -3,6 +3,7 @@ package com.ses.dto.gl;
 import com.fasterxml.jackson.annotation.JsonIgnore;
 import com.ses.service.gl.GlDepreciationCalculator;
 import jakarta.validation.constraints.DecimalMin;
+import jakarta.validation.constraints.Digits;
 import jakarta.validation.constraints.Max;
 import jakarta.validation.constraints.Min;
 import jakarta.validation.constraints.NotBlank;
@@ -42,6 +43,7 @@ public final class GlFixedAssetDtos {
         private LocalDate inServiceDate;
         @NotNull(message = "error.gl.validation.amountRequired")
         @DecimalMin(value = "1", message = "error.gl.validation.amountPositive")
+        @Digits(integer = 18, fraction = 100, message = "error.gl.validation.amountTooLarge")
         private BigDecimal acquisitionCost;
         @NotNull(message = "error.gl.validation.accountRequired")
         private Long accountId;
@@ -54,6 +56,7 @@ public final class GlFixedAssetDtos {
         private String depreciationMethod;
         private Integer usefulLifeYears;
         private Integer deferredAmortYears = 5;
+        @Digits(integer = 18, fraction = 100, message = "error.gl.validation.amountTooLarge")
         private BigDecimal residualValue;
         private String postingMode = "INDIRECT";
         @Size(max = 200, message = "error.gl.validation.nameTooLong")
@@ -234,6 +237,8 @@ public final class GlFixedAssetDtos {
         private BigDecimal appliedRate;
         private Long draftId;
         private Long entryId;
+        /** 表示用仕訳番号（entryId は遷移用内部IDで画面に出さない） */
+        private Integer entryNumber;
         private String status;
         private LocalDateTime createdAt;
     }
@@ -245,6 +250,7 @@ public final class GlFixedAssetDtos {
         @NotNull(message = "error.gl.validation.dateRequired")
         private LocalDate disposalDate;
         /** SALE 時の税抜売却価格 */
+        @Digits(integer = 18, fraction = 100, message = "error.gl.validation.amountTooLarge")
         private BigDecimal salePriceExclTax;
         /** SALE 時の税区分（既定 SALE_10） */
         private String saleTaxCode = "SALE_10";
@@ -330,6 +336,7 @@ public final class GlFixedAssetDtos {
         private Long expenseAccountId;
         @NotNull(message = "error.gl.validation.amountRequired")
         @DecimalMin(value = "1", message = "error.gl.validation.amountPositive")
+        @Digits(integer = 18, fraction = 100, message = "error.gl.validation.amountTooLarge")
         private BigDecimal totalAmount;
         @NotBlank(message = "error.gl.validation.monthRequired")
         private String startMonth;
@@ -352,6 +359,8 @@ public final class GlFixedAssetDtos {
         private BigDecimal remainingAfter;
         private Long draftId;
         private Long entryId;
+        /** 表示用仕訳番号（entryId は遷移用内部IDで画面に出さない） */
+        private Integer entryNumber;
         private String status;
     }
 

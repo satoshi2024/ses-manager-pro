@@ -347,6 +347,7 @@ public final class SafeErrorPolicy {
             Map.entry("error.validation.fieldTooLong", java.util.List.of(ARG_CODE_LIST)),
             // 会計帳簿（#1566）。引数は YYYY-MM-DD の日付と税区分コードのみ。
             Map.entry("error.gl.period.notFoundForDate", java.util.List.of(ARG_DATE_RANGE)),
+            Map.entry("error.gl.setting.duplicateEffectiveFrom", java.util.List.of(ARG_DATE_RANGE)),
             Map.entry("error.gl.taxCode.notEffectiveOnDate", java.util.List.of(ARG_CODE_LIST, ARG_DATE_RANGE)));
 
     /**

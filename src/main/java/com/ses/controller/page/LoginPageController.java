@@ -45,6 +45,20 @@ public class LoginPageController {
     private org.springframework.beans.factory.ObjectProvider<com.ses.config.LoginModePolicy> loginModeProvider;
 
     /**
+     * 「この画面を開けるか」の共通判定（#1509）。着地先はロールのメニュー付与だけでは決めない
+     * （#1683: 会計閲覧だけのマネージャーは dashboard のメニューを持つが action が無く、403 へ誘導していた）。
+     * スライス・Spring管理外では未取得（null）となり、従来どおりロールのメニューで決める。
+     */
+    @org.springframework.beans.factory.annotation.Autowired
+    private org.springframework.beans.factory.ObjectProvider<com.ses.service.security.MenuAccessService>
+            menuAccessServiceProvider;
+
+    /** 自社向け会計帳簿スイッチ（#1566）。OFF の会計画面を着地先に選ばない（404画面へ誘導しない）。 */
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    private org.springframework.beans.factory.ObjectProvider<com.ses.config.gl.GeneralLedgerProperties>
+            generalLedgerPropertiesProvider;
+
+    /**
      * ログインページを表示する
      *
      * @return ログインテンプレート名
@@ -102,7 +116,7 @@ public class LoginPageController {
             return "redirect:/dashboard";
         }
 
-        java.util.List<String> allowedMenus = visibleMenuKeys(menuCacheService.getMenuKeysByRole(role));
+        java.util.List<String> allowedMenus = openableMenuKeys(auth, role);
         if (allowedMenus.isEmpty()) {
             throw new org.springframework.web.server.ResponseStatusException(
                 org.springframework.http.HttpStatus.FORBIDDEN, "アクセス可能なメニューがありません");
@@ -125,6 +139,7 @@ public class LoginPageController {
                         case "/customer": return "redirect:/customer/list";
                         case "/email/template": return "redirect:/email/template/list";
                         case "/engineer": return "redirect:/engineer/list";
+                        case "/general-ledger": return "redirect:/general-ledger/entries";
                         case "/project": return "redirect:/project/list";
                         case "/proposal": return "redirect:/proposal/kanban";
                         case "/user": return "redirect:/user/list";
@@ -150,6 +165,38 @@ public class LoginPageController {
 
         throw new org.springframework.web.server.ResponseStatusException(
             org.springframework.http.HttpStatus.FORBIDDEN, "アクセス可能なメニューがありません");
+    }
+
+    /**
+     * 着地先に選んでよいメニューキー。入口（{@code MenuPermissionFilter}）・左ナビと同じ
+     * {@code MenuAccessService.canOpen}（メニュー付与・action・ロールの制限の積集合）で決めるため、
+     * 閲覧専用グループだけの利用者（会計閲覧・健康情報の担当など）を権限の無い画面へ誘導しない（#1683）。
+     * 判定部品が取れないスライスでは、従来どおりロールのメニュー付与で決める。
+     */
+    private java.util.List<String> openableMenuKeys(org.springframework.security.core.Authentication auth,
+                                                     String role) {
+        com.ses.service.security.MenuAccessService menuAccessService =
+                menuAccessServiceProvider == null ? null : menuAccessServiceProvider.getIfAvailable();
+        if (menuAccessService == null) {
+            return visibleMenuKeys(menuCacheService.getMenuKeysByRole(role));
+        }
+        java.util.List<String> visible = visibleMenuKeys(menuCacheService.getAllMenus().stream()
+                .map(com.ses.entity.Menu::getMenuKey).toList());
+        return menuCacheService.getAllMenus().stream()
+                .filter(menu -> visible.contains(menu.getMenuKey()))
+                .filter(menu -> !"general-ledger".equals(menu.getMenuKey()) || generalLedgerEnabled())
+                .filter(menu -> menuAccessService.canOpen(auth, menu))
+                .map(com.ses.entity.Menu::getMenuKey)
+                .toList();
+    }
+
+    private boolean generalLedgerEnabled() {
+        if (generalLedgerPropertiesProvider == null) {
+            // Spring管理外（単体試験の直接生成）では従来どおり判定しない。
+            return true;
+        }
+        com.ses.config.gl.GeneralLedgerProperties props = generalLedgerPropertiesProvider.getIfAvailable();
+        return props != null && props.isEnabled();
     }
 
     private java.util.List<String> visibleMenuKeys(java.util.List<String> menuKeys) {

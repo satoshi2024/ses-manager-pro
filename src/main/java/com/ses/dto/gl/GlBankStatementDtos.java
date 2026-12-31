@@ -1,5 +1,6 @@
 package com.ses.dto.gl;
 
+import jakarta.validation.constraints.Digits;
 import jakarta.validation.constraints.NotBlank;
 import jakarta.validation.constraints.NotNull;
 import jakarta.validation.constraints.Size;
@@ -150,6 +151,7 @@ public final class GlBankStatementDtos {
         @NotNull(message = "error.gl.bank.validation.invoiceRequired")
         private Long invoiceId;
         /** 差し引かれた振込手数料（任意。入金額+手数料が請求残高と合う想定）。 */
+        @Digits(integer = 18, fraction = 100, message = "error.gl.validation.amountTooLarge")
         private BigDecimal fee;
     }
 
@@ -158,6 +160,7 @@ public final class GlBankStatementDtos {
     public static class MatchPaymentsRequest {
         private List<Long> bpPaymentIds;
         private List<Long> expenseIds;
+        @Digits(integer = 18, fraction = 100, message = "error.gl.validation.amountTooLarge")
         private BigDecimal feeAmount;
     }
 

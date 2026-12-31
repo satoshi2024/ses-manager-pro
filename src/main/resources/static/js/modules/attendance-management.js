@@ -122,7 +122,7 @@
                         + `<td>${esc(day.remarks || '')}</td></tr>`).join('');
             }).catch(error => {
                 if (errorEl) {
-                    errorEl.textContent = (error && error.message) || SES.i18n.t('attendance.error', '勤怠の処理に失敗しました');
+                    errorEl.textContent = SES.errorText(error, SES.i18n.t('attendance.error', '勤怠の処理に失敗しました'));
                     errorEl.classList.remove('d-none');
                 }
             });

@@ -414,7 +414,9 @@ class PwaQueueChromeIsolationBrowserTest {
                 }
             }
 
-            // 不正statusの旧scope recordを残し、confirm中の実IndexedDB deleteScope transactionを止めて撤回と競合させる。
+            // 復元対象外status（PENDING/CONFLICT/ERROR以外）の旧scope recordを残し、confirm中の実IndexedDB
+            // deleteScope transactionを止めて撤回と競合させる。payload無しERRORは復元対象（#1672）のため
+            // 別recordで置き、deleteScopeで消えず新scopeへ再束縛されることも確かめる。
             browser.evaluate("(async()=>{window.__setOnline(false);await SES.pwaQueue.request({screen:'attendance',month:'2026-10',method:'POST',"
                     + "path:'/api/my/pwa/attendance/daily',baseVersion:0,resourceKey:'attendance:2026-10',"
                     + "payload:{workDate:'2026-10-10',clockIn:'09:00',clockOut:'18:00',breaks:[],breakMinutes:60,"
@@ -422,9 +424,10 @@ class PwaQueueChromeIsolationBrowserTest {
                     + "const sentinelScope=SES.pwaQueue.getScope();window.__deleteSentinelScope=sentinelScope;"
                     + "const db=await new Promise((ok,no)=>{const r=indexedDB.open('ses-pwa-self-service');r.onsuccess=()=>ok(r.result);r.onerror=()=>no(r.error)});"
                     + "await new Promise((ok,no)=>{const tx=db.transaction('queue','readwrite');const q=tx.objectStore('queue');"
-                    + "const base={revocationEpoch:localStorage.getItem('ses_pwa_revocation_epoch'),status:'ERROR',createdAt:Date.now(),payload:null};"
+                    + "const base={revocationEpoch:localStorage.getItem('ses_pwa_revocation_epoch'),status:'DONE',createdAt:Date.now(),payload:null};"
                     + "q.put({...base,clientRequestId:'locked-delete-sentinel',userScope:sentinelScope});"
                     + "q.put({...base,clientRequestId:'locked-delete-sentinel-2',userScope:sentinelScope});"
+                    + "q.put({...base,status:'ERROR',clientRequestId:'locked-error-no-payload',userScope:sentinelScope});"
                     + "q.put({...base,clientRequestId:'foreign-delete-sentinel',userScope:'foreign-scope'});"
                     + "tx.oncomplete=ok;tx.onerror=()=>no(tx.error)});db.close();return true})()");
             assertTrue(browser.evaluateStrict("SES.pwaQueue.prepareRestore('test-password').then(()=>true)").asBoolean(),
@@ -455,8 +458,8 @@ class PwaQueueChromeIsolationBrowserTest {
                     "dynamic old scopeのuserScope cursorとsentinel主キー削除が同一transactionである");
             assertFalse(browser.evaluateStrict("window.__deleteBarrierTimedOut").asBoolean(), "IDB完了barrierが期限内に到達する");
             assertFalse(browser.evaluateStrict("window.__raceConfirmSettled").asBoolean(), "削除transaction待機中はconfirmRestoreが未完了");
-            assertTrue(browser.evaluateStrict("(async()=>{const db=await new Promise((ok,no)=>{const r=indexedDB.open('ses-pwa-self-service');r.onsuccess=()=>ok(r.result);r.onerror=()=>no(r.error)});const rows=await new Promise((ok,no)=>{const q=db.transaction('queue').objectStore('queue').getAll();q.onsuccess=()=>ok(q.result);q.onerror=()=>no(q.error)});db.close();const ids=rows.map(x=>x.clientRequestId);return !ids.includes('locked-delete-sentinel')&&!ids.includes('locked-delete-sentinel-2')&&ids.includes('foreign-delete-sentinel')})()").asBoolean(),
-                    "実IndexedDB transactionは旧scopeの複数recordを削除しforeign scopeを保持する");
+            assertTrue(browser.evaluateStrict("(async()=>{const db=await new Promise((ok,no)=>{const r=indexedDB.open('ses-pwa-self-service');r.onsuccess=()=>ok(r.result);r.onerror=()=>no(r.error)});const rows=await new Promise((ok,no)=>{const q=db.transaction('queue').objectStore('queue').getAll();q.onsuccess=()=>ok(q.result);q.onerror=()=>no(q.error)});db.close();const ids=rows.map(x=>x.clientRequestId);const errorNoPayload=rows.find(x=>x.clientRequestId==='locked-error-no-payload');return !ids.includes('locked-delete-sentinel')&&!ids.includes('locked-delete-sentinel-2')&&ids.includes('foreign-delete-sentinel')&&!!errorNoPayload&&errorNoPayload.status==='ERROR'&&errorNoPayload.payload===null&&errorNoPayload.userScope===window.__deleteSentinelScope+'-rebound'})()").asBoolean(),
+                    "実IndexedDB transactionは旧scopeの復元対象外recordを削除しforeign scopeを保持し、payload無しERRORは復元対象として新scopeへ再束縛する");
             assertTrue(browser.evaluateStrict("window.__protectedSendCount=0;window.__nativeFetch=window.fetch.bind(window);"
                     + "window.fetch=(input,init)=>{if(String(input).includes('/api/my/pwa/attendance/daily')){window.__protectedSendCount++;return Promise.reject(new TypeError('fenced'));}return window.__nativeFetch(input,init)};"
                     + "window.__raceReset=SES.pwaQueue.reset();true").asBoolean(), "送信fenceと削除barrier hookを設置する");

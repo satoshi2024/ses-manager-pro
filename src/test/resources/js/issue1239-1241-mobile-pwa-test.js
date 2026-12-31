@@ -108,6 +108,8 @@ async function main() {
             pwaQueue: {
                 request: async () => ({ queued: false, data: { result: { id: 42, status: '下書き' }, version: 4 } })
             },
+            // #1673: common.js の SES.errorText と同じ作法。
+            errorText: (e, fb, net) => typeof e === 'string' && e ? e : (e && (e.networkError || e.name === 'TypeError' || e.name === 'SyntaxError') ? (net || 'error.networkCheck') : ((e && e.message) || fb || 'error.processFailed')),
             toast: {
                 error: t => profileToasts.push('error:' + t),
                 info: t => profileToasts.push('info:' + t),

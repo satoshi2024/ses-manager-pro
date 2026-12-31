@@ -13,6 +13,7 @@ import com.ses.dto.gl.GlFoundationDtos.SettingSaveRequest;
 import com.ses.dto.gl.GlJournalDtos.DraftSaveRequest;
 import com.ses.dto.gl.GlJournalDtos.EntryView;
 import com.ses.dto.gl.GlJournalDtos.LineRequest;
+import com.ses.dto.gl.GlJournalDtos.CorrectRequest;
 import com.ses.dto.gl.GlJournalDtos.ReverseRequest;
 import com.ses.entity.BpCompany;
 import com.ses.entity.Customer;
@@ -211,6 +212,69 @@ class GlElectronicBooksH2Test {
             }
         }
         assertThat(broken).isEmpty();
+    }
+
+    @Test
+    void 自動仕訳の規則と経費区分は全法人共通の初期値も出て他法人と他tenantは出ない() throws IOException {
+        // #1665: 共通の初期値（legal_entity_id=0）だけで自動仕訳している法人でも 0 行にならない
+        jdbcTemplate.update("INSERT INTO m_gl_posting_rule (tenant_id, legal_entity_id, rule_code, event_type, name,"
+                + " debit_account_code, credit_account_code, date_basis, sort_order, enabled) VALUES"
+                + " ('default', 0, 'AUDIT_COMMON_RULE', 'INVOICE_SENT', '共通の規則', '1130', '4110', 'TX_DATE', 900, 1),"
+                + " ('default', ?, 'AUDIT_ENTITY_RULE', 'INVOICE_SENT', 'この法人の規則', '1130', '4110', 'TX_DATE', 901, 1),"
+                + " ('default', 9999, 'AUDIT_OTHER_RULE', 'INVOICE_SENT', '他法人の規則', '1130', '4110', 'TX_DATE', 902, 1),"
+                + " ('other-tenant', 0, 'AUDIT_TENANT_RULE', 'INVOICE_SENT', '他tenantの規則', '1130', '4110', 'TX_DATE', 903, 1)", ENTITY);
+        jdbcTemplate.update("INSERT INTO m_gl_expense_category (tenant_id, legal_entity_id, category_code, name,"
+                + " account_code, sort_order, enabled) VALUES"
+                + " ('default', 0, 'AUDIT_COMMON_CAT', '共通の区分', '6150', 900, 1),"
+                + " ('default', ?, 'AUDIT_ENTITY_CAT', 'この法人の区分', '6150', 901, 1),"
+                + " ('default', 9999, 'AUDIT_OTHER_CAT', '他法人の区分', '6150', 902, 1),"
+                + " ('other-tenant', 0, 'AUDIT_TENANT_CAT', '他tenantの区分', '6150', 903, 1)", ENTITY);
+
+        Map<String, byte[]> zip = export(FROM, TO);
+
+        List<Map<String, String>> rules = rows(zip, "masters/posting_rules.csv");
+        assertThat(rules).filteredOn(r -> r.get("規則コード").startsWith("AUDIT_"))
+                .extracting(r -> r.get("規則コード") + "@" + r.get("法人ID"))
+                .containsExactlyInAnyOrder("AUDIT_COMMON_RULE@0", "AUDIT_ENTITY_RULE@" + ENTITY);
+        List<Map<String, String>> categories = rows(zip, "masters/expense_categories.csv");
+        assertThat(categories).filteredOn(r -> r.get("区分コード").startsWith("AUDIT_"))
+                .extracting(r -> r.get("区分コード") + "@" + r.get("法人ID"))
+                .containsExactlyInAnyOrder("AUDIT_COMMON_CAT@0", "AUDIT_ENTITY_CAT@" + ENTITY);
+    }
+
+    @Test
+    void 関連仕訳1667は内部IDでなく仕訳番号と期番号で返る() {
+        // #1667: 取消・訂正の詳細の「元仕訳 #n」等が内部IDにならないよう、番号を一緒に返す
+        EntryView original = post("NORMAL", LocalDate.of(2026, 5, 31), "取消の元", "6150", "1120", "3000", null);
+        ReverseRequest reverse = new ReverseRequest();
+        reverse.setReason("金額誤り");
+        EntryView reversal = entryService.reverseEntry(original.getId(), reverse);
+        assertThat(reversal.getOriginalEntryId()).isEqualTo(original.getId());
+        assertThat(reversal.getOriginalEntryNumber()).isEqualTo(original.getEntryNumber());
+        assertThat(reversal.getOriginalPeriodNumber()).isEqualTo(1);
+        assertThat(reversal.getPeriodNumber()).isEqualTo(1);
+        EntryView originalAgain = entryService.getEntry(original.getId());
+        assertThat(originalAgain.getLinkedReversalEntryNumber()).isEqualTo(reversal.getEntryNumber());
+        assertThat(originalAgain.getLinkedReversalPeriodNumber()).isEqualTo(1);
+
+        EntryView closing = post("CLOSING_ADJ", LocalDate.of(2027, 3, 31), "訂正の元", "6150", "1120", "4000", null);
+        CorrectRequest correct = new CorrectRequest();
+        correct.setReason("金額誤り");
+        correct.setCorrectedDate(LocalDate.of(2027, 3, 31));
+        correct.setCorrectedSummary("訂正後");
+        correct.setCorrectedLines(lines("6150", "1120", "4500", null));
+        EntryView corrected = entryService.correctEntry(closing.getId(), correct);
+        // 決算整理の訂正は決算整理のまま（画面表示 #1670 の前提）
+        assertThat(corrected.getEntryType()).isEqualTo("CLOSING_ADJ");
+        assertThat(corrected.getOriginalEntryNumber()).isEqualTo(closing.getEntryNumber());
+        assertThat(corrected.getReversalEntryNumber())
+                .isEqualTo(entryService.getEntry(corrected.getReversalEntryId()).getEntryNumber());
+        EntryView closingAgain = entryService.getEntry(closing.getId());
+        assertThat(closingAgain.getLinkedCorrections()).hasSize(1);
+        assertThat(closingAgain.getLinkedCorrections().get(0).getId()).isEqualTo(corrected.getId());
+        assertThat(closingAgain.getLinkedCorrections().get(0).getEntryNumber())
+                .isEqualTo(corrected.getEntryNumber());
+        assertThat(closingAgain.getLinkedCorrections().get(0).getPeriodNumber()).isEqualTo(1);
     }
 
     @Test

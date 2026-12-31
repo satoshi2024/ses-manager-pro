@@ -1,6 +1,7 @@
 package com.ses.dto.gl;
 
 import jakarta.validation.Valid;
+import jakarta.validation.constraints.Digits;
 import jakarta.validation.constraints.NotBlank;
 import jakarta.validation.constraints.NotEmpty;
 import jakarta.validation.constraints.NotNull;
@@ -29,15 +30,21 @@ public final class GlJournalDtos {
         @Size(max = 200, message = "error.gl.validation.nameTooLong")
         private String subledgerName;
         @NotNull(message = "error.gl.validation.amountRequired")
+        // t_gl_line.amount は DECIMAL(18,0)。19桁以上はDB例外(500)にせず入力エラーにする（#1677）
+        @Digits(integer = 18, fraction = 100, message = "error.gl.validation.amountTooLarge")
         private BigDecimal amount;
         private String taxCode;
+        @Digits(integer = 18, fraction = 100, message = "error.gl.validation.amountTooLarge")
         private BigDecimal taxAmount;
         @Size(max = 20, message = "error.gl.validation.codeTooLong")
         private String counterpartyRegNo;
         private Integer invoiceRegistered;
         @Size(max = 500, message = "error.gl.validation.summaryTooLong")
         private String description;
+        // quantity は DECIMAL(14,2)、unit_price は DECIMAL(18,2)（#1677）
+        @Digits(integer = 12, fraction = 2, message = "error.gl.validation.numberTooLarge")
         private BigDecimal quantity;
+        @Digits(integer = 16, fraction = 2, message = "error.gl.validation.numberTooLarge")
         private BigDecimal unitPrice;
     }
 
@@ -132,6 +139,15 @@ public final class GlJournalDtos {
         private Long reversalEntryId;
         private Long linkedReversalEntryId;
         private List<Long> linkedCorrectionEntryIds;
+        // 関連仕訳は画面に内部IDでなく仕訳番号（期が違うときは期番号も）で出す（#1667）
+        private Integer periodNumber;
+        private Integer originalEntryNumber;
+        private Integer originalPeriodNumber;
+        private Integer reversalEntryNumber;
+        private Integer reversalPeriodNumber;
+        private Integer linkedReversalEntryNumber;
+        private Integer linkedReversalPeriodNumber;
+        private List<LinkedEntryView> linkedCorrections;
         private boolean reversed;
         private Integer lateEntryFlag;
         private Integer priorMonthFlag;
@@ -140,6 +156,14 @@ public final class GlJournalDtos {
         private BigDecimal totalCredit;
         private List<LineView> lines;
         private List<AttachmentView> attachments;
+    }
+
+    /** 関連仕訳へのリンク表示用（IDは遷移用、番号は表示用）。 */
+    @Data
+    public static class LinkedEntryView {
+        private Long id;
+        private Integer entryNumber;
+        private Integer periodNumber;
     }
 
     @Data

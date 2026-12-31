@@ -37,6 +37,10 @@ window.AccountingIntegration = (function () {
     /** マッピング登録モーダルで自動入力した内部キー（#1605。手入力・既存値表示では null）。 */
     let autoInternalCode = null;
 
+    /** 一覧から選んで自動入力した外部システムID・名称（#1674。手入力・既存値表示では null）。 */
+    let autoExternalId = null;
+    let autoExternalCode = null;
+
     const OBJECT_TYPE_LABELS = {
         CUSTOMER_PARTNER: '顧客取引先',
         BP_PARTNER: 'BP取引先',
@@ -197,6 +201,20 @@ window.AccountingIntegration = (function () {
             : { value: '', autoFilled: null };
     }
 
+    /**
+     * マッピング登録モーダルの種別切替時に外部システムID・名称欄へ入れる値を決める（#1674）。
+     * 一覧から選んで自動入力した値（autoFilled と一致）は前の種別の候補なので空欄にし、
+     * ユーザーが自分で入力した値・既存マッピングの値は消さない（#1605 と同じ扱い）。
+     * @returns {{value: string, autoFilled: (string|null)}} 次の欄の値と自動入力値
+     */
+    function resolveExternalOnTypeChange(current, autoFilled) {
+        let value = current == null ? '' : String(current).trim();
+        if (value !== '' && value === autoFilled) {
+            return { value: '', autoFilled: null };
+        }
+        return { value: value, autoFilled: null };
+    }
+
     /** 送信種別ごとのプレビューAPI・送信APIのパス片。 */
     const SEND_KINDS = {
         sales: { preview: 'sales-invoice', sync: 'sales-invoice' },
@@ -306,7 +324,8 @@ window.AccountingIntegration = (function () {
         });
     }
 
-    /** 管理者だけが接続・再接続できる（/integrations/freee は管理者限定）。 */
+    /** 管理者だけが使える操作（接続・マッピング登録/照合/編集/削除・ジョブ再試行/取消・照合除外・送信）の表示判定（#1668）。
+     * 判定要素が無い（権限なし）場合は false に倒し、APIの403と表示を一致させる。 */
     function canManage() {
         return $('#accountingCanManage').length > 0;
     }
@@ -444,12 +463,12 @@ window.AccountingIntegration = (function () {
                     <td class="font-monospace">${escapeHtml(m.externalId)}</td>
                     <td>${escapeHtml(m.externalCode || '-')}</td>
                     <td>${verifiedBadge}</td>
-                    <td><div class="d-flex flex-wrap justify-content-end align-items-center gap-1"><button class="btn btn-xs btn-outline-primary btn-verify-mapping" data-id="${m.id}" title="${escapeHtml(t('btnVerify'))}" aria-label="${escapeHtml(t('btnVerify'))}">
+                    <td><div class="d-flex flex-wrap justify-content-end align-items-center gap-1">${canManage() ? `<button class="btn btn-xs btn-outline-primary btn-verify-mapping" data-id="${m.id}" title="${escapeHtml(t('btnVerify'))}" aria-label="${escapeHtml(t('btnVerify'))}">
                             <i class="bi bi-check-circle" aria-hidden="true"></i>
                         </button>
                         <button class="btn btn-xs btn-outline-secondary btn-edit-mapping" data-id="${m.id}" title="${escapeHtml(t('btnEdit'))}" aria-label="${escapeHtml(t('btnEdit'))}">
                             <i class="bi bi-pencil" aria-hidden="true"></i>
-                        </button>
+                        </button>` : ''}
                         ${canManage() ? `<button class="btn btn-xs btn-outline-danger btn-delete-mapping" data-id="${m.id}" title="${escapeHtml(t('btnDelete'))}" aria-label="${escapeHtml(t('btnDelete'))}">
                             <i class="bi bi-trash" aria-hidden="true"></i>
                         </button>` : ''}
@@ -482,6 +501,8 @@ window.AccountingIntegration = (function () {
                     $('#modalObjectType').val(target.objectType);
                     $('#modalInternalCode').val(target.internalCode);
                     autoInternalCode = null;
+                    autoExternalId = null;
+                    autoExternalCode = null;
                     $('#modalExternalId').val(target.externalId);
                     $('#modalExternalCode').val(target.externalCode || '');
                     let modal = getMapModal();
@@ -605,7 +626,7 @@ window.AccountingIntegration = (function () {
                 }
 
                 let actionBtns = `<button class="btn btn-sm btn-outline-secondary text-nowrap btn-job-detail" data-id="${j.id}" title="${escapeHtml(t('btnDetail'))}" aria-label="${escapeHtml(t('btnDetail'))}"><i class="bi bi-info-circle me-1" aria-hidden="true"></i>${escapeHtml(t('btnDetail'))}</button>`;
-                if (j.status === 'RETRYABLE' || j.status === 'FAILED') {
+                if (canManage() && (j.status === 'RETRYABLE' || j.status === 'FAILED')) {
                     actionBtns += `<button class="btn btn-sm btn-outline-warning text-nowrap btn-job-retry" data-id="${j.id}" title="${escapeHtml(t('btnRetry'))}" aria-label="${escapeHtml(t('btnRetry'))}"><i class="bi bi-arrow-repeat me-1" aria-hidden="true"></i>${escapeHtml(t('btnRetry'))}</button>`;
                 }
                 // 送信済みfreee取引への操作（管理者のみ）。取消対象の妥当性（最新の送信か）はサーバーで確認する
@@ -621,7 +642,7 @@ window.AccountingIntegration = (function () {
                 let cancellableFailed = j.status === 'FAILED'
                     && (j.jobType === 'SALES_INVOICE_SYNC' || j.jobType === 'BP_PURCHASE_SYNC' || j.jobType === 'EXPENSE_DEAL_SYNC'
                         || j.jobType === 'DEPOSIT_RECONCILE_SYNC');
-                if (j.status === 'PENDING' || j.status === 'RETRYABLE' || j.status === 'RUNNING' || cancellableFailed) {
+                if (canManage() && (j.status === 'PENDING' || j.status === 'RETRYABLE' || j.status === 'RUNNING' || cancellableFailed)) {
                     actionBtns += `<button class="btn btn-sm btn-outline-danger text-nowrap btn-job-cancel" data-id="${j.id}" title="${escapeHtml(t('btnCancel'))}" aria-label="${escapeHtml(t('btnCancel'))}"><i class="bi bi-x-circle me-1" aria-hidden="true"></i>${escapeHtml(t('btnCancel'))}</button>`;
                 }
 
@@ -1081,7 +1102,7 @@ window.AccountingIntegration = (function () {
                                 `<span class="badge bg-light text-dark border">${escapeHtml(t('ignored'))}</span>`;
 
                 let actionBtn = '';
-                if (it.status !== 'MATCHED' && it.status !== 'IGNORED') {
+                if (canManage() && it.status !== 'MATCHED' && it.status !== 'IGNORED') {
                     actionBtn = `<button class="btn btn-xs btn-outline-secondary btn-ignore-item"` +
                         ` data-month="${escapeHtml(month)}"` +
                         ` data-category="${escapeHtml(it.category)}"` +
@@ -1188,6 +1209,8 @@ window.AccountingIntegration = (function () {
             }
             $('#mappingForm')[0].reset();
             autoInternalCode = null;
+            autoExternalId = null;
+            autoExternalCode = null;
             $('#modalConnId').val(currentConnId);
             $('#modalObjectType').trigger('change');
             let modal = getMapModal();
@@ -1197,11 +1220,18 @@ window.AccountingIntegration = (function () {
 
         // 種別切替では自動入力した既定値だけを差し替える。切替先に既定値が無い種別
         // （部門等）では前の既定値を空欄にし、手入力値は残す（#1605）。
+        // 一覧から選んだ外部システムID・名称も前の種別の候補なので同じく消す（#1674）。
         $('#modalObjectType').on('change', function () {
             let $code = $('#modalInternalCode');
             let resolved = resolveInternalCodeOnTypeChange($code.val(), autoInternalCode, $(this).val());
             $code.val(resolved.value);
             autoInternalCode = resolved.autoFilled;
+            let extId = resolveExternalOnTypeChange($('#modalExternalId').val(), autoExternalId);
+            $('#modalExternalId').val(extId.value);
+            autoExternalId = extId.autoFilled;
+            let extCode = resolveExternalOnTypeChange($('#modalExternalCode').val(), autoExternalCode);
+            $('#modalExternalCode').val(extCode.value);
+            autoExternalCode = extCode.autoFilled;
             loadMappingOptions();
         });
 
@@ -1217,15 +1247,26 @@ window.AccountingIntegration = (function () {
             }
         });
 
+        // 手で書き換えたら自動入力ではなくなる（候補と同じ文字列でも消さない）。
+        $('#modalExternalId').on('input', function () {
+            if ($(this).val().trim() !== autoExternalId) autoExternalId = null;
+        });
+        $('#modalExternalCode').on('input', function () {
+            if ($(this).val().trim() !== autoExternalCode) autoExternalCode = null;
+        });
+
         $('#modalExternalSelect').on('change', function () {
             let value = $(this).val();
             if (!value) return;
             $('#modalExternalId').val(value);
+            autoExternalId = value;
             // 名称（"名前 (ID)" の名前部分）を外部コードへ入れる
             let label = $(this).find('option:selected').text();
             let suffix = ' (' + value + ')';
             if (label.endsWith(suffix)) {
-                $('#modalExternalCode').val(label.substring(0, label.length - suffix.length));
+                let name = label.substring(0, label.length - suffix.length);
+                $('#modalExternalCode').val(name);
+                autoExternalCode = name;
             }
         });
 
@@ -1338,6 +1379,7 @@ window.AccountingIntegration = (function () {
         showJobDetail: showJobDetail,
         renderPreview: renderPreview,
         resolveInternalCodeOnTypeChange: resolveInternalCodeOnTypeChange,
+        resolveExternalOnTypeChange: resolveExternalOnTypeChange,
         init: init
     };
 })();

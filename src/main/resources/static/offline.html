@@ -85,7 +85,8 @@
         };
         const statusLabels = {
             PENDING: T('pwa.offline.status.pending', '未送信'),
-            CONFLICT: T('pwa.offline.status.conflict', '競合確認が必要')
+            CONFLICT: T('pwa.offline.status.conflict', '競合確認が必要'),
+            ERROR: T('pwa.queue.syncErrorTitle', '同期エラー')
         };
         const dateLabel = T('pwa.offline.field.date', '日付');
         const breakLabel = T('pwa.offline.field.breakMinutes', '休憩（分）');
@@ -199,7 +200,13 @@
                         article.appendChild(draftButton(T('pwa.queue.reapply', '端末の内容で送り直す'), 'reapplyDraft', draft));
                     }
                     article.appendChild(draftButton(T('pwa.queue.discardDevice', 'サーバーの内容を残す'), 'discardDraft', draft));
-                } else if (draft.status === 'PENDING') {
+                } else if (draft.status === 'PENDING' || draft.status === 'ERROR') {
+                    // 同期エラーは理由を出し、破棄して再入力できるようにする（#1672）。
+                    if (draft.status === 'ERROR' && draft.error) {
+                        const reason = document.createElement('p');
+                        reason.textContent = draft.error;
+                        article.appendChild(reason);
+                    }
                     article.appendChild(draftButton(T('pwa.queue.discardAndReenter', '破棄して再入力'), 'discardDraft', draft));
                 }
                 list.appendChild(article);

@@ -328,7 +328,7 @@ function openQuotationModalById(id) {
     fetch('/api/quotations/' + encodeURIComponent(id)).then(res => res.json()).then(data => {
         if(data.code === 200) openQuotationModal(data.data);
         else SES.toast.error(data.message);
-    }).catch(err => SES.toast.error(err.message));
+    }).catch(err => SES.toast.error(SES.errorText(err)));
 }
 
 // 編集開始時に取得した版（#1691）。保存時に送り、開いた後に他の人が保存していたら409になる。
@@ -504,7 +504,7 @@ function saveQuotation() {
         } else {
             SES.toast.error(data.message);
         }
-    }).catch(err => SES.toast.error(err.message));
+    }).catch(err => SES.toast.error(SES.errorText(err)));
 }
 
 function changeQuotationStatus(id, newStatus) {
@@ -517,7 +517,7 @@ function changeQuotationStatus(id, newStatus) {
             if (data.code !== 200) { SES.toast.error(data.message); return; }
             SES.toast.success(SES.i18n.t('approval.requestSubmitted', '申請を受け付けました。承認完了後に反映されます。'));
             loadQuotations(1);
-        }).catch(err => SES.toast.error(err.message));
+        }).catch(err => SES.toast.error(SES.errorText(err)));
     };
 
     if (newStatus === '受注') {
@@ -555,7 +555,7 @@ function createQuotationDraft(id) {
         loadQuotations(1);
     }).catch(err => {
         // draft生成が通信失敗しても一覧を再読込し、受注状態と再試行ボタンを表示する（R3R-27）。
-        SES.toast.error(err.message);
+        SES.toast.error(SES.errorText(err));
         loadQuotations(1);
     });
 }
@@ -584,7 +584,7 @@ function deleteQuotation(id) {
                 } else {
                     SES.toast.error(data.message);
                 }
-            }).catch(err => SES.toast.error(err.message));
+            }).catch(err => SES.toast.error(SES.errorText(err)));
     });
 }
 

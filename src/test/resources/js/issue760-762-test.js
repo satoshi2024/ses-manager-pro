@@ -102,7 +102,9 @@ async function testQuotationWinDialogAndDraftButton() {
             i18n: { t: (key, a, b) => (typeof a === 'string' ? a : (b || key)) },
             escapeHtml: (s) => String(s == null ? '' : s),
             csrf: { header: () => ({}) },
-            toast: { success: () => {}, error: () => {} }
+            toast: { success: () => {}, error: () => {} },
+            // #1673: common.js の SES.errorText と同じ作法。
+            errorText: (e, fb, net) => typeof e === 'string' && e ? e : (e && (e.networkError || e.name === 'TypeError' || e.name === 'SyntaxError') ? (net || 'error.networkCheck') : ((e && e.message) || fb || 'error.processFailed'))
         },
         Swal: {
             fire: (config) => {

@@ -102,23 +102,49 @@ $(function () {
         return null;
     }
 
-    function findAccountByCode(code) {
-        return accounts.find(function (a) { return a.code === code; });
+    /* 科目は無効分も読み込む。選択肢には有効な科目だけを出すが、編集中の資産・前払費用が
+       使っている科目は無効でも現在値として残す（出さないと選択が空になり、保存で
+       「科目が見つからない」になったり累計額科目の設定が消えたりする）。 */
+    function isEnabledAccount(a) {
+        return a.enabled !== 0;
     }
 
-    function fillAccountSelect($sel, filterFn, allowEmpty) {
+    function accountLabel(a) {
+        return a.code + ' ' + a.name + (isEnabledAccount(a) ? '' : '（' + t('gl.account.disabled') + '）');
+    }
+
+    /* 既定科目の自動選択は有効な科目だけ（無効科目を新規作成へ持ち込まない） */
+    function findAccountByCode(code) {
+        return accounts.find(function (a) { return a.code === code && isEnabledAccount(a); });
+    }
+
+    function fillAccountSelect($sel, filterFn, allowEmpty, currentId) {
         $sel.empty();
         if (allowEmpty) $sel.append('<option value="">' + GL.esc(t('gl.fa.js.none')) + '</option>');
-        accounts.filter(filterFn).forEach(function (a) {
-            $sel.append('<option value="' + GL.esc(a.id) + '">' + GL.esc(a.code + ' ' + a.name) + '</option>');
+        accounts.forEach(function (a) {
+            const isCurrent = currentId != null && String(a.id) === String(currentId);
+            if (!isCurrent && !(filterFn(a) && isEnabledAccount(a))) return;
+            $sel.append('<option value="' + GL.esc(a.id) + '">' + GL.esc(accountLabel(a)) + '</option>');
         });
+    }
+
+    /* 新規作成では現在値を渡さないので、前回編集した無効科目の選択肢も残らない */
+    function fillAssetAccountSelects(a) {
+        fillAccountSelect($('#faAccountId'), function (x) { return x.category === 'ASSET'; }, false, a ? a.accountId : null);
+        fillAccountSelect($('#faAccumAccountId'), function (x) { return x.category === 'ASSET'; }, true, a ? a.accumDeprAccountId : null);
+        fillAccountSelect($('#faExpenseAccountId'), function (x) { return x.category === 'EXPENSE'; }, false, a ? a.expenseAccountId : null);
+    }
+
+    function fillDeferralAccountSelects(s) {
+        fillAccountSelect($('#defPrepaidAcct'), function (x) { return x.category === 'ASSET'; }, false, s ? s.prepaidAccountId : null);
+        fillAccountSelect($('#defExpenseAcct'), function (x) { return x.category === 'EXPENSE'; }, false, s ? s.expenseAccountId : null);
     }
 
     function loadAll() {
         if (!entityId) return;
         $.when(
             GL.api('/api/general-ledger/periods?legalEntityId=' + entityId),
-            GL.api('/api/general-ledger/accounts?legalEntityId=' + entityId + '&includeDisabled=false'),
+            GL.api('/api/general-ledger/accounts?legalEntityId=' + entityId + '&includeDisabled=true'),
             GL.api('/api/general-ledger/fixed-assets/m-assets?legalEntityId=' + entityId)
         ).done(function (perList, acctList, mAssets) {
             periods = perList || [];
@@ -136,12 +162,9 @@ $(function () {
                 }
                 $ps.val(String(periodId));
             }
-            fillAccountSelect($('#faAccountId'), function (a) { return a.category === 'ASSET'; }, false);
-            fillAccountSelect($('#faAccumAccountId'), function (a) { return a.category === 'ASSET'; }, true);
-            fillAccountSelect($('#faExpenseAccountId'), function (a) { return a.category === 'EXPENSE'; }, false);
-            fillAccountSelect($('#dispRecvAccountId'), function (a) { return a.category === 'ASSET'; }, false);
-            fillAccountSelect($('#defPrepaidAcct'), function (a) { return a.category === 'ASSET'; }, false);
-            fillAccountSelect($('#defExpenseAcct'), function (a) { return a.category === 'EXPENSE'; }, false);
+            fillAssetAccountSelects(null);
+            fillAccountSelect($('#dispRecvAccountId'), function (a) { return a.category === 'ASSET'; }, false, null);
+            fillDeferralAccountSelects(null);
 
             const $ma = $('#faMAssetId').empty().append('<option value="">' + GL.esc(t('gl.fa.js.noLink')) + '</option>');
             (mAssets || []).forEach(function (m) {
@@ -206,7 +229,7 @@ $(function () {
                     return;
                 }
                 list.forEach(function (h) {
-                    const link = h.entryId ? GL.esc(t('gl.js.entryNo', [h.entryId]))
+                    const link = h.entryId ? GL.entryLink(h.entryId, t('gl.js.entryNo', [h.entryNumber != null ? h.entryNumber : '—']), entityId)
                         : (h.draftId ? ('<a href="/general-ledger/entries">' + GL.esc(t('gl.js.draftNo', [h.draftId])) + '</a>') : '—');
                     $b.append('<tr>'
                         + '<td>' + GL.esc(h.periodName || h.periodId) + '</td>'
@@ -294,7 +317,7 @@ $(function () {
                 if (s.lines && s.lines.length > 0) {
                     html += '<div class="table-responsive"><table class="table table-sm mb-0"><thead><tr><th>' + GL.esc(t('gl.fa.targetMonth')) + '</th><th class="text-end">' + GL.esc(t('gl.fa.js.transferAmount')) + '</th><th class="text-end">' + GL.esc(t('gl.fa.js.balance')) + '</th><th>' + GL.esc(t('gl.fa.status')) + '</th><th>' + GL.esc(t('gl.fa.draftEntry')) + '</th></tr></thead><tbody>';
                     s.lines.forEach(function (l) {
-                        const lk = l.entryId ? GL.esc(t('gl.js.entryNo', [l.entryId])) : (l.draftId ? '<a href="/general-ledger/entries">' + GL.esc(t('gl.js.draftNo', [l.draftId])) + '</a>' : '—');
+                        const lk = l.entryId ? GL.entryLink(l.entryId, t('gl.js.entryNo', [l.entryNumber != null ? l.entryNumber : '—']), entityId) : (l.draftId ? '<a href="/general-ledger/entries">' + GL.esc(t('gl.js.draftNo', [l.draftId])) + '</a>' : '—');
                         html += '<tr><td>' + GL.esc(l.workMonth) + '</td><td class="text-end">¥' + GL.yen(l.amount) + '</td><td class="text-end">¥' + GL.yen(l.remainingAfter) + '</td>'
                             + '<td>' + GL.esc(GL.label('deferralLineStatus', l.status)) + '</td><td>' + lk + '</td></tr>';
                     });
@@ -411,6 +434,7 @@ $(function () {
         $('#faNote').val('');
         fillEltFields(null);
         $('#faTreatmentHint').empty();
+        fillAssetAccountSelects(null);
         applyDefaultAccountsForKind('TANGIBLE');
         new bootstrap.Modal('#glFaModal').show();
     });
@@ -433,6 +457,7 @@ $(function () {
         $('#faUsefulLife').val(a.usefulLifeYears || '');
         $('#faDeferredYears').val(a.deferredAmortYears || 5);
         $('#faPostingMode').val(a.postingMode);
+        fillAssetAccountSelects(a);
         $('#faAccountId').val(String(a.accountId));
         $('#faAccumAccountId').val(a.accumDeprAccountId ? String(a.accumDeprAccountId) : '');
         $('#faExpenseAccountId').val(String(a.expenseAccountId));
@@ -615,6 +640,7 @@ $(function () {
         $('#defId').val('');
         $('#defVersion').val('');
         setDeferralCoreDisabled(false);
+        fillDeferralAccountSelects(null);
         const prepaid = findAccountByCode('1140');
         const ins = findAccountByCode('6230');
         if (prepaid) $('#defPrepaidAcct').val(String(prepaid.id));
@@ -638,6 +664,7 @@ $(function () {
         $('#defId').val(s.id);
         $('#defVersion').val(s.version);
         $('#defName').val(s.name);
+        fillDeferralAccountSelects(s);
         $('#defPrepaidAcct').val(String(s.prepaidAccountId));
         $('#defExpenseAcct').val(String(s.expenseAccountId));
         $('#defTotal').val(s.totalAmount);

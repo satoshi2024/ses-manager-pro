@@ -23,6 +23,7 @@ import com.ses.entity.Engineer;
 import com.ses.entity.ExpenseRequest;
 import com.ses.entity.IntegrationJob;
 import com.ses.entity.Invoice;
+import com.ses.entity.InvoiceItem;
 import com.ses.entity.InvoicePayment;
 import com.ses.entity.IssuerBankAccount;
 import com.ses.entity.WorkRecord;
@@ -41,6 +42,7 @@ import com.ses.mapper.CustomerMapper;
 import com.ses.mapper.EngineerMapper;
 import com.ses.mapper.ExpenseRequestMapper;
 import com.ses.mapper.IntegrationJobMapper;
+import com.ses.mapper.InvoiceItemMapper;
 import com.ses.mapper.InvoiceMapper;
 import com.ses.mapper.InvoicePaymentMapper;
 import com.ses.mapper.IssuerBankAccountMapper;
@@ -134,6 +136,7 @@ public class GlAutoPostingServiceImpl implements GlAutoPostingService {
     private final GlAutoJournalPendingMapper pendingMapper;
     private final GlExpenseCategoryMapper expenseCategoryMapper;
     private final InvoiceMapper invoiceMapper;
+    private final InvoiceItemMapper invoiceItemMapper;
     private final InvoicePaymentMapper invoicePaymentMapper;
     private final CustomerMapper customerMapper;
     private final BpPaymentMapper bpPaymentMapper;
@@ -1256,11 +1259,14 @@ public class GlAutoPostingServiceImpl implements GlAutoPostingService {
             BigDecimal tx10 = requireWholeYen(safe(inv.getTax10()), "10%消費税額");
             BigDecimal t8 = requireWholeYen(safe(inv.getTaxable8()), "8%税抜額");
             BigDecimal tx8 = requireWholeYen(safe(inv.getTax8()), "8%消費税額");
-            BigDecimal ex = requireWholeYen(safe(inv.getExemptAmount()), "非課税・対象外額");
+            BigDecimal ex = requireWholeYen(safe(inv.getExemptAmount()), "対象外・非課税額");
+            // #1682: exempt_amount は対象外（不課税）と非課税の合計。課税売上割合の
+            // 分母に入るのは非課税売上だけなので、明細税区分で分けて計上する。
+            ExemptSplit split = splitExemptAmount(inv.getId(), ex);
             GlAccount salesAcct8 = (t8.signum() != 0 || tx8.signum() != 0)
                     ? (salesCode8.equals(salesCode10) ? salesAcct10 : requireActiveAccount(req.getTenantId(), req.getLegalEntityId(), salesCode8, txDate))
                     : salesAcct10;
-            GlAccount salesAcctEx = ex.signum() != 0
+            GlAccount salesAcctEx = (split.outOfScope().signum() != 0 || split.nonTaxable().signum() != 0)
                     ? (salesCodeExempt.equals(salesCode10) ? salesAcct10 : requireActiveAccount(req.getTenantId(), req.getLegalEntityId(), salesCodeExempt, txDate))
                     : salesAcct10;
             if (exclusive) {
@@ -1268,11 +1274,13 @@ public class GlAutoPostingServiceImpl implements GlAutoPostingService {
                 addSignedLine(lines, outTaxAcct, "CREDIT", tx10, "SALE_10", BigDecimal.ZERO, null, null, "仮受消費税10%");
                 addSignedLine(lines, salesAcct8, "CREDIT", t8, "SALE_8_REDUCED", tx8, custId, custName, "売上8%軽減");
                 addSignedLine(lines, outTaxAcct, "CREDIT", tx8, "SALE_8_REDUCED", BigDecimal.ZERO, null, null, "仮受消費税8%");
-                addSignedLine(lines, salesAcctEx, "CREDIT", ex, "NON_TAXABLE", BigDecimal.ZERO, custId, custName, "非課税・対象外");
+                addSignedLine(lines, salesAcctEx, "CREDIT", split.outOfScope(), "OUT_OF_SCOPE", BigDecimal.ZERO, custId, custName, "対象外（不課税）");
+                addSignedLine(lines, salesAcctEx, "CREDIT", split.nonTaxable(), "NON_TAXABLE", BigDecimal.ZERO, custId, custName, "非課税");
             } else {
                 addSignedLine(lines, salesAcct10, "CREDIT", t10.add(tx10), "SALE_10", tx10, custId, custName, "売上10%（税込）");
                 addSignedLine(lines, salesAcct8, "CREDIT", t8.add(tx8), "SALE_8_REDUCED", tx8, custId, custName, "売上8%軽減（税込）");
-                addSignedLine(lines, salesAcctEx, "CREDIT", ex, "NON_TAXABLE", BigDecimal.ZERO, custId, custName, "非課税・対象外");
+                addSignedLine(lines, salesAcctEx, "CREDIT", split.outOfScope(), "OUT_OF_SCOPE", BigDecimal.ZERO, custId, custName, "対象外（不課税）");
+                addSignedLine(lines, salesAcctEx, "CREDIT", split.nonTaxable(), "NON_TAXABLE", BigDecimal.ZERO, custId, custName, "非課税");
             }
         } else {
             BigDecimal sub = requireWholeYen(safe(inv.getSubtotal()), "小計");
@@ -1352,17 +1360,22 @@ public class GlAutoPostingServiceImpl implements GlAutoPostingService {
             BigDecimal tx10 = requireWholeYen(safe(ret.getTax10()), "返還10%税額").negate();
             BigDecimal t8 = requireWholeYen(safe(ret.getTaxable8()), "返還8%税抜額").negate();
             BigDecimal tx8 = requireWholeYen(safe(ret.getTax8()), "返還8%税額").negate();
-            BigDecimal ex = requireWholeYen(safe(ret.getExemptAmount()), "返還非課税額").negate();
+            // #1682: 返還も原請求書と同じく対象外（不課税）と非課税を分ける。
+            // 明細税区分は原明細から複製されているため、保存符号（負額）のまま照合してから反転する。
+            ExemptSplit split = splitExemptAmount(ret.getId(),
+                    requireWholeYen(safe(ret.getExemptAmount()), "返還対象外・非課税額"));
             if (exclusive) {
                 addSignedLine(lines, salesAcct, "DEBIT", t10, "SALE_RETURN_10", tx10, custId, custName, "売上返還10%");
                 addSignedLine(lines, outTaxAcct, "DEBIT", tx10, "SALE_RETURN_10", BigDecimal.ZERO, null, null, "仮受消費税返還10%");
                 addSignedLine(lines, salesAcct, "DEBIT", t8, "SALE_RETURN_8", tx8, custId, custName, "売上返還8%軽減");
                 addSignedLine(lines, outTaxAcct, "DEBIT", tx8, "SALE_RETURN_8", BigDecimal.ZERO, null, null, "仮受消費税返還8%");
-                addSignedLine(lines, salesAcct, "DEBIT", ex, "NON_TAXABLE", BigDecimal.ZERO, custId, custName, "返還非課税");
+                addSignedLine(lines, salesAcct, "DEBIT", split.outOfScope().negate(), "OUT_OF_SCOPE", BigDecimal.ZERO, custId, custName, "返還対象外（不課税）");
+                addSignedLine(lines, salesAcct, "DEBIT", split.nonTaxable().negate(), "NON_TAXABLE", BigDecimal.ZERO, custId, custName, "返還非課税");
             } else {
                 addSignedLine(lines, salesAcct, "DEBIT", t10.add(tx10), "SALE_RETURN_10", tx10, custId, custName, "売上返還10%（税込）");
                 addSignedLine(lines, salesAcct, "DEBIT", t8.add(tx8), "SALE_RETURN_8", tx8, custId, custName, "売上返還8%軽減（税込）");
-                addSignedLine(lines, salesAcct, "DEBIT", ex, "NON_TAXABLE", BigDecimal.ZERO, custId, custName, "返還非課税");
+                addSignedLine(lines, salesAcct, "DEBIT", split.outOfScope().negate(), "OUT_OF_SCOPE", BigDecimal.ZERO, custId, custName, "返還対象外（不課税）");
+                addSignedLine(lines, salesAcct, "DEBIT", split.nonTaxable().negate(), "NON_TAXABLE", BigDecimal.ZERO, custId, custName, "返還非課税");
             }
         } else {
             BigDecimal sub = requireWholeYen(safe(ret.getSubtotal()), "返還小計").negate();
@@ -2315,6 +2328,41 @@ public class GlAutoPostingServiceImpl implements GlAutoPostingService {
 
     private static boolean isExclusiveAndTaxable(GlSetting setting) {
         return "TAXABLE".equals(setting.getTaxPayerType()) && "EXCLUSIVE".equals(setting.getTaxAccountingMethod());
+    }
+
+    /** 請求書 exempt_amount の内訳（保存符号のまま）。 */
+    private record ExemptSplit(BigDecimal outOfScope, BigDecimal nonTaxable) {
+    }
+
+    /**
+     * 請求書ヘッダーの exempt_amount（対象外＋非課税の合計）を明細税区分で分ける（#1682）。
+     * EXEMPT は画面表示どおり対象外（不課税＝OUT_OF_SCOPE、課税売上割合の対象外）、
+     * NONTAX は非課税（NON_TAXABLE、割合の分母に入る）。
+     * 明細合計がヘッダーと一致しない場合は内訳を推測で埋めず、止まった一覧へ回す。
+     */
+    private ExemptSplit splitExemptAmount(Long invoiceId, BigDecimal exemptAmount) {
+        // 合計0円でも対象外と非課税が相殺している場合があるため、明細は常に読む。
+        List<InvoiceItem> items = invoiceItemMapper.selectList(new LambdaQueryWrapper<InvoiceItem>()
+                .eq(InvoiceItem::getInvoiceId, invoiceId)
+                .in(InvoiceItem::getTaxCategory, "EXEMPT", "NONTAX"));
+        BigDecimal outOfScope = BigDecimal.ZERO;
+        BigDecimal nonTaxable = BigDecimal.ZERO;
+        if (items != null) {
+            for (InvoiceItem item : items) {
+                BigDecimal amount = requireWholeYen(safe(item.getAmount()), "請求書明細金額");
+                if ("EXEMPT".equals(item.getTaxCategory())) {
+                    outOfScope = outOfScope.add(amount);
+                } else {
+                    nonTaxable = nonTaxable.add(amount);
+                }
+            }
+        }
+        if (outOfScope.add(nonTaxable).compareTo(exemptAmount) != 0) {
+            throw new PostingStopException("INVOICE_TAX_CATEGORY_MISMATCH",
+                    "請求書の対象外・非課税額と明細税区分の合計が一致しないため自動仕訳できません。"
+                            + "請求書明細の税区分（対象外／非課税）を確認してください");
+        }
+        return new ExemptSplit(outOfScope, nonTaxable);
     }
 
     private static void addSignedLine(List<LineRequest> lines, GlAccount acct, String baseSide,

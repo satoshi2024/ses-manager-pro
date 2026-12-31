@@ -5,7 +5,8 @@ import java.util.List;
 /**
  * 調査用ZIPへ書く業務データ・マスタの表と列（AC-15 #1579）。列の見出しと説明は、ZIPの columns.csv にもそのまま出る。
  *
- * <p>どの表も tenant と法人で絞る。業務データは、日付が範囲に入る行と、範囲の仕訳の元になった行の両方を出す
+ * <p>どの表も tenant と法人で絞る。自動仕訳の規則と経費区分だけは、全法人共通の初期値
+ * （legal_entity_id = 0）もその法人の仕訳に使われるため、共通の行も含めて出す（#1665）。業務データは、日付が範囲に入る行と、範囲の仕訳の元になった行の両方を出す
  * （前月分の入力などで仕訳の日付と業務の日付がずれても、仕訳から元の行をたどれるようにするため）。
  * 連絡先・評価・暗号化した口座番号のような、帳簿に要らない列は出さない。</p>
  */
@@ -58,7 +59,7 @@ public enum GlAuditExportDataset {
             c("x.tax_10", "10%消費税", ""),
             c("x.taxable_8", "8%対象", ""),
             c("x.tax_8", "8%消費税", ""),
-            c("x.exempt_amount", "対象外", ""),
+            c("x.exempt_amount", "対象外・非課税合計", "対象外（不課税）＋非課税の合計。内訳は明細税区分 EXEMPT/NONTAX"),
             c("x.created_at", "作成日時", ""),
             c("x.deleted_flag", "削除の印", "1=削除")),
 
@@ -75,7 +76,7 @@ public enum GlAuditExportDataset {
             c("x.unit", "単位", ""),
             c("x.unit_price", "単価", ""),
             c("x.amount", "金額", ""),
-            c("x.tax_category", "税区分", ""),
+            c("x.tax_category", "税区分", "10/8R/EXEMPT=対象外（不課税）/NONTAX=非課税"),
             c("x.work_period_from", "作業期間の始まり", ""),
             c("x.work_period_to", "作業期間の終わり", "")),
 
@@ -281,10 +282,11 @@ public enum GlAuditExportDataset {
             c("x.event_at", "日時", ""),
             c("x.reason", "理由", "")),
 
-    POSTING_RULE("masters/posting_rules.csv", "自動仕訳の規則",
+    POSTING_RULE("masters/posting_rules.csv", "自動仕訳の規則（全法人共通の初期値を含む）",
             "m_gl_posting_rule x",
-            "x.tenant_id = #{tenantId} AND x.legal_entity_id = #{legalEntityId}",
+            "x.tenant_id = #{tenantId} AND x.legal_entity_id IN (0, #{legalEntityId})",
             c("x.rule_code", "規則コード", ""),
+            c("x.legal_entity_id", "法人ID", "0=全法人共通の初期値。同じ規則コードが両方にあるときは、この法人の行が優先される"),
             c("x.event_type", "出来事", ""),
             c("x.name", "名前", ""),
             c("x.debit_account_code", "借方科目", ""),
@@ -293,10 +295,11 @@ public enum GlAuditExportDataset {
             c("x.date_basis", "日付の決め方", ""),
             c("x.enabled", "有効の印", "")),
 
-    EXPENSE_CATEGORY("masters/expense_categories.csv", "経費区分と科目の対応",
+    EXPENSE_CATEGORY("masters/expense_categories.csv", "経費区分と科目の対応（全法人共通の初期値を含む）",
             "m_gl_expense_category x",
-            "x.tenant_id = #{tenantId} AND x.legal_entity_id = #{legalEntityId}",
+            "x.tenant_id = #{tenantId} AND x.legal_entity_id IN (0, #{legalEntityId})",
             c("x.category_code", "区分コード", ""),
+            c("x.legal_entity_id", "法人ID", "0=全法人共通の初期値。同じ区分コードが両方にあるときは、この法人の行が優先される"),
             c("x.name", "区分名", ""),
             c("x.account_code", "科目コード", ""),
             c("x.default_tax_code", "初期の税区分", ""),

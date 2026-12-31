@@ -166,7 +166,7 @@ async function changeRequestAction(action, id) {
         loadRequests();
     } catch (e) {
         console.error(e);
-        SES.toast.error(e.message || SES.i18n.t('myProfile.msg.changeRequestFailed'));
+        SES.toast.error(SES.errorText(e, SES.i18n.t('myProfile.msg.changeRequestFailed')));
     }
 }
 
@@ -452,7 +452,7 @@ async function doCreate(type, payload, reason, attachmentDocumentId) {
         hideModal();
         Toast.success(SES.i18n.t('my.changeRequest.submitted', '変更申請を申請しました'));
     } catch (e) {
-        SES.toast.error((e && e.message) || SES.i18n.t('common.error', '処理に失敗しました'));
+        SES.toast.error(SES.errorText(e, SES.i18n.t('common.error', '処理に失敗しました')));
     }
 }
 
@@ -486,6 +486,6 @@ async function confirmSkillSheet(fingerprint) {
         Toast.success(SES.i18n.t('my.skillSheet.confirmed', '確認を記録しました'));
     } catch (e) {
         console.error(e);
-        SES.toast.error(e.message || SES.i18n.t('myProfile.msg.skillSheetConfirmSaveFailed'));
+        SES.toast.error(SES.errorText(e, SES.i18n.t('myProfile.msg.skillSheetConfirmSaveFailed')));
     }
 }

@@ -479,6 +479,45 @@ class PermissionGroupManagementServiceImplTest {
                 eq(title("GRANTED")), eq(PRIVACY_ADMIN_MESSAGE), eq("/audit-log?uri=/api/permission-groups/users/7"), any(), eq("audit-log"));
     }
 
+    // ---------------------------------------------------------------- #1683 会計閲覧（gl-viewer）
+
+    @Test
+    void 会計閲覧を営業roleへ新しく割り当てると書込み前に400で拒否する() {
+        when(sysUserMapper.selectByIdForUpdate(7L)).thenReturn(target(7L, "営業"));
+        when(permissionGroupMapper.selectList(any())).thenReturn(List.of(group(9L, "gl-viewer")));
+
+        BusinessException error = assertThrows(BusinessException.class,
+                () -> service.replaceAssignments(7L, Set.of(9L), authentication));
+
+        assertEquals(400, error.getCode());
+        verify(userPermissionGroupMapper, never()).deleteAllForUser(any(), any());
+    }
+
+    @Test
+    void 会計閲覧はマネージャーroleへ割り当てられ既存割当の維持も拒まない() {
+        when(sysUserMapper.selectByIdForUpdate(7L)).thenReturn(target(7L, "マネージャー"));
+        when(permissionGroupMapper.selectList(any())).thenReturn(List.of(group(9L, "gl-viewer")));
+        when(userPermissionGroupMapper.insert(any(UserPermissionGroup.class))).thenReturn(1);
+        when(auditLogMapper.insert(any(AuditLog.class))).thenReturn(1);
+
+        service.replaceAssignments(7L, Set.of(9L), authentication);
+
+        verify(userPermissionGroupMapper).deleteAllForUser("tenant-a", 7L);
+    }
+
+    @Test
+    void 営業roleに既にある会計閲覧を維持する保存は拒まない() {
+        when(sysUserMapper.selectByIdForUpdate(7L)).thenReturn(target(7L, "営業"));
+        when(permissionGroupMapper.selectList(any())).thenReturn(List.of(group(9L, "gl-viewer")));
+        when(userPermissionGroupMapper.selectList(any())).thenReturn(List.of(assignment(7L, 9L)));
+        when(userPermissionGroupMapper.insert(any(UserPermissionGroup.class))).thenReturn(1);
+        when(auditLogMapper.insert(any(AuditLog.class))).thenReturn(1);
+
+        service.replaceAssignments(7L, Set.of(9L), authentication);
+
+        verify(userPermissionGroupMapper).deleteAllForUser("tenant-a", 7L);
+    }
+
     private static SysUser target(Long id, String role) {
         SysUser user = new SysUser();
         user.setId(id);

@@ -226,7 +226,7 @@ function editCustomer(id) {
             bootstrap.Modal.getOrCreateInstance(document.getElementById('customerModal')).show();
         }).catch(error => {
             console.error(error);
-            Toast.error(error.message || SES.i18n.t('error.getDataFailed'));
+            Toast.error(SES.errorText(error, SES.i18n.t('error.getDataFailed')));
         });
     } else {
         $('#cust-id').val('');

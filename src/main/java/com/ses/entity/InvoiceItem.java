@@ -57,7 +57,7 @@ public class InvoiceItem {
     private String unit;
     /** 単価（円。控除行は負） */
     private BigDecimal unitPrice;
-    /** 税区分（10/8R/EXEMPT） */
+    /** 税区分（10/8R/EXEMPT=対象外（不課税）/NONTAX=非課税。#1682） */
     private String taxCategory;
     /** 発行時点の要員表示名（イニシャル。見積書と統一） */
     private String engineerDisplayName;

@@ -211,44 +211,43 @@ public class GlPeriodClosingServiceImpl implements GlPeriodClosingService {
         List<CheckItem> warnings = new ArrayList<>();
 
         if (!bizClosed) {
-            blockers.add(item("BUSINESS_NOT_CLOSED", "業務の月次締めが未確定です（先に業務月次締めを行ってください）", null, null));
+            blockers.add(item("BUSINESS_NOT_CLOSED", msg("error.gl.closing.notReady.businessNotClosed"), null, null));
         }
         if (pendingCount > 0) {
             long unassigned = pendingMapper.countUnassignedPending(tenantId, monthStr);
             if (unassigned > 0) {
                 blockers.add(item("PENDING_AUTO_JOURNAL",
-                        "仕訳になっていない止まった一覧が " + pendingCount + " 件残っています（うち法人未確定 " + unassigned + " 件・管理者へ確認してください）",
+                        msg("gl.closing.check.pendingUnassigned", pendingCount, unassigned),
                         pendingCount, null));
             } else {
-                blockers.add(item("PENDING_AUTO_JOURNAL", "仕訳になっていない止まった一覧が " + pendingCount + " 件残っています", pendingCount, null));
+                blockers.add(item("PENDING_AUTO_JOURNAL", msg("error.gl.closing.notReady.pendingAutoJournal", pendingCount), pendingCount, null));
             }
         }
         // GL-R05: 止まった一覧に出る前の依頼（作成待ち・作成中）が残ったまま締めると、締めた後の月に仕訳が入れない
         long inProgress = postingRequestMapper.countUnfinished(tenantId, entityId, monthStr, monthStr);
         if (inProgress > 0) {
-            blockers.add(item("POSTING_IN_PROGRESS", messageSource.getMessage("error.gl.closing.notReady.postingInProgress",
-                    new Object[]{inProgress}, org.springframework.context.i18n.LocaleContextHolder.getLocale()), inProgress, null));
+            blockers.add(item("POSTING_IN_PROGRESS", msg("error.gl.closing.notReady.postingInProgress", inProgress), inProgress, null));
         }
         if (draftCount > 0) {
-            blockers.add(item("DRAFTS_REMAIN", "対象月の下書きが " + draftCount + " 件残っています", draftCount, null));
+            blockers.add(item("DRAFTS_REMAIN", msg("error.gl.closing.notReady.draftsRemain", draftCount), draftCount, null));
         }
         ReconciliationDiagnostics diag = bookService.diagnose(entityId, monthEnd);
         if (!diag.isJournalTrialBalanceMatch()) {
-            blockers.add(item("JOURNAL_TB_MISMATCH", "仕訳帳と試算表の合計が一致しません", null,
+            blockers.add(item("JOURNAL_TB_MISMATCH", msg("error.gl.closing.notReady.journalTbMismatch"), null,
                     diag.getJournalTotalDebit().subtract(diag.getTrialBalanceTotalDebit())));
         }
         if (!diag.isSubledgerGlMatch()) {
-            blockers.add(item("SUBLEDGER_GL_MISMATCH", "補助簿と総勘定元帳の残高が一致しません", null,
+            blockers.add(item("SUBLEDGER_GL_MISMATCH", msg("error.gl.closing.notReady.subledgerGlMismatch"), null,
                     diag.getGlArBalance().subtract(diag.getSubledgerArBalance())));
         }
         if (!diag.isBusinessArMatch()) {
             BigDecimal arDiff = diag.getBusinessArTotal().subtract(diag.getGlArBalance());
             if (hasAutoInvoiceEntries) {
-                blockers.add(item("BUSINESS_AR_MISMATCH", "業務の売掛残高と会計の売掛金残高が一致しません",
+                blockers.add(item("BUSINESS_AR_MISMATCH", msg("error.gl.closing.notReady.businessArMismatch"),
                         (long) diag.getArMismatches().size(), arDiff));
             } else {
                 warnings.add(item("BUSINESS_AR_MISMATCH_MANUAL_PHASE",
-                        "業務の売掛残高と会計の売掛金残高に差があります（自動仕訳未稼働のため注意表示のみ）",
+                        msg("gl.closing.check.businessArManual"),
                         (long) diag.getArMismatches().size(), arDiff));
             }
         }
@@ -257,12 +256,12 @@ public class GlPeriodClosingServiceImpl implements GlPeriodClosingService {
         BigDecimal advPay = safe(bookMapper.sumNetDebitByAccountCode(tenantId, entityId,
                 GlDefaultAccounts.CODE_ADVANCE_PAYMENT, monthEnd));
         if (advPay.signum() != 0) {
-            warnings.add(item("ADVANCE_PAYMENT_BALANCE", "仮払金に残高があります（確認推奨）", null, advPay));
+            warnings.add(item("ADVANCE_PAYMENT_BALANCE", msg("gl.closing.check.advancePayment"), null, advPay));
         }
         BigDecimal susRec = safe(bookMapper.sumNetDebitByAccountCode(tenantId, entityId,
                 GlDefaultAccounts.CODE_SUSPENSE_RECEIPT, monthEnd));
         if (susRec.signum() != 0) {
-            warnings.add(item("SUSPENSE_RECEIPT_BALANCE", "仮受金に残高があります（確認推奨）", null, susRec.negate()));
+            warnings.add(item("SUSPENSE_RECEIPT_BALANCE", msg("gl.closing.check.suspenseReceipt"), null, susRec.negate()));
         }
 
         MonthStatusView v = new MonthStatusView();
@@ -671,6 +670,7 @@ public class GlPeriodClosingServiceImpl implements GlPeriodClosingService {
         v.setSourceType(p.getSourceType());
         v.setSourceId(p.getSourceId());
         v.setSourceEvent(p.getSourceEvent());
+        v.setPostingRequestId(p.getPostingRequestId());
         v.setReasonCode(p.getReasonCode());
         v.setReasonMessage(p.getReasonMessage());
         v.setStatus(p.getStatus());
@@ -694,6 +694,12 @@ public class GlPeriodClosingServiceImpl implements GlPeriodClosingService {
         event.setEventAt(LocalDateTime.now(clock));
         event.setReason(blankToNull(reason));
         periodEventMapper.insert(event);
+    }
+
+    /** 締める前の確認文言は表示言語で解決する（#1678。日本語固定にしない）。 */
+    private String msg(String key, Object... args) {
+        return messageSource.getMessage(key, args,
+                org.springframework.context.i18n.LocaleContextHolder.getLocale());
     }
 
     private static CheckItem item(String code, String message, Long count, BigDecimal amount) {
