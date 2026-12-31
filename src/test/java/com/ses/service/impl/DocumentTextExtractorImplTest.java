@@ -344,6 +344,71 @@ public class DocumentTextExtractorImplTest {
         assertEquals(plain, extractBytes("skill.txt", "txt", plain));
     }
 
+    /**
+     * html 本文の通常ケース: コメント・head・style・script の中身を捨て、本文と実体参照を残す（架空データ）。
+     */
+    @Test
+    void extract_eml_htmlOnly_removesCommentHeadStyleScriptKeepsBody() {
+        String eml = "From: sender@example.invalid\n"
+                + "Subject: html normal\n"
+                + "MIME-Version: 1.0\n"
+                + "Content-Type: text/html; charset=UTF-8\n"
+                + "\n"
+                + "<HTML><HEAD><TITLE>題名は捨てる</TITLE><STYLE>.x{color:red}</STYLE></HEAD>"
+                + "<BODY><!-- コメントは捨てる --><P>架空案件 &amp; 詳細</P>"
+                + "<DIV>単価：80万円<BR>勤務地：架空市</DIV>"
+                + "<SCRIPT>alert(1)</SCRIPT><p>&lt;注意&gt; &#65;&#x42; &unknown;</p></BODY></HTML>\n";
+        String text = extractBytes("html-normal.eml", "eml", eml);
+        assertTrue(text.contains("架空案件 & 詳細"), text);
+        assertTrue(text.contains("単価：80万円"), text);
+        assertTrue(text.contains("勤務地：架空市"), text);
+        assertTrue(text.contains("<注意> AB &unknown;"), text);
+        assertFalse(text.contains("題名は捨てる"), text);
+        assertFalse(text.contains("コメントは捨てる"), text);
+        assertFalse(text.contains("color:red"), text);
+        assertFalse(text.contains("alert"), text);
+    }
+
+    /**
+     * 閉じていないコメント・style・{@code <} が各100万字あっても二次方にならず、
+     * そこまでの本文は残して以降を打ち切る。上限は flaky 回避のため緩く取る。
+     */
+    @Test
+    void extract_eml_htmlOnly_unclosedMarkupMillionChars_returnsQuickly() {
+        String head = "From: sender@example.invalid\n"
+                + "Subject: html unclosed\n"
+                + "MIME-Version: 1.0\n"
+                + "Content-Type: text/html; charset=UTF-8\n"
+                + "\n"
+                + "<html><body><p>架空案件の本文です。</p>";
+        String[] payloads = {
+                "<!--".repeat(250_000),
+                "<style>".repeat(150_000),
+                "<script>".repeat(125_000),
+                "<head>".repeat(170_000),
+                "<".repeat(1_000_000)};
+        for (int i = 0; i < payloads.length; i++) {
+            String eml = head + payloads[i] + "\n";
+            String storedName = "html-unclosed-" + i + ".eml";
+            String text = assertTimeoutPreemptively(java.time.Duration.ofSeconds(10),
+                    () -> extractBytes(storedName, "eml", eml));
+            assertTrue(text.contains("架空案件の本文です。"), text);
+            assertFalse(text.contains("<!--"), text);
+            assertFalse(text.contains("<style"), text);
+            assertFalse(text.contains("<<"), text);
+        }
+
+        // 閉じていない style・コメントの中身は本文へ漏らさない。
+        String unclosedStyle = extractBytes("html-unclosed-style.eml", "eml",
+                head + "<style>.x{color:red}\n");
+        assertTrue(unclosedStyle.contains("架空案件の本文です。"), unclosedStyle);
+        assertFalse(unclosedStyle.contains("color:red"), unclosedStyle);
+        String unclosedComment = extractBytes("html-unclosed-comment.eml", "eml",
+                head + "<!-- 未閉鎖コメント\n");
+        assertTrue(unclosedComment.contains("架空案件の本文です。"), unclosedComment);
+        assertFalse(unclosedComment.contains("未閉鎖コメント"), unclosedComment);
+    }
+
     private String extractBytes(String storedName, String ext, String content) {
         FileStorageService storage = mock(FileStorageService.class);
         when(storage.load(storedName)).thenReturn(

@@ -578,21 +578,51 @@ public class DocumentTextExtractorImpl implements DocumentTextExtractor, Documen
         return new String(bytes, charset);
     }
 
+    /**
+     * 本文の改行を整える（CRLF/CR を LF に、改行直前の空白を落とし、3つ以上の連続改行を2つに）。
+     * 正規表現 {@code [ \t]+\n} は改行の無い空白の羅列で開始位置ごとに末尾まで読み直して
+     * 二次方になるため、空白の塊を1回だけ走査する線形実装にする。
+     */
     private static String normalizeBody(String text) {
-        return text.replace("\r\n", "\n").replace('\r', '\n')
-                .replaceAll("[ \\t]+\n", "\n")
-                .replaceAll("\n{3,}", "\n\n")
-                .trim();
+        StringBuilder out = new StringBuilder(text.length());
+        int length = text.length();
+        int i = 0;
+        int consecutiveNewlines = 0;
+        while (i < length) {
+            char c = text.charAt(i);
+            if (c == ' ' || c == '\t') {
+                int j = i + 1;
+                while (j < length && (text.charAt(j) == ' ' || text.charAt(j) == '\t')) {
+                    j++;
+                }
+                boolean beforeNewline = j < length && (text.charAt(j) == '\n' || text.charAt(j) == '\r');
+                if (!beforeNewline) {
+                    out.append(text, i, j);
+                    consecutiveNewlines = 0;
+                }
+                i = j;
+            } else if (c == '\r' || c == '\n') {
+                if (c == '\r' && i + 1 < length && text.charAt(i + 1) == '\n') {
+                    i++;
+                }
+                i++;
+                if (++consecutiveNewlines <= 2) {
+                    out.append('\n');
+                }
+            } else {
+                out.append(c);
+                consecutiveNewlines = 0;
+                i++;
+            }
+        }
+        return out.toString().trim();
     }
 
-    private static final Pattern HTML_COMMENT = Pattern.compile("(?is)<!--.*?-->");
-    private static final Pattern HTML_SCRIPT_STYLE =
-            Pattern.compile("(?is)<(script|style|head)\\b[^>]*>.*?</\\1\\s*>");
-    private static final Pattern HTML_LINE_BREAK =
-            Pattern.compile("(?i)<br\\s*/?>|</(p|div|tr|li|h[1-6]|table|blockquote)\\s*>");
-    private static final Pattern HTML_TAG = Pattern.compile("(?s)<[^>]+>");
-    private static final Pattern HTML_ENTITY =
-            Pattern.compile("&(#x[0-9a-fA-F]+|#\\d+|[a-zA-Z][a-zA-Z0-9]+);");
+    /** 中身ごと捨てる要素（script/style/head）。 */
+    private static final String[] HTML_RAW_TEXT_TAGS = {"script", "style", "head"};
+    /** 閉じタグで改行に置き換える要素。 */
+    private static final java.util.Set<String> HTML_LINE_BREAK_CLOSE_TAGS = java.util.Set.of(
+            "p", "div", "tr", "li", "h1", "h2", "h3", "h4", "h5", "h6", "table", "blockquote");
     private static final Map<String, String> HTML_ENTITIES = Map.ofEntries(
             Map.entry("amp", "&"), Map.entry("lt", "<"), Map.entry("gt", ">"),
             Map.entry("quot", "\""), Map.entry("apos", "'"), Map.entry("nbsp", " "),
@@ -600,31 +630,277 @@ public class DocumentTextExtractorImpl implements DocumentTextExtractor, Documen
             Map.entry("hellip", "…"), Map.entry("mdash", "—"), Map.entry("ndash", "–"),
             Map.entry("laquo", "«"), Map.entry("raquo", "»"), Map.entry("yen", "¥"));
 
-    /** html 本文からタグを除去する（script/style/head の中身は捨て、実体参照を戻す）。 */
+    /**
+     * html 本文からタグを除去する（コメントと script/style/head の中身は捨て、
+     * 改行要素は改行に置き換え、実体参照を戻す）。
+     *
+     * <p>正規表現の多段置換は、閉じていないコメント・style 開始タグ・{@code <} が
+     * 大量にあると開始位置ごとに末尾まで読み直して二次方になる（細工された html 本文での DoS）。
+     * そのため indexOf で前進するだけの1回走査にし、閉じが無ければそこで打ち切って以降を捨てる。</p>
+     */
     private static String htmlToText(String html) {
         if (html == null || html.isBlank()) {
             return "";
         }
-        String text = HTML_COMMENT.matcher(html).replaceAll("");
-        text = HTML_SCRIPT_STYLE.matcher(text).replaceAll("");
-        text = HTML_LINE_BREAK.matcher(text).replaceAll("\n");
-        text = HTML_TAG.matcher(text).replaceAll("");
-        Matcher matcher = HTML_ENTITY.matcher(text);
-        StringBuilder out = new StringBuilder();
-        while (matcher.find()) {
-            String entity = matcher.group(1);
+        // 大文字小文字を区別しない判定用。長さが変わる toLowerCase は使わず ASCII だけ下げる。
+        String lower = asciiLower(html);
+        StringBuilder out = new StringBuilder(html.length());
+        int length = html.length();
+        int i = 0;
+        while (i < length) {
+            int lt = html.indexOf('<', i);
+            if (lt < 0) {
+                out.append(html, i, length);
+                break;
+            }
+            out.append(html, i, lt);
+            if (html.startsWith("<!--", lt)) {
+                // 旧実装ではタグとして除去されていた即時閉じコメントも同じく除去する。
+                if (html.startsWith("<!-->", lt)) {
+                    i = lt + 5;
+                    continue;
+                }
+                if (html.startsWith("<!--->", lt)) {
+                    i = lt + 6;
+                    continue;
+                }
+                int end = html.indexOf("-->", lt + 4);
+                if (end < 0) {
+                    break;
+                }
+                i = end + 3;
+                continue;
+            }
+            String rawTextTag = rawTextTagAt(lower, lt);
+            if (rawTextTag != null) {
+                int openEnd = html.indexOf('>', lt + 1 + rawTextTag.length());
+                if (openEnd < 0) {
+                    break;
+                }
+                int closeEnd = findRawTextClose(lower, rawTextTag, openEnd + 1);
+                if (closeEnd < 0) {
+                    break;
+                }
+                i = closeEnd;
+                continue;
+            }
+            int gt = html.indexOf('>', lt + 1);
+            if (gt < 0) {
+                break;
+            }
+            if (gt == lt + 1) {
+                // "<>" は旧実装でもタグとみなされず残る。
+                out.append("<>");
+                i = gt + 1;
+                continue;
+            }
+            // タグの中にコメント・script 等が入れ子になっている場合は、旧実装の
+            // 多段置換と同じく内側を先に除去する（外側の途中までは文字として残す）。
+            int inner = html.indexOf('<', lt + 1);
+            while (inner >= 0 && inner < gt && !startsCommentOrRawText(lower, inner)) {
+                inner = html.indexOf('<', inner + 1);
+            }
+            if (inner >= 0 && inner < gt) {
+                out.append(html, lt, inner);
+                i = inner;
+                continue;
+            }
+            if (isLineBreakTag(lower, lt, gt)) {
+                out.append('\n');
+            }
+            i = gt + 1;
+        }
+        return decodeHtmlEntities(out.toString());
+    }
+
+    /** ASCII の大文字だけを小文字にした同じ長さの文字列を返す。 */
+    private static String asciiLower(String text) {
+        char[] chars = text.toCharArray();
+        for (int i = 0; i < chars.length; i++) {
+            if (chars[i] >= 'A' && chars[i] <= 'Z') {
+                chars[i] = (char) (chars[i] + ('a' - 'A'));
+            }
+        }
+        return new String(chars);
+    }
+
+    private static boolean startsCommentOrRawText(String lower, int lt) {
+        return lower.startsWith("<!--", lt) || rawTextTagAt(lower, lt) != null;
+    }
+
+    /**
+     * {@code lt} の位置が script/style/head の開始タグなら要素名を、そうでなければ null を返す。
+     * 要素名の直後は単語境界であること（旧正規表現の {@code \b} と同じく {@code <scripts>} 等は除く）。
+     */
+    private static String rawTextTagAt(String lower, int lt) {
+        for (String name : HTML_RAW_TEXT_TAGS) {
+            if (lower.startsWith(name, lt + 1)) {
+                int after = lt + 1 + name.length();
+                if (after >= lower.length() || !isAsciiWordChar(lower.charAt(after))) {
+                    return name;
+                }
+            }
+        }
+        return null;
+    }
+
+    /**
+     * {@code </名前\s*>} の閉じタグを探し、その直後の位置を返す。無ければ -1。
+     * 候補ごとに走査位置を進めるため、全体で線形時間に収まる。
+     */
+    private static int findRawTextClose(String lower, String name, int from) {
+        String closePrefix = "</" + name;
+        int searchFrom = from;
+        while (true) {
+            int candidate = lower.indexOf(closePrefix, searchFrom);
+            if (candidate < 0) {
+                return -1;
+            }
+            int j = candidate + closePrefix.length();
+            while (j < lower.length() && isHtmlSpace(lower.charAt(j))) {
+                j++;
+            }
+            if (j < lower.length() && lower.charAt(j) == '>') {
+                return j + 1;
+            }
+            searchFrom = candidate + 2;
+        }
+    }
+
+    /** {@code <br\s*/?>} と対象要素の閉じタグ {@code </名前\s*>} かどうか。 */
+    private static boolean isLineBreakTag(String lower, int lt, int gt) {
+        if (lt + 1 < gt && lower.charAt(lt + 1) == '/') {
+            int nameStart = lt + 2;
+            int nameEnd = nameStart;
+            while (nameEnd < gt && isAsciiAlnum(lower.charAt(nameEnd))) {
+                nameEnd++;
+            }
+            if (!HTML_LINE_BREAK_CLOSE_TAGS.contains(lower.substring(nameStart, nameEnd))) {
+                return false;
+            }
+            for (int j = nameEnd; j < gt; j++) {
+                if (!isHtmlSpace(lower.charAt(j))) {
+                    return false;
+                }
+            }
+            return true;
+        }
+        if (!lower.startsWith("<br", lt)) {
+            return false;
+        }
+        int j = lt + 3;
+        while (j < gt && isHtmlSpace(lower.charAt(j))) {
+            j++;
+        }
+        if (j < gt && lower.charAt(j) == '/') {
+            j++;
+        }
+        return j == gt;
+    }
+
+    /** 実体参照を戻す（未知の名前・不正な数値は原文のまま残す）。走査は前進のみで線形時間。 */
+    private static String decodeHtmlEntities(String text) {
+        if (text.indexOf('&') < 0) {
+            return text;
+        }
+        StringBuilder out = new StringBuilder(text.length());
+        int length = text.length();
+        int i = 0;
+        while (i < length) {
+            int amp = text.indexOf('&', i);
+            if (amp < 0) {
+                out.append(text, i, length);
+                break;
+            }
+            out.append(text, i, amp);
+            int end = entityEnd(text, amp);
+            if (end < 0) {
+                out.append('&');
+                i = amp + 1;
+                continue;
+            }
+            String entity = text.substring(amp + 1, end);
             String replacement;
-            if (entity.startsWith("#x") || entity.startsWith("#X")) {
+            if (entity.startsWith("#x")) {
                 replacement = codePointOrOriginal(entity, 16);
             } else if (entity.startsWith("#")) {
                 replacement = codePointOrOriginal(entity, 10);
             } else {
-                replacement = HTML_ENTITIES.getOrDefault(entity.toLowerCase(Locale.ROOT), matcher.group());
+                replacement = HTML_ENTITIES.getOrDefault(
+                        entity.toLowerCase(Locale.ROOT), text.substring(amp, end + 1));
             }
-            matcher.appendReplacement(out, Matcher.quoteReplacement(replacement));
+            out.append(replacement);
+            i = end + 1;
         }
-        matcher.appendTail(out);
         return out.toString();
+    }
+
+    /**
+     * {@code amp} から始まる実体参照（{@code &#x16進;} / {@code &#10進;} / {@code &名前;}）の
+     * セミコロンの位置を返す。実体参照でなければ -1。名前は旧正規表現と同じく2文字以上。
+     */
+    private static int entityEnd(String text, int amp) {
+        int length = text.length();
+        if (amp + 1 >= length) {
+            return -1;
+        }
+        char first = text.charAt(amp + 1);
+        int j;
+        if (first == '#') {
+            if (amp + 2 < length && text.charAt(amp + 2) == 'x') {
+                j = amp + 3;
+                while (j < length && isHexDigit(text.charAt(j))) {
+                    j++;
+                }
+                if (j == amp + 3) {
+                    return -1;
+                }
+            } else {
+                j = amp + 2;
+                while (j < length && isAsciiDigit(text.charAt(j))) {
+                    j++;
+                }
+                if (j == amp + 2) {
+                    return -1;
+                }
+            }
+        } else if (isAsciiLetter(first)) {
+            j = amp + 2;
+            while (j < length && isAsciiAlnum(text.charAt(j))) {
+                j++;
+            }
+            if (j < amp + 3) {
+                return -1;
+            }
+        } else {
+            return -1;
+        }
+        return j < length && text.charAt(j) == ';' ? j : -1;
+    }
+
+    /** 旧正規表現の {@code \s}（ASCII 空白）と同じ判定。 */
+    private static boolean isHtmlSpace(char c) {
+        return c == ' ' || c == '\t' || c == '\n' || c == 0x0B || c == '\f' || c == '\r';
+    }
+
+    private static boolean isAsciiWordChar(char c) {
+        return isAsciiAlnum(c) || c == '_';
+    }
+
+    private static boolean isAsciiAlnum(char c) {
+        return isAsciiLetter(c) || isAsciiDigit(c);
+    }
+
+    private static boolean isAsciiLetter(char c) {
+        return (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z');
+    }
+
+    private static boolean isAsciiDigit(char c) {
+        return c >= '0' && c <= '9';
+    }
+
+    private static boolean isHexDigit(char c) {
+        return isAsciiDigit(c) || (c >= 'a' && c <= 'f') || (c >= 'A' && c <= 'F');
     }
 
     private static String codePointOrOriginal(String entity, int radix) {
