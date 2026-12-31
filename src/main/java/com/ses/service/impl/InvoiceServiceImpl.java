@@ -2489,10 +2489,14 @@ public class InvoiceServiceImpl extends ServiceImpl<InvoiceMapper, Invoice> impl
         }
         Map<Long, BigDecimal> groupOriginalNet = new java.util.HashMap<>();
         Map<Long, BigDecimal> groupCumulativeNet = new java.util.HashMap<>();
+        java.util.Set<Long> groupHasDeduction = new java.util.HashSet<>();
         for (InvoiceItem source : originalItems) {
             Long workRecordId = source.getWorkRecordId();
             if (workRecordId == null || !touchedWorkRecordIds.contains(workRecordId)) {
                 continue;
+            }
+            if (source.getAmount() != null && source.getAmount().signum() < 0) {
+                groupHasDeduction.add(workRecordId);
             }
             groupOriginalNet.merge(workRecordId,
                     source.getAmount() != null ? source.getAmount() : BigDecimal.ZERO,
@@ -2509,7 +2513,15 @@ public class InvoiceServiceImpl extends ServiceImpl<InvoiceMapper, Invoice> impl
                     ? cumulativeNet.compareTo(originalNet) > 0
                     : cumulativeNet.compareTo(originalNet) < 0;
             if (exceeds) {
-                throw BusinessException.of(409, "error.invoice.returnExceedsOriginal");
+                // 明細金額そのものは超えていないのに純額を超えるのは、控除行を
+                // 残したまま基本・超過行だけを返還した場面（#1700）。明細超過の
+                // 文言だと直し方が分からないため、控除行も一緒に返還するよう
+                // 伝える専用文言にする。控除が理由でない超過は従来文言のまま。
+                boolean deductionIsCause = groupHasDeduction.contains(entry.getKey())
+                        && cumulativeNet.compareTo(originalNet) > 0;
+                throw BusinessException.of(409, deductionIsCause
+                        ? "error.invoice.returnExceedsNetOfDeductions"
+                        : "error.invoice.returnExceedsOriginal");
             }
             // 控除行だけの返還のように累計純額が逆符号になると、その実績の
             // 実効請求額が原純額を超えて増える。明細超過ではないため専用文言。

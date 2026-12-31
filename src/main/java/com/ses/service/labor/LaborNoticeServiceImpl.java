@@ -97,6 +97,9 @@ public class LaborNoticeServiceImpl implements LaborNoticeService {
     private SystemConfigMapper systemConfigMapper;
     @org.springframework.beans.factory.annotation.Autowired(required = false)
     private com.ses.service.EngineerAccountLinkService engineerAccountLinkService;
+    /** 文書linkの書込み窓口（文書行lock・epoch増分）。直接mapperへ書かない。 */
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    private com.ses.service.document.DocumentLinkCommandService documentLinkCommandService;
 
     @Override
     @Transactional(rollbackFor = Exception.class)
@@ -350,6 +353,18 @@ public class LaborNoticeServiceImpl implements LaborNoticeService {
             // 版違いで0件（#1697）。交付の記録が保存されていないのにメール送付・
             // 本人通知だけが進まないよう、送付の前に409で止める。
             throw BusinessException.of(409, "error.common.optimisticLock");
+        }
+        // 候補者宛てに作られた文書は CANDIDATE リンクしか持たない。再交付で
+        // engineer_id を入れたら文書へ ENGINEER リンクも足す（#1706。
+        // CandidateServiceImpl の登録時結び付けと同じ形）。足さないと保存期限の
+        // 算出・更新（ENGINEER リンクで探す）がこの文書を見つけられず、
+        // 退職後も期限が空のままになる。冪等なため、既に要員宛ての文書や
+        // 新規交付でもそのまま呼んでよい。
+        if (documentLinkCommandService != null && delivery.getEngineerId() != null
+                && delivery.getDocumentId() != null) {
+            documentLinkCommandService.link(
+                    delivery.getTenantId() != null ? delivery.getTenantId() : tenantId(),
+                    delivery.getDocumentId(), "ENGINEER", delivery.getEngineerId());
         }
 
         if ("EMAIL".equals(method)) {

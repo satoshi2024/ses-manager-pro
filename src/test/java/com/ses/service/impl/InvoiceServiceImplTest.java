@@ -1955,6 +1955,40 @@ public class InvoiceServiceImplTest {
         verify(invoiceMapper, never()).insert(any(Invoice.class));
     }
 
+    /**
+     * #1700: 同じ実績の基本行500,000＋控除行-50,000（純額450,000）で、基本行
+     * だけ460,000を返還すると明細金額は超えないが控除後純額を超える。
+     * 明細超過の文言では直し方が分からないため、控除行も一緒に返還するよう
+     * 伝える専用文言で拒否する。
+     */
+    @Test
+    void createReturnInvoice_控除後純額を超える部分返還は専用文言で拒否する() {
+        Invoice original = editableInvoice();
+        original.setInvoiceNo("INV-202607-0001");
+        original.setStatus("送付済");
+        original.setInvoiceType("NORMAL");
+        original.setTotal(new BigDecimal("495000"));
+        when(invoiceMapper.selectOne(any())).thenReturn(original);
+        when(legalEntityContextService.requireCurrentDate()).thenReturn(LocalDate.of(2026, 8, 5));
+        InvoiceItem base = taxItem("500000", "10");
+        base.setId(11L);
+        base.setLineType("BASE");
+        base.setLineNo(1);
+        base.setWorkRecordId(7L);
+        InvoiceItem deduction = taxItem("-50000", "10");
+        deduction.setId(12L);
+        deduction.setLineType("UNDER");
+        deduction.setLineNo(2);
+        deduction.setWorkRecordId(7L);
+        when(invoiceItemMapper.selectList(any())).thenReturn(List.of(base, deduction));
+
+        BusinessException ex = assertThrows(BusinessException.class,
+                () -> invoiceService.createReturnInvoice(1L, returnLines(11L, "460000")));
+        assertEquals(409, ex.getCode());
+        assertEquals("error.invoice.returnExceedsNetOfDeductions", ex.getMessage());
+        verify(invoiceMapper, never()).insert(any(Invoice.class));
+    }
+
     /** PR #961 review 中2: 正常な部分返還（返還合計が負・実効請求額が0以上）は通る。 */
     @Test
     void createReturnInvoice_正常な部分返還は発行できる() {

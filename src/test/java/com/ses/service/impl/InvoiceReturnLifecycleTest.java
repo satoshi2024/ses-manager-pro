@@ -325,7 +325,9 @@ class InvoiceReturnLifecycleTest {
                 () -> invoiceService.createReturnInvoice(
                         original.getId(), returnLines(baseItemId, 500001)));
         assertEquals(409, exceeds.getCode());
-        assertEquals("error.invoice.returnExceedsOriginal", exceeds.getMessage());
+        // 明細金額（基本600,000）自体は超えず、控除後純額を超えた場面のため
+        // 明細超過ではなく控除行も一緒に返還するよう伝える専用文言（#1700）。
+        assertEquals("error.invoice.returnExceedsNetOfDeductions", exceeds.getMessage());
 
         // 残りちょうど500,000は通る。残額全額（基本37,500＋控除-37,500＋
         // 他契約600,000）で全額返還になり、返還合計は原請求額と一致する。

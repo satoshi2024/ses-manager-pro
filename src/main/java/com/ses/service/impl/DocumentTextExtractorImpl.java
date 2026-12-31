@@ -228,10 +228,11 @@ public class DocumentTextExtractorImpl implements DocumentTextExtractor, Documen
         }
         try {
             Properties props = new Properties();
-            // 差出人の書式が多少崩れていても取込を止めない。charset 未宣言の本文は UTF-8 とみなす。
+            // 差出人の書式が多少崩れていても取込を止めない。符号化されていない生 UTF-8 の
+            // 件名・差出人も UTF-8 として読む（mail.mime.charset は System property で
+            // Session に置いても効かず、charset 未宣言の本文は decodeTextPart 側で読む）。
             props.put("mail.mime.address.strict", "false");
-            props.put("mail.mime.decodetext.strict", "false");
-            props.put("mail.mime.charset", StandardCharsets.UTF_8.name());
+            props.put("mail.mime.allowutf8", "true");
             MimeMessage message = new MimeMessage(Session.getInstance(props), new ByteArrayInputStream(bytes));
             String subject = decodeHeaderText(safeSubject(message));
             String from = decodeHeaderText(safeFrom(message));
@@ -284,16 +285,42 @@ public class DocumentTextExtractorImpl implements DocumentTextExtractor, Documen
         return offset == 0 ? bytes : java.util.Arrays.copyOfRange(bytes, offset, bytes.length);
     }
 
-    private static final Pattern HEADER_LINE = Pattern.compile("^[A-Za-z][A-Za-z0-9-]*:");
+    private static final Pattern HEADER_LINE = Pattern.compile("^([A-Za-z][A-Za-z0-9-]*)\\s*:");
+    /** メールらしいヘッダ名（小文字）。これらが1つも無い "名前:" の羅列はメールとみなさない。 */
+    private static final java.util.Set<String> MAIL_HEADER_NAMES = java.util.Set.of(
+            "from", "subject", "date", "received", "mime-version", "to", "cc", "bcc",
+            "reply-to", "sender", "message-id", "in-reply-to", "references",
+            "return-path", "delivered-to", "content-type", "content-transfer-encoding",
+            "content-disposition", "dkim-signature", "authentication-results");
     private static final Pattern MIME_SIGNAL = Pattern.compile(
             "(?im)^(mime-version|content-transfer-encoding)\\s*:"
                     + "|^content-type\\s*:\\s*multipart/"
                     + "|=\\?[^?\\s]+\\?[bqBQ]\\?[^?\\s]+\\?=");
 
-    /** 先頭行がメールヘッダ（"名前:"）で始まるか。 */
+    /**
+     * 先頭のヘッダ部（空行まで）がメールヘッダを持つか。
+     * 「Skill: Java」のような英字+コロンの行で始まるプレーンテキストをメールと誤認すると
+     * 先頭行がヘッダとして消えるため、メールらしいヘッダ名が1つも無ければ原文として扱う。
+     */
     private static boolean looksLikeHeaderBlock(byte[] bytes) {
         String head = new String(bytes, 0, Math.min(bytes.length, 8192), StandardCharsets.ISO_8859_1);
-        return HEADER_LINE.matcher(head).find();
+        for (String line : head.split("\r\n|\r|\n", -1)) {
+            if (line.isEmpty()) {
+                break;
+            }
+            if (line.charAt(0) == ' ' || line.charAt(0) == '\t') {
+                continue;
+            }
+            Matcher matcher = HEADER_LINE.matcher(line);
+            if (!matcher.find()) {
+                break;
+            }
+            String name = matcher.group(1).toLowerCase(Locale.ROOT);
+            if (MAIL_HEADER_NAMES.contains(name) || name.startsWith("x-")) {
+                return true;
+            }
+        }
+        return false;
     }
 
     /** txt の中身が MIME メールらしいか（ヘッダ部に MIME の印があるか）。 */
@@ -439,7 +466,9 @@ public class DocumentTextExtractorImpl implements DocumentTextExtractor, Documen
             } else if (contentType.equals("text/plain")) {
                 appendCapped(plain, decodeTextPart(part));
             } else if (contentType.equals("text/html")) {
-                appendCapped(html, decodeTextPart(part));
+                // タグ除去の前に上限で切ると、巨大な style の途中で切れて CSS が残り
+                // 本文にも届かないため、先にテキスト化してから上限を適用する。
+                appendCapped(html, htmlToText(decodeTextPart(part)));
             }
             // 画像・PDF 等の非テキスト部品は復号もせず読み飛ばす。
         }
@@ -449,7 +478,7 @@ public class DocumentTextExtractorImpl implements DocumentTextExtractor, Documen
             if (!plainText.isBlank()) {
                 return plainText;
             }
-            return normalizeBody(htmlToText(html.toString()));
+            return normalizeBody(html.toString());
         }
 
         private void appendCapped(StringBuilder target, String text) {
@@ -474,10 +503,20 @@ public class DocumentTextExtractorImpl implements DocumentTextExtractor, Documen
 
     /**
      * text 部品を復号する。jakarta.mail が転送符号化（base64 / quoted-printable）と
-     * charset 変換を行う。未知の charset 等で失敗したら、転送符号化だけ復号した
-     * バイト列を宣言 charset（読めなければ UTF-8、ESC を含めば ISO-2022-JP）で読む。
+     * charset 変換を行う。ただし charset 未宣言の部品を getContent() で読むと
+     * us-ascii として読まれて文字化けするため、転送符号化だけ復号したバイト列を
+     * UTF-8（ESC を含めば ISO-2022-JP）とみなして読む。未知の charset 等で
+     * 失敗した場合も同じく、バイト列を宣言 charset（読めなければ UTF-8）で読む。
      */
     private String decodeTextPart(Part part) {
+        if (declaredCharset(part) == null) {
+            try (InputStream in = part.getInputStream()) {
+                return decodeBytes(in.readNBytes(MAX_TEXT_BYTES), null);
+            } catch (Exception e) {
+                log.warn("eml 本文部品の復号に失敗しました: reason={}", e.getMessage());
+                return "";
+            }
+        }
         try {
             Object content = part.getContent();
             if (content instanceof String text) {

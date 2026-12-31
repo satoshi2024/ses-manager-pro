@@ -86,19 +86,35 @@ public class PortalMailServiceImpl implements PortalMailService {
         return StringUtils.hasText(inviterCompanyName) ? inviterCompanyName.trim() : "SES Manager Pro";
     }
 
-    private String portalBaseUrl() {
+    @Override
+    public void assertPublicHostConfigured() {
+        throwIfLocalHostInProd(configuredDomain());
+    }
+
+    private String configuredDomain() {
         // portal.base-domain は host[:port] を含めて設定できる（S13-R1-P2-06: ポート固定を廃止）。
         // 未設定時は開発既定 localhost:8080。
         String domain = systemConfigService.getString("portal.base-domain", "localhost:8080");
-        domain = domain == null ? "" : domain.trim();
+        return domain == null ? "" : domain.trim();
+    }
+
+    /**
+     * 初期値 localhost（V104）のまま招待・再設定・通知リンクを送ると、受信者は
+     * 開けないリンクを受け取る（#1705）。本番では送信自体を止め、管理者がシステム設定
+     * portal.base-domain を公開hostへ変えるまで気付けるようにする。
+     */
+    private void throwIfLocalHostInProd(String domain) {
+        if (isLocalHost(domain)
+                && environment.acceptsProfiles(Profiles.of("prod"))) {
+            throw BusinessException.of(503, "error.portal.baseDomainNotConfigured");
+        }
+    }
+
+    private String portalBaseUrl() {
+        String domain = configuredDomain();
+        throwIfLocalHostInProd(domain);
         if (isLocalHost(domain)) {
-            // 初期値 localhost（V104）のまま招待・再設定・通知リンクを送ると、
-            // 受信者は開けないリンクを受け取る（#1705）。本番では送信自体を止め、
-            // 管理者がシステム設定 portal.base-domain を公開hostへ変えるまで
-            // 気付けるようにする。開発環境では警告だけ出して従来どおり送る。
-            if (environment.acceptsProfiles(Profiles.of("prod"))) {
-                throw BusinessException.of(503, "error.portal.baseDomainNotConfigured");
-            }
+            // 開発環境では警告だけ出して従来どおり送る。
             log.warn("portal.base-domain が初期値（localhost）のままです。"
                     + "本番ではシステム設定で公開hostへ変更してください");
         }

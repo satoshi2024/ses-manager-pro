@@ -10,6 +10,15 @@ import java.time.LocalDateTime;
 public interface PortalMailService {
 
     /**
+     * リンク付きメールを送れる公開host設定か、招待・tokenを作り替える前に確かめる（#1705）。
+     * 本番で {@code portal.base-domain} が初期値（localhost・ループバック・空）のままなら
+     * 503（{@code error.portal.baseDomainNotConfigured}）で止める。送信失敗を握る入口
+     * （招待作成・再送）でも、画面成功・メール未送信・旧token失効を防ぐための事前確認。
+     * 開発環境（prod以外）では何もしない。
+     */
+    void assertPublicHostConfigured();
+
+    /**
      * 招待メールを送信する（#1200）。本文に招いた会社名・相手の会社名・期限の日時を書く
      * （迷惑メールと区別できるように）。tokenは本文のリンクにのみ含め、ログへ出さない。
      *

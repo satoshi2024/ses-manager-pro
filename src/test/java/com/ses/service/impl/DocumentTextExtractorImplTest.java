@@ -288,6 +288,62 @@ public class DocumentTextExtractorImplTest {
         assertTrue(text.contains("架空の案件です。"), text);
     }
 
+    /** #1708: charset 未宣言の 8bit UTF-8 本文と、生 UTF-8 の件名・差出人を文字化けさせない（架空データ）。 */
+    @Test
+    void extract_eml_noCharsetRawUtf8_notMojibake() {
+        String eml = """
+                From: 架空 太郎 <taro@example.invalid>
+                Subject: 【架空案件】charset無しのご紹介
+                MIME-Version: 1.0
+                Content-Type: text/plain
+                Content-Transfer-Encoding: 8bit
+
+                架空の案件です。単価は80万円、勤務地は架空市です。
+                """;
+        String text = extractBytes("nocharset.eml", "eml", eml);
+        assertTrue(text.contains("件名: 【架空案件】charset無しのご紹介"), text);
+        assertTrue(text.contains("差出人: 架空 太郎 <taro@example.invalid>"), text);
+        assertTrue(text.contains("架空の案件です。単価は80万円、勤務地は架空市です。"), text);
+
+        // charset 未宣言でも base64 本文は転送符号化を解いてから UTF-8 として読む。
+        String base64Eml = """
+                From: sender@example.invalid
+                Subject: no charset base64
+                MIME-Version: 1.0
+                Content-Type: text/plain
+                Content-Transfer-Encoding: base64
+
+                44GK5LiW6Kmx44Gr44Gq44Gj44Gm44GK44KK44G+44GZ44CCCuaetuepuuOBruahiOS7tuOB
+                p+OBmeOAgkphdmEgLyBTcHJpbmcgQm9vdOOAgeaciOmhjTgw5LiH5YaG44CB5Yuk5YuZ5Zyw
+                44Gv5p6256m65biC44Gn44GZ44CCCg==
+                """;
+        String base64Text = extractBytes("nocharset-b64.eml", "eml", base64Eml);
+        assertTrue(base64Text.contains("架空の案件です。Java / Spring Boot、月額80万円、勤務地は架空市です。"), base64Text);
+    }
+
+    /** #1708: html はタグ除去の後に上限を適用し、巨大な style で本文が欠けたり CSS が残ったりしない。 */
+    @Test
+    void extract_eml_htmlOnly_hugeStyle_stillReachesBody() {
+        String eml = "From: sender@example.invalid\n"
+                + "Subject: html huge style\n"
+                + "MIME-Version: 1.0\n"
+                + "Content-Type: text/html; charset=UTF-8\n"
+                + "\n"
+                + "<html><head><style>" + ".x{color:red}".repeat(6_000) + "</style></head>"
+                + "<body><p>架空案件の本文です。単価は80万円です。</p></body></html>\n";
+        String text = extractBytes("huge-style.eml", "eml", eml);
+        assertTrue(text.contains("架空案件の本文です。単価は80万円です。"), text);
+        assertFalse(text.contains("color:red"), text);
+    }
+
+    /** #1708: 「Skill: Java」のような英字+コロンの行で始まるプレーンテキストはメールと誤認せず原文を返す。 */
+    @Test
+    void extract_colonLinesPlainText_returnedAsIs() {
+        String plain = "Skill: Java\nExperience: 5 years\n\n架空の本文です。単価は80万円です。\n";
+        assertEquals(plain, extractBytes("skill.eml", "eml", plain));
+        assertEquals(plain, extractBytes("skill.txt", "txt", plain));
+    }
+
     private String extractBytes(String storedName, String ext, String content) {
         FileStorageService storage = mock(FileStorageService.class);
         when(storage.load(storedName)).thenReturn(

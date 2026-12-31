@@ -50,6 +50,9 @@ public class PortalPasswordResetServiceImpl implements PortalPasswordResetServic
         if (org == null || !"ACTIVE".equals(org.getStatus())) {
             return false;
         }
+        // 公開host未設定（#1705）は旧tokenを失効させる前に503で止める。管理者送信では
+        // そのまま画面へ返し、利用者本人の申請では呼出元が列挙防止のため握る（従来どおり）。
+        mailService.assertPublicHostConfigured();
         LocalDateTime now = LocalDateTime.now(clock);
         // 旧リンクを失効させてから新しいtokenを発行する（同時に使えるリンクを増やさない）。
         passwordResetMapper.expireActiveByUser(user.getId(), now);

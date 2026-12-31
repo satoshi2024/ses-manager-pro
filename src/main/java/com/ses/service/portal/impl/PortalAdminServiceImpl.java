@@ -356,6 +356,9 @@ public class PortalAdminServiceImpl implements PortalAdminService {
         if (invitationMapper.countActiveInvitation(orgId, normalizedEmail, LocalDateTime.now(clock)) > 0) {
             throw BusinessException.of(409, "error.portal.admin.invitationExists");
         }
+        // 公開host未設定のまま招待を作ると、送信時の503をsendInvitationMailが握って
+        // 画面は成功・メールは未送信になる（#1705）。作成前に503で止め、招待を作らない。
+        mailService.assertPublicHostConfigured();
         PortalInvitation invitation = new PortalInvitation();
         invitation.setPortalOrgId(orgId);
         invitation.setEmail(normalizedEmail);
@@ -431,6 +434,9 @@ public class PortalAdminServiceImpl implements PortalAdminService {
         if ("ADMIN".equals(invitation.getRole()) && hasActiveOrgAdmin(org.getId())) {
             throw BusinessException.of(409, "error.portal.admin.orgAdminExists");
         }
+        // 公開host未設定のままtokenを差し替えると、送信時の503をsendInvitationMailが握って
+        // 旧リンクだけ失効し新リンクも届かない（#1705）。差し替え前に503で止め、tokenを変えない。
+        mailService.assertPublicHostConfigured();
         String rawToken = randomToken();
         LocalDateTime expiresAt = LocalDateTime.now(clock).plusHours(INVITE_TTL_HOURS);
         int rotated = invitationMapper.rotateTokenIfUnused(invitationId,
@@ -446,13 +452,25 @@ public class PortalAdminServiceImpl implements PortalAdminService {
         return invitationDto(invitationMapper.selectById(invitationId));
     }
 
-    /** 招待メール送信。失敗しても招待自体は有効のまま残し、再送で回復できるようにする。 */
+    /**
+     * 招待メール送信。送信失敗（SMTP等）でも招待自体は有効のまま残し、再送で回復できるようにする。
+     * ただし公開host未設定の503（#1705）は設定を直すまで再送しても届かず、成功に見せると
+     * 管理者が気付けないため握らない。事前確認後に設定が戻された場合も、呼出元の
+     * transactionをrollbackさせて招待作成・token差し替え自体を取り消す。
+     */
     private void sendInvitationMail(PortalOrganization org, String email, String rawToken,
                                     LocalDateTime expiresAt) {
         try {
             mailService.sendInvitation(email, rawToken,
                     systemConfigService.getString("company.name", ""),
                     organizationNames(List.of(org)).get(org.getId()), expiresAt);
+        } catch (BusinessException e) {
+            if (e.getCode() == 503 && "error.portal.baseDomainNotConfigured".equals(e.getMessageKey())) {
+                throw e;
+            }
+            log.warn("招待メール送信に失敗しました: orgId={} email={}（招待は有効のまま再送可能） errorType={}",
+                    org.getId(), com.ses.common.util.LogRedaction.maskEmail(email),
+                    com.ses.common.util.LogRedaction.exceptionType(e));
         } catch (RuntimeException e) {
             log.warn("招待メール送信に失敗しました: orgId={} email={}（招待は有効のまま再送可能） errorType={}",
                     org.getId(), com.ses.common.util.LogRedaction.maskEmail(email),

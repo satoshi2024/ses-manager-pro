@@ -3,17 +3,28 @@ package com.ses.service.labor;
 import com.ses.common.constant.StatusConstants;
 import com.ses.dto.labor.LaborConditionDto;
 import com.ses.dto.labor.LaborConditionSaveRequest;
+import com.ses.dto.labor.LaborNoticeDto;
+import com.ses.dto.labor.LaborNoticeGenerateRequest;
 import com.ses.entity.Candidate;
+import com.ses.entity.DocumentDelivery;
 import com.ses.entity.Engineer;
 import com.ses.entity.LaborCondition;
 import com.ses.mapper.CandidateMapper;
+import com.ses.mapper.DocumentDeliveryMapper;
+import com.ses.mapper.DocumentVersionMapper;
 import com.ses.mapper.EngineerDispatchEmploymentMapper;
 import com.ses.mapper.EngineerMapper;
 import com.ses.mapper.LaborConditionAllowanceMapper;
 import com.ses.mapper.LaborConditionMapper;
 import com.ses.mapper.LaborConditionTemplateMapper;
+import com.ses.mapper.LaborReminderLogMapper;
+import com.ses.mapper.SysUserMapper;
+import com.ses.service.DocumentService;
 import com.ses.service.accounting.AccountingTenantContextHolder;
+import com.ses.service.compliance.ComplianceDocumentGenerator;
+import com.ses.service.document.DocumentLinkCommandService;
 import com.ses.service.security.DataScopeService;
+import com.ses.service.storage.DocumentStorage;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
@@ -21,15 +32,21 @@ import org.mockito.ArgumentCaptor;
 import org.springframework.security.authentication.UsernamePasswordAuthenticationToken;
 import org.springframework.security.core.authority.SimpleGrantedAuthority;
 import org.springframework.security.core.context.SecurityContextHolder;
+import org.springframework.test.util.ReflectionTestUtils;
 
+import java.math.BigDecimal;
 import java.time.LocalDate;
+import java.time.LocalDateTime;
 import java.util.List;
 import java.util.concurrent.atomic.AtomicReference;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.ArgumentMatchers.anyLong;
+import static org.mockito.ArgumentMatchers.anyString;
 import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
@@ -164,5 +181,121 @@ class Issue1706LaborConditionEngineerLinkTest {
         verify(conditionMapper).updateById(captor.capture());
         assertThat(captor.getValue().getEngineerId()).isEqualTo(ENGINEER_ID);
         assertThat(dto.getEngineerId()).isEqualTo(ENGINEER_ID);
+    }
+
+    /** 確定済みで通知書を作れる候補者側の版（engineer_id 空）。 */
+    private LaborCondition confirmedCandidateCondition() {
+        LaborCondition c = new LaborCondition();
+        c.setId(40L);
+        c.setTenantId("default");
+        c.setCandidateId(CANDIDATE_ID);
+        c.setStatus(LaborCondition.STATUS_CONFIRMED);
+        c.setRevisionReason(LaborCondition.REASON_HIRE);
+        c.setEffectiveFrom(LocalDate.of(2027, 1, 1));
+        c.setContractConclusionDate(LocalDate.of(2026, 12, 20));
+        c.setTermType(LaborCondition.TERM_INDEFINITE);
+        c.setContractStartDate(LocalDate.of(2027, 1, 1));
+        c.setWorkplaceInitial("本社");
+        c.setWorkplaceScope("当社指定場所");
+        c.setJobInitial("開発");
+        c.setJobScope("当社業務");
+        c.setWorkStartTime("09:00");
+        c.setWorkEndTime("18:00");
+        c.setBreakMinutes(60);
+        c.setWorkStyle("FIXED");
+        c.setWeeklyScheduledHours(new BigDecimal("40"));
+        c.setOvertimeFlag(0);
+        c.setHolidaysDetail("土日祝");
+        c.setLeaveDetail("法定どおり");
+        c.setWageType("MONTHLY");
+        c.setWageAmount(new BigDecimal("300000"));
+        c.setOvertimePremiumRate(new BigDecimal("25"));
+        c.setWageClosingDay("末日");
+        c.setWagePaymentDay("翌月25日");
+        c.setWagePaymentMethod("銀行振込");
+        c.setDeductionFlag(0);
+        c.setSalaryRaiseFlag(0);
+        c.setBonusFlag(0);
+        c.setRetirementAllowanceFlag(0);
+        c.setRetirementAge(60);
+        c.setResignationNoticeDays(30);
+        c.setDismissalGroundsDetail("就業規則どおり");
+        c.setSocialInsuranceDetail("加入");
+        c.setEmploymentInsuranceDetail("加入");
+        c.setConsultationContactDetail("人事部");
+        c.setWorkRulesLocation("社内ポータル");
+        return c;
+    }
+
+    /**
+     * 候補者宛てに交付済みの通知書を書面で再交付する。文書link窓口のmockを返す。
+     */
+    private DocumentLinkCommandService redeliverPaperNotice(Long convertedEngineerId) {
+        Candidate candidate = candidate(convertedEngineerId);
+        candidate.setName("架空 花子");
+        LaborCondition condition = confirmedCandidateCondition();
+        when(conditionMapper.selectOne(any())).thenReturn(condition);
+        when(conditionMapper.update(any(), any())).thenReturn(1);
+        Engineer engineer = new Engineer();
+        engineer.setId(ENGINEER_ID);
+        engineer.setTenantId("default");
+        engineer.setFullName("架空 花子");
+        engineer.setEmploymentType("正社員");
+        when(engineerMapper.selectById(ENGINEER_ID)).thenReturn(engineer);
+        when(dispatchEmploymentMapper.selectList(any())).thenReturn(List.of());
+        when(dispatchEmploymentMapper.selectCount(any())).thenReturn(0L);
+
+        // 候補者宛てに作られた既存の交付記録（engineer_id 空・文書はCANDIDATEリンクのみ）。
+        DocumentDelivery existing = new DocumentDelivery();
+        existing.setId(70L);
+        existing.setTenantId("default");
+        existing.setCandidateId(CANDIDATE_ID);
+        existing.setLaborConditionId(condition.getId());
+        existing.setDocumentId(99L);
+        existing.setDocumentType(LaborNoticeServiceImpl.TYPE);
+        existing.setNoticeForm("GENERAL");
+        existing.setGenerationState("READY");
+        existing.setDeliveryMethod("PAPER");
+        existing.setDeliveryStatus("DELIVERED");
+        existing.setDeliveredAt(LocalDateTime.of(2026, 12, 21, 10, 0));
+        existing.setVersion(0);
+        DocumentDeliveryMapper deliveryMapper = mock(DocumentDeliveryMapper.class);
+        when(deliveryMapper.selectOne(any())).thenReturn(existing);
+        when(deliveryMapper.updateById(any(DocumentDelivery.class))).thenReturn(1);
+        when(deliveryMapper.selectById(70L)).thenReturn(existing);
+
+        LaborNoticeServiceImpl noticeService = new LaborNoticeServiceImpl(
+                conditionMapper, allowanceMapper, deliveryMapper,
+                mock(DocumentVersionMapper.class), engineerMapper, candidateMapper,
+                dispatchEmploymentMapper, mock(LaborReminderLogMapper.class),
+                mock(SysUserMapper.class), mock(DocumentService.class),
+                mock(ComplianceDocumentGenerator.class), mock(DataScopeService.class),
+                mock(DocumentStorage.class));
+        DocumentLinkCommandService linkService = mock(DocumentLinkCommandService.class);
+        ReflectionTestUtils.setField(noticeService, "documentLinkCommandService", linkService);
+
+        LaborNoticeGenerateRequest request = new LaborNoticeGenerateRequest();
+        request.setDeliveryMethod("PAPER");
+        request.setFormType("GENERAL");
+        LaborNoticeDto dto = noticeService.generateAndDeliver(condition.getId(), request);
+        assertThat(dto.getEngineerId()).isEqualTo(convertedEngineerId);
+        assertThat(existing.getEngineerId()).isEqualTo(convertedEngineerId);
+        return linkService;
+    }
+
+    @Test
+    void 要員登録後の再交付では文書へENGINEERリンクも足す() {
+        // 足さないと保存期限の算出・更新がENGINEERリンクで文書を見つけられず、
+        // 退職後も期限が空のままになる（#1706）。
+        DocumentLinkCommandService linkService = redeliverPaperNotice(ENGINEER_ID);
+
+        verify(linkService).link("default", 99L, "ENGINEER", ENGINEER_ID);
+    }
+
+    @Test
+    void 要員未登録の候補者への再交付ではENGINEERリンクを足さない() {
+        DocumentLinkCommandService linkService = redeliverPaperNotice(null);
+
+        verify(linkService, never()).link(anyString(), anyLong(), anyString(), any());
     }
 }
