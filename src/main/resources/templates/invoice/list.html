@@ -427,6 +427,7 @@
                             <label class="form-label" th:text="#{invoice.edit.taxCategory}">税区分</label>
                             <select class="form-select" name="taxCategory" th:aria-label="#{invoice.edit.taxCategory}">
                                 <option value="EXEMPT" th:text="#{invoice.edit.taxExempt}">対象外</option>
+                                <option value="NONTAX" th:text="#{invoice.edit.taxNonTaxable}">非課税</option>
                                 <option value="10">10%</option>
                                 <option value="8R">8%</option>
                             </select>

@@ -18,6 +18,6 @@ public class InvoiceItemCreateRequest {
     private BigDecimal quantity;
     private String unit;
     private BigDecimal unitPrice;
-    /** 10 / 8R / EXEMPT。省略時は行種別の既定。 */
+    /** 10 / 8R / EXEMPT（対象外・不課税）/ NONTAX（非課税）。省略時は行種別の既定。 */
     private String taxCategory;
 }

@@ -58,7 +58,7 @@ public enum GlAuditExportDataset {
             c("x.tax_10", "10%消費税", ""),
             c("x.taxable_8", "8%対象", ""),
             c("x.tax_8", "8%消費税", ""),
-            c("x.exempt_amount", "対象外", ""),
+            c("x.exempt_amount", "対象外・非課税合計", "対象外（不課税）＋非課税の合計。内訳は明細税区分 EXEMPT/NONTAX"),
             c("x.created_at", "作成日時", ""),
             c("x.deleted_flag", "削除の印", "1=削除")),
 
@@ -75,7 +75,7 @@ public enum GlAuditExportDataset {
             c("x.unit", "単位", ""),
             c("x.unit_price", "単価", ""),
             c("x.amount", "金額", ""),
-            c("x.tax_category", "税区分", ""),
+            c("x.tax_category", "税区分", "10/8R/EXEMPT=対象外（不課税）/NONTAX=非課税"),
             c("x.work_period_from", "作業期間の始まり", ""),
             c("x.work_period_to", "作業期間の終わり", "")),
 

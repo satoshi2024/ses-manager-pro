@@ -117,6 +117,8 @@ class GlAutoPostingH2IntegrationTest {
     }
 
     private void cleanFixture() {
+        // #1682: active source claim を残すと、仕訳ID再利用時に sourceAlreadyPosted で止まる
+        jdbcTemplate.update("DELETE FROM t_gl_active_source_entry");
         jdbcTemplate.update("DELETE FROM t_gl_line");
         jdbcTemplate.update("DELETE FROM t_gl_entry");
         jdbcTemplate.update("DELETE FROM t_gl_auto_journal_pending");
@@ -146,13 +148,15 @@ class GlAutoPostingH2IntegrationTest {
 
     @Test
     void ac06_請求書混合税率と振込手数料と非破壊取消と再実行と一括作成冪等性が機能する() {
-        // 10% + 8%軽減 + 非課税の混合請求書（7/5発行だが役務提供は6/30）
+        // 10% + 8%軽減 + 対象外（不課税）の混合請求書（7/5発行だが役務提供は6/30）
         jdbcTemplate.update("INSERT INTO t_invoice (id, legal_entity_id, customer_id, invoice_no, billing_month, status, "
                 + "subtotal, tax, total, taxable_10, tax_10, taxable_8, tax_8, exempt_amount, issued_date, invoice_type, deleted_flag) "
                 + "VALUES (9301, ?, 9301, 'INV-S2-001', '2026-06', '送付済', 115000, 10800, 125800, "
                 + "100000, 10000, 10000, 800, 5000, '2026-07-05', 'NORMAL', 0)", ENTITY_ID);
         jdbcTemplate.update("INSERT INTO t_invoice_item (invoice_id, work_record_id, line_type, line_no, item_name, quantity, unit_price, amount, tax_category, work_period_from, work_period_to) "
                 + "VALUES (9301, 9301, 'BASE', 1, 'SES支援', 1, 100000, 100000, '10', '2026-06-01', '2026-06-30')");
+        jdbcTemplate.update("INSERT INTO t_invoice_item (invoice_id, line_type, line_no, item_name, quantity, unit_price, amount, tax_category) "
+                + "VALUES (9301, 'EXPENSE', 2, '立替交通費', 1, 5000, 5000, 'EXEMPT')");
 
         // 7/10 入金（振込手数料 440円 → 支払手数料 400 + 仮受消費税等 40）
         jdbcTemplate.update("INSERT INTO t_invoice_payment (id, invoice_id, amount, fee, paid_date, cancelled_flag) "
@@ -174,6 +178,12 @@ class GlAutoPostingH2IntegrationTest {
         EntryView invEntry = entryService.getEntry(invIds.get(0));
         assertThat(invEntry.getTransactionDate()).isEqualTo(LocalDate.of(2026, 6, 30));
         assertThat(invEntry.getTotalDebit()).isEqualByComparingTo("125800");
+        // #1682: 明細「対象外」は非課税（NON_TAXABLE）ではなく不課税（OUT_OF_SCOPE）で計上する
+        assertThat(invEntry.getLines()).anySatisfy(l -> {
+            assertThat(l.getTaxCode()).isEqualTo("OUT_OF_SCOPE");
+            assertThat(l.getAmount()).isEqualByComparingTo("5000");
+        });
+        assertThat(invEntry.getLines()).noneMatch(l -> "NON_TAXABLE".equals(l.getTaxCode()));
 
         // 入金仕訳で手数料が 400（支払手数料）と 40（仮受消費税等 SALE_RETURN_10）に分かれる
         List<Long> payIds = entryService.findActiveEntryIdsBySource("default", ENTITY_ID,
@@ -211,6 +221,83 @@ class GlAutoPostingH2IntegrationTest {
         // 売掛金残高の照合が完全一致（全額消込済 → 業務0 = 会計0）
         ReconciliationDiagnostics diag = bookService.diagnose(ENTITY_ID, LocalDate.of(2026, 7, 31));
         assertThat(diag.isBusinessArMatch()).isTrue();
+    }
+
+    @Test
+    void issue1682_対象外と非課税を分けて計上し返還も分け不一致は停止する() {
+        // 請求書IDは自動採番と衝突しない大きな値を使う（active source claim がテスト間で残るため）。
+        // 10% 100,000 + 対象外（EXEMPT）3,000 + 非課税（NONTAX）2,000 の請求書。
+        // exempt_amount は合計5,000だが、仕訳は OUT_OF_SCOPE 3,000 と NON_TAXABLE 2,000 に分かれる。
+        jdbcTemplate.update("INSERT INTO t_invoice (id, legal_entity_id, customer_id, invoice_no, billing_month, status, "
+                + "subtotal, tax, total, taxable_10, tax_10, taxable_8, tax_8, exempt_amount, issued_date, invoice_type, deleted_flag) "
+                + "VALUES (168201, ?, 9301, 'INV-1682', '2026-06', '送付済', 105000, 10000, 115000, "
+                + "100000, 10000, 0, 0, 5000, '2026-07-05', 'NORMAL', 0)", ENTITY_ID);
+        jdbcTemplate.update("INSERT INTO t_invoice_item (invoice_id, work_record_id, line_type, line_no, item_name, quantity, unit_price, amount, tax_category, work_period_from, work_period_to) "
+                + "VALUES (168201, 9301, 'BASE', 1, 'SES支援', 1, 100000, 100000, '10', '2026-06-01', '2026-06-30')");
+        jdbcTemplate.update("INSERT INTO t_invoice_item (invoice_id, line_type, line_no, item_name, quantity, unit_price, amount, tax_category) "
+                + "VALUES (168201, 'EXPENSE', 2, '立替交通費', 1, 3000, 3000, 'EXEMPT')");
+        jdbcTemplate.update("INSERT INTO t_invoice_item (invoice_id, line_type, line_no, item_name, quantity, unit_price, amount, tax_category) "
+                + "VALUES (168201, 'ADJUST', 3, '非課税売上', 1, 2000, 2000, 'NONTAX')");
+
+        GlPostingRequest posted = autoPostingService.dispatchRequest(autoPostingService.enqueue(
+                "default", ENTITY_ID, GlAutoPostingService.SRC_INVOICE, 168201L, GlAutoPostingService.EVT_INVOICE_SENT,
+                LocalDate.of(2026, 6, 30), null, 9000L));
+        assertThat(posted.getStatus()).as("reason=%s %s", posted.getReasonCode(), posted.getReasonMessage())
+                .isEqualTo("POSTED");
+        List<Long> invIds = entryService.findActiveEntryIdsBySource("default", ENTITY_ID,
+                GlAutoPostingService.SRC_INVOICE, 168201L, List.of(GlAutoPostingService.EVT_INVOICE_SENT));
+        EntryView invEntry = entryService.getEntry(invIds.get(0));
+        assertThat(invEntry.getLines()).anySatisfy(l -> {
+            assertThat(l.getTaxCode()).isEqualTo("OUT_OF_SCOPE");
+            assertThat(l.getSide()).isEqualTo("CREDIT");
+            assertThat(l.getAmount()).isEqualByComparingTo("3000");
+        });
+        assertThat(invEntry.getLines()).anySatisfy(l -> {
+            assertThat(l.getTaxCode()).isEqualTo("NON_TAXABLE");
+            assertThat(l.getSide()).isEqualTo("CREDIT");
+            assertThat(l.getAmount()).isEqualByComparingTo("2000");
+        });
+
+        // 返還請求書（明細税区分は原明細から複製される想定）も同じく分かれる
+        jdbcTemplate.update("INSERT INTO t_invoice (id, legal_entity_id, customer_id, invoice_no, billing_month, status, "
+                + "subtotal, tax, total, taxable_10, tax_10, taxable_8, tax_8, exempt_amount, issued_date, invoice_type, original_invoice_id, deleted_flag) "
+                + "VALUES (168202, ?, 9301, 'RET-1682', '2026-06', '送付済', -105000, -10000, -115000, "
+                + "-100000, -10000, 0, 0, -5000, '2026-07-15', 'RETURN', 168201, 0)", ENTITY_ID);
+        jdbcTemplate.update("INSERT INTO t_invoice_item (invoice_id, line_type, line_no, item_name, quantity, unit_price, amount, tax_category) "
+                + "VALUES (168202, 'BASE', 1, 'SES支援', 1, -100000, -100000, '10')");
+        jdbcTemplate.update("INSERT INTO t_invoice_item (invoice_id, line_type, line_no, item_name, quantity, unit_price, amount, tax_category) "
+                + "VALUES (168202, 'EXPENSE', 2, '立替交通費', 1, -3000, -3000, 'EXEMPT')");
+        jdbcTemplate.update("INSERT INTO t_invoice_item (invoice_id, line_type, line_no, item_name, quantity, unit_price, amount, tax_category) "
+                + "VALUES (168202, 'ADJUST', 3, '非課税売上', 1, -2000, -2000, 'NONTAX')");
+        assertThat(autoPostingService.dispatchRequest(autoPostingService.enqueue(
+                "default", ENTITY_ID, GlAutoPostingService.SRC_INVOICE_RETURN, 168202L, GlAutoPostingService.EVT_INVOICE_RETURN_SENT,
+                LocalDate.of(2026, 7, 15), null, 9000L)).getStatus()).isEqualTo("POSTED");
+        List<Long> retIds = entryService.findActiveEntryIdsBySource("default", ENTITY_ID,
+                GlAutoPostingService.SRC_INVOICE_RETURN, 168201L, List.of("RETURN:168202"));
+        EntryView retEntry = entryService.getEntry(retIds.get(0));
+        assertThat(retEntry.getLines()).anySatisfy(l -> {
+            assertThat(l.getTaxCode()).isEqualTo("OUT_OF_SCOPE");
+            assertThat(l.getSide()).isEqualTo("DEBIT");
+            assertThat(l.getAmount()).isEqualByComparingTo("3000");
+        });
+        assertThat(retEntry.getLines()).anySatisfy(l -> {
+            assertThat(l.getTaxCode()).isEqualTo("NON_TAXABLE");
+            assertThat(l.getSide()).isEqualTo("DEBIT");
+            assertThat(l.getAmount()).isEqualByComparingTo("2000");
+        });
+
+        // exempt_amount と明細合計が一致しない請求書は内訳を推測せず停止する
+        jdbcTemplate.update("INSERT INTO t_invoice (id, legal_entity_id, customer_id, invoice_no, billing_month, status, "
+                + "subtotal, tax, total, taxable_10, tax_10, taxable_8, tax_8, exempt_amount, issued_date, invoice_type, deleted_flag) "
+                + "VALUES (168203, ?, 9301, 'INV-1682-BAD', '2026-06', '送付済', 105000, 10000, 115000, "
+                + "100000, 10000, 0, 0, 5000, '2026-07-05', 'NORMAL', 0)", ENTITY_ID);
+        jdbcTemplate.update("INSERT INTO t_invoice_item (invoice_id, work_record_id, line_type, line_no, item_name, quantity, unit_price, amount, tax_category, work_period_from, work_period_to) "
+                + "VALUES (168203, 9301, 'BASE', 1, 'SES支援', 1, 100000, 100000, '10', '2026-06-01', '2026-06-30')");
+        GlPostingRequest stopped = autoPostingService.dispatchRequest(autoPostingService.enqueue(
+                "default", ENTITY_ID, GlAutoPostingService.SRC_INVOICE, 168203L, GlAutoPostingService.EVT_INVOICE_SENT,
+                LocalDate.of(2026, 6, 30), null, 9000L));
+        assertThat(stopped.getStatus()).isEqualTo("STOPPED");
+        assertThat(stopped.getReasonCode()).isEqualTo("INVOICE_TAX_CATEGORY_MISMATCH");
     }
 
     @Test
@@ -825,17 +912,17 @@ class GlAutoPostingH2IntegrationTest {
         jdbcTemplate.update("UPDATE m_gl_account SET enabled = 0 WHERE legal_entity_id = ? AND code = '1130'", ENTITY_ID);
         jdbcTemplate.update("INSERT INTO t_invoice (id, legal_entity_id, customer_id, invoice_no, billing_month, status, "
                 + "subtotal, tax, total, issued_date, invoice_type, deleted_flag) "
-                + "VALUES (9320, ?, 9301, 'INV-H3', '2026-10', '送付済', 100000, 10000, 110000, '2026-11-05', 'NORMAL', 0)", ENTITY_ID);
+                + "VALUES (168201, ?, 9301, 'INV-H3', '2026-10', '送付済', 100000, 10000, 110000, '2026-11-05', 'NORMAL', 0)", ENTITY_ID);
 
         Long req1 = autoPostingService.enqueue("default", ENTITY_ID,
-                GlAutoPostingService.SRC_INVOICE, 9320L, GlAutoPostingService.EVT_INVOICE_SENT,
+                GlAutoPostingService.SRC_INVOICE, 168201L, GlAutoPostingService.EVT_INVOICE_SENT,
                 LocalDate.of(2026, 10, 31), null, 9000L);
         assertThat(autoPostingService.dispatchRequest(req1).getStatus()).isEqualTo("STOPPED");
 
         // 未送付に戻す → 古い停止依頼・pending行が無効化される
-        jdbcTemplate.update("UPDATE t_invoice SET status = '未送付' WHERE id = 9320");
+        jdbcTemplate.update("UPDATE t_invoice SET status = '未送付' WHERE id = 168201");
         autoPostingService.dispatchRequest(autoPostingService.enqueue("default", ENTITY_ID,
-                GlAutoPostingService.SRC_INVOICE, 9320L, GlAutoPostingService.EVT_INVOICE_UNSENT,
+                GlAutoPostingService.SRC_INVOICE, 168201L, GlAutoPostingService.EVT_INVOICE_UNSENT,
                 LocalDate.of(2026, 10, 31), null, 9000L));
         assertThat(jdbcTemplate.queryForObject("SELECT status FROM t_gl_posting_request WHERE id = ?", String.class, req1))
                 .isEqualTo("SKIPPED");
@@ -844,9 +931,9 @@ class GlAutoPostingH2IntegrationTest {
 
         // 科目復旧後に再送付
         jdbcTemplate.update("UPDATE m_gl_account SET enabled = 1 WHERE legal_entity_id = ? AND code = '1130'", ENTITY_ID);
-        jdbcTemplate.update("UPDATE t_invoice SET status = '送付済' WHERE id = 9320");
+        jdbcTemplate.update("UPDATE t_invoice SET status = '送付済' WHERE id = 168201");
         Long req2 = autoPostingService.enqueue("default", ENTITY_ID,
-                GlAutoPostingService.SRC_INVOICE, 9320L, GlAutoPostingService.EVT_INVOICE_SENT,
+                GlAutoPostingService.SRC_INVOICE, 168201L, GlAutoPostingService.EVT_INVOICE_SENT,
                 LocalDate.of(2026, 10, 31), null, 9000L);
         assertThat(autoPostingService.dispatchRequest(req2).getStatus()).isEqualTo("POSTED");
 
@@ -857,14 +944,14 @@ class GlAutoPostingH2IntegrationTest {
 
         // 仮に別の STOPPED 依頼が直接残っていても ALREADY_POSTED で防がれる
         Long req3 = autoPostingService.enqueue("default", ENTITY_ID,
-                GlAutoPostingService.SRC_INVOICE, 9320L, GlAutoPostingService.EVT_INVOICE_SENT,
+                GlAutoPostingService.SRC_INVOICE, 168201L, GlAutoPostingService.EVT_INVOICE_SENT,
                 LocalDate.of(2026, 10, 31), null, 9000L);
         jdbcTemplate.update("UPDATE t_gl_posting_request SET status = 'STOPPED' WHERE id = ?", req3);
         GlPostingRequest retriedStopped = autoPostingService.dispatchRequest(req3);
         assertThat(retriedStopped.getStatus()).isEqualTo("SKIPPED");
         assertThat(retriedStopped.getReasonCode()).isEqualTo("ALREADY_POSTED");
         assertThat(entryService.findActiveEntryIdsBySource("default", ENTITY_ID,
-                GlAutoPostingService.SRC_INVOICE, 9320L, List.of(GlAutoPostingService.EVT_INVOICE_SENT))).hasSize(1);
+                GlAutoPostingService.SRC_INVOICE, 168201L, List.of(GlAutoPostingService.EVT_INVOICE_SENT))).hasSize(1);
     }
 
     @Test

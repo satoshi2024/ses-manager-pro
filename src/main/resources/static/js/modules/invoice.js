@@ -1329,6 +1329,7 @@ let invoiceEditId = null;
 function invoiceTaxCategoryLabel(category) {
     if (category === '8R') return SES.i18n.t('invoice.print.taxReduced', '8%（軽減）');
     if (category === 'EXEMPT') return SES.i18n.t('invoice.edit.taxExempt', '対象外');
+    if (category === 'NONTAX') return SES.i18n.t('invoice.edit.taxNonTaxable', '非課税');
     return '10%';
 }
 
@@ -1416,7 +1417,15 @@ function renderInvoiceEdit(data) {
     if (data.taxable8 != null && Number(data.taxable8) !== 0) {
         totals.push(`${SES.i18n.t('invoice.print.taxableSubtotal', ['8'], '{0}%対象 小計')}: ${invoiceEditYen(data.taxable8)} / ${SES.i18n.t('invoice.print.taxWithRate', ['8'], '消費税({0}%)')}: ${invoiceEditYen(data.tax8)}`);
     }
-    if (data.exemptAmount != null && Number(data.exemptAmount) !== 0) {
+    // #1682: 対象外（不課税）と非課税は分けて出す。内訳が無い旧データは従来の一括表示。
+    if (data.outOfScopeAmount != null || data.nonTaxableAmount != null) {
+        if (Number(data.outOfScopeAmount || 0) !== 0) {
+            totals.push(`${SES.i18n.t('invoice.edit.taxExempt', '対象外')}: ${invoiceEditYen(data.outOfScopeAmount)}`);
+        }
+        if (Number(data.nonTaxableAmount || 0) !== 0) {
+            totals.push(`${SES.i18n.t('invoice.edit.taxNonTaxable', '非課税')}: ${invoiceEditYen(data.nonTaxableAmount)}`);
+        }
+    } else if (data.exemptAmount != null && Number(data.exemptAmount) !== 0) {
         totals.push(`${SES.i18n.t('invoice.edit.taxExempt', '対象外')}: ${invoiceEditYen(data.exemptAmount)}`);
     }
     totals.push(`${SES.i18n.t('invoice.table.total', '合計')}: ${invoiceEditYen(data.total)}`);

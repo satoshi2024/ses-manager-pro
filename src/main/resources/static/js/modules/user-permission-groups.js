@@ -18,7 +18,8 @@
         'role-member': 'permissionGroup.name.member',
         'privacy-admin': 'permissionGroup.name.privacyAdmin',
         'health-officer': 'permissionGroup.name.healthOfficer',
-        'stress-check-operator': 'permissionGroup.name.stressCheckOperator'
+        'stress-check-operator': 'permissionGroup.name.stressCheckOperator',
+        'gl-viewer': 'permissionGroup.name.glViewer'
     };
     /** 役割ごとの既定の権限グループ。 */
     var DEFAULT_GROUP_KEYS = {
@@ -26,6 +27,7 @@
     };
     var PRIVACY_ADMIN = 'privacy-admin';
     var HEALTH_KEYS = ['health-officer', 'stress-check-operator'];
+    var GL_VIEWER = 'gl-viewer';
 
     function t(key) {
         return SES.i18n.t(key);
@@ -142,6 +144,8 @@
     function selectable(group, role) {
         if (group.groupKey === PRIVACY_ADMIN) { return role === '管理者'; }
         if (HEALTH_KEYS.indexOf(group.groupKey) >= 0) { return role !== '要員'; }
+        // 会計帳簿のメニューは管理者・マネージャーだけに付くため、他の役割では効かない（#1683）。
+        if (group.groupKey === GL_VIEWER) { return role === '管理者' || role === 'マネージャー'; }
         return !GROUP_NAME_KEYS[group.groupKey] || DEFAULT_GROUP_KEYS[role] === group.groupKey;
     }
 
@@ -152,12 +156,16 @@
             var assigned = (row.groupIds || []).some(function (id) { return String(id) === String(group.id); });
             // 選べないグループでも、今割り当てられているものは外せるように出す。
             var enabled = selectable(group, row.role) || assigned;
-            if (!enabled) { return ''; }
+            // 会計閲覧は役割で効かない組合せを隠さず、選べない理由を出す（#1683）。
+            var glRestricted = group.groupKey === GL_VIEWER && !selectable(group, row.role);
+            if (!enabled && !glRestricted) { return ''; }
             var isDefault = DEFAULT_GROUP_KEYS[row.role] === group.groupKey;
             return '<div class="form-check"><input class="form-check-input permission-group-option" type="checkbox" id="permissionGroup-'
-                + group.id + '" value="' + group.id + '" data-group-key="' + esc(group.groupKey) + '"' + (assigned ? ' checked' : '') + '>'
+                + group.id + '" value="' + group.id + '" data-group-key="' + esc(group.groupKey) + '"' + (assigned ? ' checked' : '')
+                + (glRestricted && !assigned ? ' disabled' : '') + '>'
                 + '<label class="form-check-label" for="permissionGroup-' + group.id + '">' + esc(groupName(group))
                 + (isDefault ? ' <span class="badge bg-info text-dark">' + esc(t('permissionGroup.default')) + '</span>' : '')
+                + (glRestricted ? ' <span class="text-warning small">' + esc(t('permissionGroup.glViewer.roleRestriction')) + '</span>' : '')
                 + '</label></div>';
         }).join(''));
         bootstrap.Modal.getOrCreateInstance(document.getElementById('permissionGroupModal')).show();

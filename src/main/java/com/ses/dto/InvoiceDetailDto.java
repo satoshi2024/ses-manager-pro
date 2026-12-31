@@ -42,4 +42,8 @@ public class InvoiceDetailDto extends Invoice {
     private java.math.BigDecimal effectiveTotal;
     /** 入金合計（amount+fee。#1145 返還時の入金振替の案内に使う） */
     private java.math.BigDecimal paidTotal;
+    /** 対象外（不課税）合計。明細 EXEMPT の合計で、exemptAmount の内訳（#1682）。内訳不明時は null。 */
+    private java.math.BigDecimal outOfScopeAmount;
+    /** 非課税合計。明細 NONTAX の合計で、exemptAmount の内訳（#1682）。内訳不明時は null。 */
+    private java.math.BigDecimal nonTaxableAmount;
 }

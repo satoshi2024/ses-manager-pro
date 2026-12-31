@@ -85,6 +85,6 @@ public class Invoice {
     /** 8%（軽減）対象 消費税額（円） */
     @TableField("tax_8")
     private BigDecimal tax8;
-    /** 対象外（不課税・非課税）合計（円） */
+    /** 対象外（不課税）＋非課税の合計（円）。内訳は明細税区分 EXEMPT/NONTAX が正本（#1682） */
     private BigDecimal exemptAmount;
 }
