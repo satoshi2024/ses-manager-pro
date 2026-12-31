@@ -32,6 +32,10 @@ $(function () {
     }
 
     function updateExportLinks() {
+        if (!entityId) {
+            $('#btnCsvUtf8,#btnCsvSjis,#btnPdfJournal,#btnPdfLedger,#btnPdfTb').attr('href', '#');
+            return;
+        }
         const p = filterParams();
         $('#btnCsvUtf8').attr('href', '/api/general-ledger/books/journal/export-csv?encoding=utf8bom&' + p.toString());
         $('#btnCsvSjis').attr('href', '/api/general-ledger/books/journal/export-csv?encoding=sjis&' + p.toString());
@@ -95,7 +99,7 @@ $(function () {
                 const credits = (e.lines || []).filter(function (l) { return l.side === 'CREDIT'; })
                     .map(function (l) { return GL.esc(l.accountCode + ' ' + l.accountName + ' ' + GL.yen(l.amount)); }).join('<br>');
                 $b.append('<tr><td>' + GL.entryLink(e.id, e.entryNumber, e.legalEntityId || entityId) + '</td><td>' + GL.esc(e.transactionDate) + '</td>'
-                    + '<td>' + GL.esc(e.entryType) + '</td><td class="small">' + debits + '</td>'
+                    + '<td>' + GL.esc(GL.label('entryType', e.entryType)) + '</td><td class="small">' + debits + '</td>'
                     + '<td class="small">' + credits + '</td><td>' + GL.esc(e.summary) + GL.sourceLink(e.sourceType, e.sourceId) + '</td>'
                     + '<td>' + GL.entryBadges(e) + '</td></tr>');
             });

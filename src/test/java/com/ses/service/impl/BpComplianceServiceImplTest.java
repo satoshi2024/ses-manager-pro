@@ -5,6 +5,7 @@ import com.ses.entity.BpCompany;
 import com.ses.entity.BpPriceNegotiation;
 import com.ses.entity.BpTerms;
 import com.ses.entity.Contract;
+import com.ses.mapper.BpTermsMapper;
 import com.ses.service.BpCompanyService;
 import com.ses.service.BpComplianceService;
 import com.ses.service.BpPriceNegotiationService;
@@ -38,6 +39,9 @@ class BpComplianceServiceImplTest {
 
     @Autowired
     private SystemConfigService systemConfigService;
+
+    @Autowired
+    private BpTermsMapper bpTermsMapper;
 
     @Test
     @DisplayName("60日境界値テストおよび手数料負担・未確認警告の検証")
@@ -216,13 +220,18 @@ class BpComplianceServiceImplTest {
                 .complianceApplicability("FREELANCE_ACT")
                 .build();
         bpCompanyService.createBpCompany(company);
+        // 支払日0は新規登録では addTerms の値域検証が400で拒否する（#1658）。
+        // ここでは検証導入前から残る既存データを想定し、mapperで直接登録して
+        // コンプライアンス判定側が曖昧な支払日を検知し続けることを確認する。
         BpTerms terms = BpTerms.builder()
+                .tenantId(1L)
+                .bpCompanyId(company.getId())
                 .effectiveFrom(LocalDate.of(2026, 1, 1))
                 .paymentMonthOffset(1)
                 .paymentDay(0)
                 .feeBearer("PAYER")
                 .build();
-        bpCompanyService.addTerms(company.getId(), terms);
+        bpTermsMapper.insert(terms);
 
         Contract contract = new Contract();
         contract.setStartDate(LocalDate.of(2026, 5, 1));

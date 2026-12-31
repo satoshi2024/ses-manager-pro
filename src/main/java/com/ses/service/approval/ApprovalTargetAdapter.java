@@ -72,4 +72,13 @@ public interface ApprovalTargetAdapter {
      * 外部API/メール送信はここで行わず、outboxへ積んでcommit後に実行する（R2.3）。
      */
     void applyApproved(ApprovalRequest request);
+
+    /**
+     * 最終承認を実行した承認者ID付きの適用（#1661）。自動仕訳の起票者など
+     * 「誰が確定したか」を記録するadapterだけがoverrideする。既定は従来の
+     * {@link #applyApproved(ApprovalRequest)} へ委譲し、申請者IDで代用しない。
+     */
+    default void applyApproved(ApprovalRequest request, Long actingUserId) {
+        applyApproved(request);
+    }
 }

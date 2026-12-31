@@ -2052,6 +2052,31 @@ class ContractServiceImplTest {
         org.junit.jupiter.api.Assertions.assertTrue(contractService.isBpAffiliationMissing(old));
     }
 
+    @Test
+    void validateStatusChange_所属開始日が判定日より後なら未設定と言わない() {
+        // #1659 横掃: 所属はあるが判定日を覆っていない場合は期間確認を案内する code。
+        Contract old = contractFixture();
+        old.setId(3L);
+        old.setEngineerId(21L);
+        old.setStatus("準備中");
+        when(contractMapper.selectByIdForUpdate(3L)).thenReturn(old);
+        com.ses.entity.Engineer bpEngineer = new com.ses.entity.Engineer();
+        bpEngineer.setId(21L);
+        bpEngineer.setEmploymentType("BP");
+        when(engineerMapper.selectById(21L)).thenReturn(bpEngineer);
+        when(engineerBpAffiliationService.getActiveAffiliationAsOf(eq(21L), any(LocalDate.class))).thenReturn(null);
+        com.ses.entity.EngineerBpAffiliation future = new com.ses.entity.EngineerBpAffiliation();
+        future.setBpCompanyId(7L);
+        future.setValidFrom(LocalDate.now().plusMonths(1));
+        when(engineerBpAffiliationService.getAffiliationHistory(21L)).thenReturn(java.util.List.of(future));
+
+        BusinessException ex = assertThrows(BusinessException.class,
+                () -> contractService.validateStatusChange(3L, "稼動中", null));
+        assertEquals("error.contract.bpComplianceFailed", ex.getMessageKey());
+        assertEquals("BP_AFFILIATION_NOT_EFFECTIVE", ex.getArgs()[0]);
+        org.junit.jupiter.api.Assertions.assertTrue(contractService.isBpAffiliationMissing(old));
+    }
+
     // ===== #723 BP発注コンプライアンス: 検査は稼働開始へ、稼働中編集は無関係項目を止めない =====
 
     private com.ses.entity.EngineerBpAffiliation bpAffiliation(long bpCompanyId) {

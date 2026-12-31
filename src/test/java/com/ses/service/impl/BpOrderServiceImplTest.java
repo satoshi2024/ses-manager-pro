@@ -338,6 +338,20 @@ class BpOrderServiceImplTest {
     }
 
     @Test
+    void issue_所属開始日が判定日より後なら期間確認を案内する() {
+        // #1659: 所属そのものはあるが判定日を覆っていない場合は「未設定」と言わない。
+        when(affiliationService.getActiveAffiliationAsOf(eq(5L), any())).thenReturn(null);
+        com.ses.entity.EngineerBpAffiliation future = new com.ses.entity.EngineerBpAffiliation();
+        future.setBpCompanyId(7L);
+        future.setValidFrom(java.time.LocalDate.now().plusMonths(2));
+        when(affiliationService.getAffiliationHistory(5L)).thenReturn(List.of(future));
+        BusinessException e = assertThrows(BusinessException.class,
+                () -> service.issue(10L, new BpOrderIssueRequest()));
+        assertEquals(400, e.getCode());
+        assertEquals("error.bpOrder.noBpAffiliationAsOf", e.getMessageKey());
+    }
+
+    @Test
     void issue_法適用未確認は警告として応答に出る() {
         bpCompany.setComplianceApplicability(null);
         BpOrderDto dto = service.issue(10L, new BpOrderIssueRequest());

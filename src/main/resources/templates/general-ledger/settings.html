@@ -116,7 +116,7 @@
                             <input type="text" class="form-control" id="setReason" maxlength="500">
                         </div>
                         <div class="col-12">
-                            <button type="submit" class="btn btn-primary" id="btnSaveSetting" th:text="#{common.save}">保存</button>
+                            <button type="submit" class="btn btn-primary" data-gl-write id="btnSaveSetting" th:text="#{common.save}">保存</button>
                             <span class="text-muted small ms-2" id="glFiscalHint"></span>
                         </div>
                     </form>
@@ -146,7 +146,7 @@
             <div class="card">
                 <div class="card-header d-flex justify-content-between align-items-center">
                     <span class="fw-bold" th:text="#{gl.settings.tab.period}">会計期間</span>
-                    <button type="button" class="btn btn-sm btn-primary" id="btnNewPeriod" th:text="#{gl.period.add}">会計期間を追加</button>
+                    <button type="button" class="btn btn-sm btn-primary" data-gl-write id="btnNewPeriod" th:text="#{gl.period.add}">会計期間を追加</button>
                 </div>
                 <div class="card-body table-responsive p-0">
                     <table class="table table-sm table-hover mb-0">
@@ -171,8 +171,8 @@
                 <div class="card-header d-flex flex-wrap justify-content-between align-items-center gap-2">
                     <span class="fw-bold" th:text="#{gl.settings.tab.account}">勘定科目</span>
                     <div class="d-flex gap-2">
-                        <button type="button" class="btn btn-sm btn-outline-primary" id="btnInitAccounts" th:text="#{gl.account.initDefaults}">初期科目を投入</button>
-                        <button type="button" class="btn btn-sm btn-primary" id="btnNewAccount" th:text="#{gl.account.add}">科目を追加</button>
+                        <button type="button" class="btn btn-sm btn-outline-primary" data-gl-write id="btnInitAccounts" th:text="#{gl.account.initDefaults}">初期科目を投入</button>
+                        <button type="button" class="btn btn-sm btn-primary" data-gl-write id="btnNewAccount" th:text="#{gl.account.add}">科目を追加</button>
                     </div>
                 </div>
                 <div class="card-body table-responsive p-0">
@@ -229,7 +229,7 @@
                     <span class="fw-bold" th:text="#{gl.settings.tab.template}">仕訳ひな形</span>
                     <div class="d-flex align-items-center gap-2">
                         <input type="month" id="glTemplateMonth" class="form-control form-control-sm" style="width: 160px;" th:aria-label="#{gl.template.month}">
-                        <button type="button" class="btn btn-sm btn-primary" id="btnGenRecurring" th:text="#{gl.template.generateMonthly}">今月のひな形から下書きを作る</button>
+                        <button type="button" class="btn btn-sm btn-primary" data-gl-write id="btnGenRecurring" th:text="#{gl.template.generateMonthly}">今月のひな形から下書きを作る</button>
                     </div>
                 </div>
                 <div class="small text-muted px-3 py-2 border-bottom bg-light" th:text="#{gl.template.recurringHint}">毎月の定期下書きは毎月1日 01:10（日本時間）に自動生成されます。停止中や科目不足で作成されなかった場合は、科目を修正したうえで右のボタンから再実行してください。</div>
@@ -279,7 +279,7 @@
                             <input type="date" id="bfTo" class="form-control form-control-sm">
                         </div>
                         <div class="col-md-3">
-                            <button type="button" class="btn btn-sm btn-primary" id="btnRunBackfill" th:text="#{gl.backfill.run}">一括作成を実行</button>
+                            <button type="button" class="btn btn-sm btn-primary" data-gl-write id="btnRunBackfill" th:text="#{gl.backfill.run}">一括作成を実行</button>
                         </div>
                     </div>
                     <div id="glBackfillResult" class="small text-muted mt-2"></div>
@@ -310,7 +310,7 @@
             <div class="card">
                 <div class="card-header d-flex justify-content-between align-items-center">
                     <span class="fw-bold" th:text="#{gl.expenseCat.title}">経費種別と勘定科目の対応</span>
-                    <button type="button" class="btn btn-sm btn-primary" id="btnNewExpenseCat" th:text="#{gl.expenseCat.add}">種別を追加</button>
+                    <button type="button" class="btn btn-sm btn-primary" data-gl-write id="btnNewExpenseCat" th:text="#{gl.expenseCat.add}">種別を追加</button>
                 </div>
                 <div class="card-body table-responsive p-0">
                     <table class="table table-sm table-hover mb-0">
@@ -383,7 +383,7 @@
                 </div>
                 <div class="modal-footer">
                     <button type="button" class="btn btn-secondary" data-bs-dismiss="modal" th:text="#{common.cancel}">キャンセル</button>
-                    <button type="button" class="btn btn-primary" id="btnSavePeriod" th:text="#{common.save}">保存</button>
+                    <button type="button" class="btn btn-primary" data-gl-write id="btnSavePeriod" th:text="#{common.save}">保存</button>
                 </div>
             </div>
         </div>
@@ -406,47 +406,47 @@
                         <div class="col-md-4">
                             <label for="acctCategory" class="form-label" th:text="#{gl.account.category}">区分</label>
                             <select class="form-select" id="acctCategory">
-                                <option value="ASSET">ASSET</option>
-                                <option value="LIABILITY">LIABILITY</option>
-                                <option value="EQUITY">EQUITY</option>
-                                <option value="REVENUE">REVENUE</option>
-                                <option value="EXPENSE">EXPENSE</option>
+                                <option value="ASSET" th:text="#{gl.label.accountCategory.ASSET}">資産</option>
+                                <option value="LIABILITY" th:text="#{gl.label.accountCategory.LIABILITY}">負債</option>
+                                <option value="EQUITY" th:text="#{gl.label.accountCategory.EQUITY}">純資産</option>
+                                <option value="REVENUE" th:text="#{gl.label.accountCategory.REVENUE}">収益</option>
+                                <option value="EXPENSE" th:text="#{gl.label.accountCategory.EXPENSE}">費用</option>
                             </select>
                         </div>
                         <div class="col-md-4">
                             <label for="acctSection" class="form-label" th:text="#{gl.account.displaySection}">表示区分</label>
                             <select class="form-select" id="acctSection">
-                                <option value="CURRENT_ASSET">CURRENT_ASSET</option>
-                                <option value="FIXED_ASSET">FIXED_ASSET</option>
-                                <option value="DEFERRED_ASSET">DEFERRED_ASSET</option>
-                                <option value="CURRENT_LIABILITY">CURRENT_LIABILITY</option>
-                                <option value="FIXED_LIABILITY">FIXED_LIABILITY</option>
-                                <option value="EQUITY">EQUITY</option>
-                                <option value="REVENUE">REVENUE</option>
-                                <option value="COST_OF_SALES">COST_OF_SALES</option>
-                                <option value="SGA">SGA</option>
-                                <option value="NON_OPERATING_INCOME">NON_OPERATING_INCOME</option>
-                                <option value="NON_OPERATING_EXPENSE">NON_OPERATING_EXPENSE</option>
-                                <option value="EXTRAORDINARY_INCOME">EXTRAORDINARY_INCOME</option>
-                                <option value="EXTRAORDINARY_EXPENSE">EXTRAORDINARY_EXPENSE</option>
-                                <option value="INCOME_TAX">INCOME_TAX</option>
+                                <option value="CURRENT_ASSET" th:text="#{gl.label.displaySection.CURRENT_ASSET}">流動資産</option>
+                                <option value="FIXED_ASSET" th:text="#{gl.label.displaySection.FIXED_ASSET}">固定資産</option>
+                                <option value="DEFERRED_ASSET" th:text="#{gl.label.displaySection.DEFERRED_ASSET}">繰延資産</option>
+                                <option value="CURRENT_LIABILITY" th:text="#{gl.label.displaySection.CURRENT_LIABILITY}">流動負債</option>
+                                <option value="FIXED_LIABILITY" th:text="#{gl.label.displaySection.FIXED_LIABILITY}">固定負債</option>
+                                <option value="EQUITY" th:text="#{gl.label.displaySection.EQUITY}">純資産</option>
+                                <option value="REVENUE" th:text="#{gl.label.displaySection.REVENUE}">収益</option>
+                                <option value="COST_OF_SALES" th:text="#{gl.label.displaySection.COST_OF_SALES}">売上原価</option>
+                                <option value="SGA" th:text="#{gl.label.displaySection.SGA}">販売費及び一般管理費</option>
+                                <option value="NON_OPERATING_INCOME" th:text="#{gl.label.displaySection.NON_OPERATING_INCOME}">営業外収益</option>
+                                <option value="NON_OPERATING_EXPENSE" th:text="#{gl.label.displaySection.NON_OPERATING_EXPENSE}">営業外費用</option>
+                                <option value="EXTRAORDINARY_INCOME" th:text="#{gl.label.displaySection.EXTRAORDINARY_INCOME}">特別利益</option>
+                                <option value="EXTRAORDINARY_EXPENSE" th:text="#{gl.label.displaySection.EXTRAORDINARY_EXPENSE}">特別損失</option>
+                                <option value="INCOME_TAX" th:text="#{gl.label.displaySection.INCOME_TAX}">法人税等</option>
                             </select>
                         </div>
                         <div class="col-md-4">
                             <label for="acctNormal" class="form-label" th:text="#{gl.account.normalBalance}">残高側</label>
                             <select class="form-select" id="acctNormal">
-                                <option value="DEBIT">DEBIT</option>
-                                <option value="CREDIT">CREDIT</option>
+                                <option value="DEBIT" th:text="#{gl.label.normalBalance.DEBIT}">借方</option>
+                                <option value="CREDIT" th:text="#{gl.label.normalBalance.CREDIT}">貸方</option>
                             </select>
                         </div>
                         <div class="col-md-4">
                             <label for="acctSubledger" class="form-label" th:text="#{gl.account.subledgerType}">補助区分</label>
                             <select class="form-select" id="acctSubledger">
-                                <option value="NONE">NONE</option>
-                                <option value="PARTNER">PARTNER</option>
-                                <option value="BANK_ACCOUNT">BANK_ACCOUNT</option>
-                                <option value="EMPLOYEE">EMPLOYEE</option>
-                                <option value="FIXED_ASSET">FIXED_ASSET</option>
+                                <option value="NONE" th:text="#{gl.label.subledgerType.NONE}">なし</option>
+                                <option value="PARTNER" th:text="#{gl.label.subledgerType.PARTNER}">取引先</option>
+                                <option value="BANK_ACCOUNT" th:text="#{gl.label.subledgerType.BANK_ACCOUNT}">銀行口座</option>
+                                <option value="EMPLOYEE" th:text="#{gl.label.subledgerType.EMPLOYEE}">従業員</option>
+                                <option value="FIXED_ASSET" th:text="#{gl.label.subledgerType.FIXED_ASSET}">固定資産</option>
                             </select>
                         </div>
                         <div class="col-md-4"><label for="acctDefaultTax" class="form-label" th:text="#{gl.account.defaultTax}">既定税区分</label><input type="text" class="form-control" id="acctDefaultTax" maxlength="40"></div>
@@ -470,7 +470,7 @@
                 </div>
                 <div class="modal-footer">
                     <button type="button" class="btn btn-secondary" data-bs-dismiss="modal" th:text="#{common.cancel}">キャンセル</button>
-                    <button type="button" class="btn btn-primary" id="btnSaveAccount" th:text="#{common.save}">保存</button>
+                    <button type="button" class="btn btn-primary" data-gl-write id="btnSaveAccount" th:text="#{common.save}">保存</button>
                 </div>
             </div>
         </div>
