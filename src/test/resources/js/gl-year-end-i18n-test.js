@@ -83,20 +83,25 @@ function run(file, messages, eligible, empty) {
     $.when = function () { const a = [].slice.call(arguments).map(function (p) { let r; p.then(function (v) { r = v; }); return r; });
         return { done: function (f) { f.apply(null, a); return { fail: function () {} }; } }; };
     const get = api(eligible, empty);
-    const sandbox = { console: console, $: $, encodeURIComponent: encodeURIComponent, document: { getElementById: function () { return {}; } } };
+    const sandbox = { console: console, $: $, encodeURIComponent: encodeURIComponent,
+        document: { getElementById: function () { return {}; }, addEventListener: function () {}, body: { dataset: {} } } };
     sandbox.window = sandbox;
     sandbox.location = {};
     sandbox.SES_MESSAGES = messages;
     sandbox.bootstrap = { Modal: function () { this.show = function () {}; } };
     sandbox.bootstrap.Modal.getInstance = function () { return { hide: function () {} }; };
     sandbox.Swal = { fire: function (o) { Object.keys(o).forEach(function (k) { if (k !== 'icon') add(o[k]); }); return sync({ isConfirmed: true }); } };
+    vm.createContext(sandbox);
+    vm.runInContext('var SES = { i18n: { t: ' + tSource + ' } };', sandbox);
+    // label は手写しせず実物の gl-common.js から取る（表示名の key・初期値が画面とずれないように）
+    vm.runInContext(fs.readFileSync(MODULES + 'gl-common.js', 'utf8'), sandbox);
+    const realLabel = sandbox.GL.label;
     sandbox.GL = { api: function (u) { return sync(get(u)); }, esc: function (v) { return v === null || v === undefined ? '' : String(v); }, yen: function (v) { return String(v || 0); },
         notifyError: function () {}, notifyOk: add, notifyWarn: add, today: function () { return '2026-04-01'; }, currentMonth: function () { return '2026-04'; },
         loadLegalEntities: function (s, f) { return sync(1); },
+        requireEntityId: function (entityId) { return !!entityId; }, label: realLabel,
         // #1676: gl-common.js の GL.entryLink と同じ作法（仕訳詳細へのリンク、表示文言は呼出側の言語）。
         entryLink: function (id, label, entityId) { return '<a href="/general-ledger/entries?entryId=' + id + (entityId ? '&legalEntityId=' + entityId : '') + '">' + this.esc(label) + '</a>'; } };
-    vm.createContext(sandbox);
-    vm.runInContext('var SES = { i18n: { t: ' + tSource + ' } };', sandbox);
     vm.runInContext(fs.readFileSync(MODULES + file, 'utf8'), sandbox);
     clicks.forEach(function (f) { f.call({}); });
     return out;

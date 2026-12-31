@@ -97,6 +97,9 @@ function makeSandbox(detail) {
       currentMonth: () => '2026-12',
       entryBadges: () => '',
       canOpenMenu: () => false,
+      // main（#1657）の GL.label / GL.requireEntityId。表示名は値そのままで足りる。
+      label: (group, value) => (value == null ? '' : String(value)),
+      requireEntityId: entityId => !!entityId,
       // #1676: gl-common.js の GL.entryLink と同じ作法（開けないメニューでは番号の文字だけ）。
       entryLink: (id, label) => esc(label),
       notifyError() {}, notifyOk() {}, notifyWarn() {},
@@ -143,7 +146,7 @@ async function entryDetailAndCorrect(entryType, expectedType) {
   };
   const { sandbox, element, delegated } = makeSandbox(detail);
   run(sandbox, 'src/main/resources/static/js/modules/gl-entries.js');
-  const view = delegated['click .btn-view-entry, .btn-jump-entry'];
+  const view = delegated['click .btn-view-entry'];
   assert.ok(view, '詳細を開くハンドラがある');
   view.call({ data: () => '39' }, { preventDefault() {} });
   await tick();

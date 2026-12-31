@@ -112,15 +112,61 @@ public class GlAutoPostingApiController {
         return ApiResult.success(autoPostingService.findFreeeSalesDateDiffs(legalEntityId));
     }
 
+    /**
+     * 逆リンク用の法人範囲（#1660）。仕訳画面で選択中の法人と元データの法人が
+     * 違うと開けないため、閲覧を許可された法人の中だけを横断して探す。
+     * 許可法人が無い・指定法人が許可外なら従来どおり403（fail closed）。
+     */
+    private List<Long> allowedEntityIdsForSourceLink(Long legalEntityId) {
+        scopeService.requireLegalEntityAccess(legalEntityId);
+        return scopeService.allowedLegalEntityIds();
+    }
+
+    /** BP支払に紐づく確定仕訳一覧（BP支払一覧からの逆リンク用、#1660）。 */
+    @GetMapping("/entries/by-bp-payment/{bpPaymentId}")
+    public ApiResult<List<EntryView>> entriesByBpPayment(@PathVariable Long bpPaymentId,
+                                                         @RequestParam(required = false) Long legalEntityId) {
+        String tenantId = scopeService.requireTenantId();
+        List<Long> entityIds = allowedEntityIdsForSourceLink(legalEntityId);
+        List<GlEntry> entries = entryMapper.selectList(new LambdaQueryWrapper<GlEntry>()
+                .eq(GlEntry::getTenantId, tenantId)
+                .in(GlEntry::getLegalEntityId, entityIds)
+                .eq(GlEntry::getSourceType, GlAutoPostingService.SRC_BP_PAYMENT)
+                .eq(GlEntry::getSourceId, bpPaymentId)
+                .orderByAsc(GlEntry::getTransactionDate)
+                .orderByAsc(GlEntry::getEntryNumber));
+        return ApiResult.success(entries.stream().map(e -> entryService.getEntry(e.getId())).toList());
+    }
+
+    /** 入金1件に紐づく確定仕訳一覧（入金履歴からの逆リンク用、#1660）。 */
+    @GetMapping("/entries/by-invoice-payment/{paymentId}")
+    public ApiResult<List<EntryView>> entriesByInvoicePayment(@PathVariable Long paymentId,
+                                                              @RequestParam(required = false) Long legalEntityId) {
+        String tenantId = scopeService.requireTenantId();
+        List<Long> entityIds = allowedEntityIdsForSourceLink(legalEntityId);
+        // 入金仕訳は source_id=請求書ID・source_event=PAYMENT:{入金ID}、
+        // 振替仕訳は source_event=XFER:{入金ID}:{旧請求書ID} で入金を指す。
+        List<GlEntry> entries = entryMapper.selectList(new LambdaQueryWrapper<GlEntry>()
+                .eq(GlEntry::getTenantId, tenantId)
+                .in(GlEntry::getLegalEntityId, entityIds)
+                .and(w -> w.and(a -> a.eq(GlEntry::getSourceType, GlAutoPostingService.SRC_INVOICE_PAYMENT)
+                                .eq(GlEntry::getSourceEvent, "PAYMENT:" + paymentId))
+                        .or(b -> b.eq(GlEntry::getSourceType, GlAutoPostingService.SRC_INVOICE_PAYMENT_TRANSFER)
+                                .likeRight(GlEntry::getSourceEvent, "XFER:" + paymentId + ":")))
+                .orderByAsc(GlEntry::getTransactionDate)
+                .orderByAsc(GlEntry::getEntryNumber));
+        return ApiResult.success(entries.stream().map(e -> entryService.getEntry(e.getId())).toList());
+    }
+
     /** 請求書に紐づく確定仕訳一覧（請求書画面からの逆リンク用、#1568 / #1570）。 */
     @GetMapping("/entries/by-invoice/{invoiceId}")
     public ApiResult<List<EntryView>> entriesByInvoice(@PathVariable Long invoiceId,
                                                        @RequestParam(required = false) Long legalEntityId) {
         String tenantId = scopeService.requireTenantId();
-        Long entityId = scopeService.requireLegalEntityAccess(legalEntityId);
+        List<Long> entityIds = allowedEntityIdsForSourceLink(legalEntityId);
         List<GlEntry> entries = entryMapper.selectList(new LambdaQueryWrapper<GlEntry>()
                 .eq(GlEntry::getTenantId, tenantId)
-                .eq(GlEntry::getLegalEntityId, entityId)
+                .in(GlEntry::getLegalEntityId, entityIds)
                 .and(w -> w.and(a -> a.in(GlEntry::getSourceType, "INVOICE", "INVOICE_PAYMENT", "INVOICE_RETURN", "INVOICE_PAYMENT_TRANSFER")
                                 .eq(GlEntry::getSourceId, invoiceId))
                         .or(b -> b.eq(GlEntry::getSourceType, "INVOICE_RETURN")

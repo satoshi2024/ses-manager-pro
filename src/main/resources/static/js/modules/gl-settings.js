@@ -78,11 +78,11 @@ $(function () {
             }
             settings.forEach(function (s) {
                 $b.append('<tr><td>' + GL.esc(s.effectiveFrom) + '</td><td>' + GL.esc(s.bookkeepingStartDate) + '</td>'
-                    + '<td>' + GL.esc(s.taxPayerType) + '</td><td>' + GL.esc(s.taxAccountingMethod) + '</td>'
-                    + '<td>' + GL.esc(s.taxRoundingMode) + '</td>'
+                    + '<td>' + GL.esc(GL.label('taxPayerType', s.taxPayerType)) + '</td><td>' + GL.esc(GL.label('taxAccountingMethod', s.taxAccountingMethod)) + '</td>'
+                    + '<td>' + GL.esc(GL.label('taxRoundingMode', s.taxRoundingMode)) + '</td>'
                     + '<td>' + GL.esc(tt('gl.settings.js.cycleMonths', [s.normalBusinessCycleMonths]))
                     + (s.normalBusinessCycleDays ? ' / ' + GL.esc(tt('gl.settings.js.cycleDays', [s.normalBusinessCycleDays])) : '') + '</td>'
-                    + '<td><button type="button" class="btn btn-sm btn-outline-primary btn-edit-setting" data-id="' + s.id + '">' + GL.esc(tt('common.edit')) + '</button></td></tr>');
+                    + '<td><button type="button" data-gl-write class="btn btn-sm btn-outline-primary btn-edit-setting" data-id="' + s.id + '">' + GL.esc(tt('common.edit')) + '</button></td></tr>');
             });
         }).fail(GL.notifyError);
 
@@ -103,10 +103,10 @@ $(function () {
             }
             periods.forEach(function (p) {
                 const editBtn = p.status === 'FINALIZED' ? ''
-                    : '<button type="button" class="btn btn-sm btn-outline-primary btn-edit-period" data-id="' + p.id + '">' + GL.esc(tt('common.edit')) + '</button>';
+                    : '<button type="button" data-gl-write class="btn btn-sm btn-outline-primary btn-edit-period" data-id="' + p.id + '">' + GL.esc(tt('common.edit')) + '</button>';
                 $b.append('<tr><td>' + GL.esc(p.periodNumber) + '</td><td>' + GL.esc(p.name) + '</td>'
                     + '<td>' + GL.esc(p.startDate) + '</td><td>' + GL.esc(p.endDate) + '</td>'
-                    + '<td><span class="badge bg-secondary">' + GL.esc(p.status) + '</span></td>'
+                    + '<td><span class="badge bg-secondary">' + GL.esc(GL.label('periodStatus', p.status)) + '</span></td>'
                     + '<td>' + GL.esc(p.taxFiledDate || '—') + '</td><td>' + editBtn + '</td></tr>');
             });
         }).fail(GL.notifyError);
@@ -128,14 +128,14 @@ $(function () {
                     ? '<span class="badge bg-info text-dark">' + GL.esc(tt('gl.settings.js.inUse')) + '</span>'
                     : '<span class="text-muted small">—</span>';
                 const delBtn = a.usedInPostedEntry ? ''
-                    : ' <button type="button" class="btn btn-sm btn-outline-danger btn-del-acct" data-id="' + a.id + '">' + GL.esc(tt('common.delete')) + '</button>';
+                    : ' <button type="button" data-gl-write class="btn btn-sm btn-outline-danger btn-del-acct" data-id="' + a.id + '">' + GL.esc(tt('common.delete')) + '</button>';
                 const disabledBadge = a.enabled === 0
                     ? ' <span class="badge bg-secondary">' + GL.esc(tt('gl.account.disabled')) + '</span>' : '';
                 $b.append('<tr><td><code>' + GL.esc(a.code) + '</code></td><td>' + GL.esc(a.name) + disabledBadge + '</td>'
-                    + '<td>' + GL.esc(a.category) + '</td><td>' + GL.esc(a.displaySection) + '</td>'
-                    + '<td>' + GL.esc(a.normalBalance) + '</td><td>' + GL.esc(a.subledgerType) + '</td>'
+                    + '<td>' + GL.esc(GL.label('accountCategory', a.category)) + '</td><td>' + GL.esc(GL.label('displaySection', a.displaySection)) + '</td>'
+                    + '<td>' + GL.esc(GL.label('normalBalance', a.normalBalance)) + '</td><td>' + GL.esc(GL.label('subledgerType', a.subledgerType)) + '</td>'
                     + '<td>' + etaxBadge + '</td><td>' + GL.esc(a.sortOrder != null ? a.sortOrder : '') + '</td><td>' + usedBadge + '</td>'
-                    + '<td><button type="button" class="btn btn-sm btn-outline-primary btn-edit-acct" data-id="' + a.id + '">' + GL.esc(tt('common.edit')) + '</button>' + delBtn + '</td></tr>');
+                    + '<td><button type="button" data-gl-write class="btn btn-sm btn-outline-primary btn-edit-acct" data-id="' + a.id + '">' + GL.esc(tt('common.edit')) + '</button>' + delBtn + '</td></tr>');
             });
         }).fail(GL.notifyError);
     }
@@ -478,11 +478,11 @@ $(function () {
             }
             list.forEach(function (r) {
                 $b.append('<tr><td><code>' + GL.esc(r.ruleCode) + '</code></td>'
-                    + '<td>' + GL.esc(r.name) + ' <span class="text-muted small">(' + GL.esc(r.eventType) + ')</span></td>'
+                    + '<td>' + GL.esc(r.name) + ' <span class="text-muted small">(' + GL.esc(GL.label('postingEventType', r.eventType)) + ')</span></td>'
                     + '<td><input type="text" class="form-control form-control-sm rule-debit" style="width:100px" value="' + GL.esc(r.debitAccountCode || '') + '" aria-label="' + GL.esc(r.ruleCode + ' debit') + '"></td>'
                     + '<td><input type="text" class="form-control form-control-sm rule-credit" style="width:100px" value="' + GL.esc(r.creditAccountCode || '') + '" aria-label="' + GL.esc(r.ruleCode + ' credit') + '"></td>'
                     + '<td class="small">' + GL.esc(r.taxCode || '—') + '</td>'
-                    + '<td><button type="button" class="btn btn-sm btn-outline-primary btn-save-rule" data-code="' + GL.esc(r.ruleCode) + '">' + GL.esc(SES.i18n.t('common.save', '保存')) + '</button></td></tr>');
+                    + '<td><button type="button" data-gl-write class="btn btn-sm btn-outline-primary btn-save-rule" data-code="' + GL.esc(r.ruleCode) + '">' + GL.esc(SES.i18n.t('common.save', '保存')) + '</button></td></tr>');
             });
         }).fail(GL.notifyError);
     }

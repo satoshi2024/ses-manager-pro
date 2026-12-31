@@ -582,6 +582,8 @@
                 e.preventDefault();
                 var file = $('#checkupCsv')[0].files[0];
                 if (!file) { Toast.error(t('health.document.choose')); return; }
+                // 上限（10MB）超過は送る前に理由と分け方を示す（#1664）
+                if (file.size > 10 * 1024 * 1024) { Toast.error(t('error.import.csvTooLarge')); return; }
                 var fd = new FormData();
                 fd.append('file', file);
                 $.ajax({url: '/api/health-checks/import-csv/preview', method: 'POST', data: fd, processData: false, contentType: false})
@@ -1301,6 +1303,8 @@
                 e.preventDefault();
                 var file = $('#stressCsv')[0].files[0];
                 if (!file) { rejectFields([$('#stressCsv')[0]], t('health.document.choose')); return; }
+                // 上限（10MB）超過は送る前に理由と分け方を示す（#1664）
+                if (file.size > 10 * 1024 * 1024) { Toast.error(t('error.import.csvTooLarge')); return; }
                 guardDetail(function () {
                     var fd = new FormData();
                     fd.append('file', file);

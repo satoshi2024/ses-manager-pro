@@ -660,29 +660,162 @@ function decideBankAccount(accountId, approved) {
     });
 }
 
+/** 締め日・支払日の選択肢（1〜30日＋末日=31）を用意する（#1658）。 */
+function fillTermsDayOptions(selectId, selected) {
+    const select = document.getElementById(selectId);
+    if (!select) return;
+    if (!select.options.length) {
+        for (let day = 1; day <= 30; day++) {
+            const opt = document.createElement('option');
+            opt.value = String(day);
+            opt.textContent = bpMessageArgs('bpCompany.terms.dayOfMonth', [day], `${day}日`);
+            select.appendChild(opt);
+        }
+        const eom = document.createElement('option');
+        eom.value = '31';
+        eom.textContent = bpMessage('bpCompany.terms.monthEnd', '末日');
+        select.appendChild(eom);
+    }
+    if (selected != null) select.value = String(selected);
+}
+
+function termsDayLabel(day) {
+    if (day == null) return '-';
+    // 31 が末日（30日は30日のまま。2月は月末に丸められる）。
+    return day === 31
+        ? bpMessage('bpCompany.terms.monthEnd', '末日')
+        : bpMessageArgs('bpCompany.terms.dayOfMonth', [day], `${day}日`);
+}
+
+/** 支払月の選択肢に3〜12ヶ月後を足す（現行条件が翌々月より先でも初期値が消えない。#1658）。 */
+function fillTermsMonthOptions() {
+    const select = document.getElementById('termsPaymentMonthInput');
+    if (!select || select.options.length > 3) return;
+    for (let offset = 3; offset <= 12; offset++) {
+        const opt = document.createElement('option');
+        opt.value = String(offset);
+        opt.textContent = bpMessageArgs('bpCompany.terms.monthsLater', [offset], `${offset}ヶ月後`);
+        select.appendChild(opt);
+    }
+}
+
+function termsPaymentMonthLabel(offset) {
+    if (offset == null) return '-';
+    if (offset === 0) return bpMessage('bpCompany.terms.sameMonth', '当月');
+    if (offset === 1) return bpMessage('bpCompany.terms.nextMonth', '翌月');
+    if (offset === 2) return bpMessage('bpCompany.terms.monthAfterNext', '翌々月');
+    return bpMessageArgs('bpCompany.terms.monthsLater', [offset], `${offset}ヶ月後`);
+}
+
+/**
+ * 受注者(BP)負担を選んだときの案内（#1658）。文言はテンプレート側で
+ * th:text 表示済みのため、ここでは表示切替だけを行う。承認を記録する画面・APIが無い現状では、このまま
+ * 保存すると契約開始とBP発注が止まる旨を案内する。
+ */
+function updateTermsFeeBearerHint() {
+    const wrap = document.getElementById('termsFeeBearerPayeeHintWrap');
+    if (!wrap) return;
+    wrap.classList.toggle('d-none', $('#termsFeeBearerInput').val() !== 'PAYEE');
+}
+
 function loadTerms() {
     const id = $('#bpCompanyId').val();
     if (!id) return;
+    fillTermsDayOptions('termsClosingDayInput', 31);
+    fillTermsDayOptions('termsPaymentDayInput', 31);
+    fillTermsMonthOptions();
+    const feeBearerInput = document.getElementById('termsFeeBearerInput');
+    if (feeBearerInput) feeBearerInput.onchange = updateTermsFeeBearerHint;
+    updateTermsFeeBearerHint();
+    const fromInput = document.getElementById('termsEffectiveFrom');
+    if (fromInput && !fromInput.value) {
+        fromInput.value = new Date().toLocaleDateString('sv-SE');
+    }
 
     $.ajax({
         url: `/api/bp-companies/${id}/terms/active`,
         type: 'GET',
         success: function (res) {
-            if (res.code === 200 && res.data) {
-                const t = res.data;
-                $('#termsClosingDay').text(t.closingDay === 31
-                    ? bpMessage('bpCompany.terms.monthEnd', '末日')
-                    : bpMessageArgs('bpCompany.terms.dayOfMonth', [t.closingDay], `${t.closingDay}日`));
-                $('#termsPaymentMonth').text(t.paymentMonthOffset === 1
-                    ? bpMessage('bpCompany.terms.nextMonth', '翌月')
-                    : bpMessageArgs('bpCompany.terms.monthsLater', [t.paymentMonthOffset], `${t.paymentMonthOffset}ヶ月後`));
-                $('#termsPaymentDay').text(t.paymentDay === 30
-                    ? bpMessage('bpCompany.terms.monthEnd', '末日')
-                    : bpMessageArgs('bpCompany.terms.dayOfMonth', [t.paymentDay], `${t.paymentDay}日`));
-                                $('#termsFeeBearer').text(t.feeBearer === 'PAYEE'
-                    ? bpMessage('bpCompany.terms.feeBearerPayee', '受注者(BP)負担')
-                    : bpMessage('bpCompany.terms.feeBearerPayer', '発注者負担'));
+            const t = res.code === 200 ? res.data : null;
+            if (!t) {
+                $('#termsClosingDay, #termsPaymentMonth, #termsPaymentDay, #termsFeeBearer')
+                    .text(bpMessage('bpCompany.terms.notRegistered', '未登録'));
+                $('#termsEffectivePeriod').text('-');
+                updateTermsFeeBearerHint();
+                return;
             }
+            $('#termsClosingDay').text(termsDayLabel(t.closingDay));
+            $('#termsPaymentMonth').text(termsPaymentMonthLabel(t.paymentMonthOffset));
+            $('#termsPaymentDay').text(termsDayLabel(t.paymentDay));
+            const feeBearer = t.feeBearer ? String(t.feeBearer).toUpperCase() : null;
+            $('#termsFeeBearer').text(feeBearer === 'PAYEE'
+                ? bpMessage('bpCompany.terms.feeBearerPayee', '受注者(BP)負担')
+                : bpMessage('bpCompany.terms.feeBearerPayer', '発注者負担'));
+            $('#termsEffectivePeriod').text((t.effectiveFrom || '-')
+                + ' ～ ' + (t.effectiveTo || bpMessage('bpCompany.bank.noExpiry', '無期限')));
+            // 変更フォームの初期値は現行条件（有効開始日は今日のまま、新条件として登録する）。
+            fillTermsDayOptions('termsClosingDayInput', t.closingDay);
+            fillTermsDayOptions('termsPaymentDayInput', t.paymentDay);
+            if (t.paymentMonthOffset != null) $('#termsPaymentMonthInput').val(String(t.paymentMonthOffset));
+            if (feeBearer) $('#termsFeeBearerInput').val(feeBearer);
+            updateTermsFeeBearerHint();
+        }
+    });
+}
+
+/** 取引条件の登録・変更（#1658）。POST /api/bp-companies/{id}/terms を呼ぶ。 */
+function saveTerms() {
+    const id = $('#bpCompanyId').val();
+    if (!id) return;
+    const effectiveFrom = $('#termsEffectiveFrom').val();
+    const effectiveTo = $('#termsEffectiveTo').val();
+    if (!effectiveFrom) {
+        if (window.Toast) Toast.warning(bpMessage('bpCompany.terms.effectiveFromRequired', '有効開始日を入力してください'));
+        return;
+    }
+    if (effectiveTo && effectiveTo < effectiveFrom) {
+        if (window.Toast) Toast.warning(bpMessage('bpCompany.terms.periodInvalid', '有効終了日は有効開始日以降を指定してください'));
+        return;
+    }
+    const data = {
+        effectiveFrom: effectiveFrom,
+        effectiveTo: effectiveTo || null,
+        closingDay: Number($('#termsClosingDayInput').val()),
+        paymentMonthOffset: Number($('#termsPaymentMonthInput').val()),
+        paymentDay: Number($('#termsPaymentDayInput').val()),
+        feeBearer: $('#termsFeeBearerInput').val(),
+        paymentMethod: 'BANK_TRANSFER'
+    };
+    const btn = document.getElementById('termsSaveBtn');
+    if (btn) btn.disabled = true;
+    $.ajax({
+        url: `/api/bp-companies/${id}/terms`,
+        type: 'POST',
+        contentType: 'application/json',
+        data: JSON.stringify(data),
+        headers: { 'X-XSRF-TOKEN': getCsrfToken() },
+        success: function (res) {
+            if (res.code === 200) {
+                if (window.Toast) {
+                    // 先日付の条件は現行表示にまだ出ないため、保存できたことと
+                    // 適用開始日を案内する（#1658）。
+                    const today = new Date().toLocaleDateString('sv-SE');
+                    Toast.success(effectiveFrom > today
+                        ? bpMessageArgs('bpCompany.terms.futureEffectiveSaved', [effectiveFrom],
+                            `取引条件を保存しました。${effectiveFrom}から適用されるため、現在の表示は変わりません。`)
+                        : bpMessage('bpCompany.msg.termsSaved', '取引条件を保存しました'));
+                }
+                loadTerms();
+            } else if (window.Toast) {
+                Toast.error(res.message || bpMessage('bpCompany.msg.termsSaveFailed', '取引条件を保存できませんでした'));
+            }
+        },
+        error: function (xhr) {
+            const res = xhr.responseJSON || {};
+            if (window.Toast) Toast.error(res.message || bpMessage('bpCompany.msg.termsSaveFailed', '取引条件を保存できませんでした'));
+        },
+        complete: function () {
+            if (btn) btn.disabled = false;
         }
     });
 }

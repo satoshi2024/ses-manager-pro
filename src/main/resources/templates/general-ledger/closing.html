@@ -25,8 +25,8 @@
             <div id="glPeriodSummary" class="small"></div>
             <div class="d-flex gap-2">
                 <a th:href="@{/general-ledger/year-end}" class="btn btn-sm btn-primary" id="btnGoYearEndFinalize" th:text="#{gl.closing.goYearEndFinalize}">決算画面で期を確定</a>
-                <button type="button" class="btn btn-sm btn-outline-warning" id="btnReopenPeriod" th:text="#{gl.closing.reopenPeriod}">期を再開（申告前・管理者）</button>
-                <button type="button" class="btn btn-sm btn-outline-danger" id="btnRecordTaxFiled" th:text="#{gl.closing.recordTaxFiled}">申告日を記録</button>
+                <button type="button" class="btn btn-sm btn-outline-warning" data-gl-write id="btnReopenPeriod" th:text="#{gl.closing.reopenPeriod}">期を再開（申告前・管理者）</button>
+                <button type="button" class="btn btn-sm btn-outline-danger" data-gl-write id="btnRecordTaxFiled" th:text="#{gl.closing.recordTaxFiled}">申告日を記録</button>
             </div>
         </div>
     </div>

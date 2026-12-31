@@ -285,7 +285,8 @@ public class ApprovalEngineServiceImpl implements ApprovalEngineService {
         // 承認済み状態を永続化した同一transaction内で対象adapterを適用する。
         // adapter側の失敗時は承認状態と対象更新をまとめてrollbackする。
         if (adapter != null) {
-            adapter.applyApproved(request);
+            // #1661: 最終承認者を明示的に渡す（自動仕訳の起票者を申請者で代用させない）。
+            adapter.applyApproved(request, actingUserId);
         }
         // 成功通知は適用まで終わってから（#628）。
         notifyApplicant(request, "APPROVAL_APPROVED", "承認申請が承認されました",
