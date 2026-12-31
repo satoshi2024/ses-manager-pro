@@ -124,12 +124,12 @@ window.GL = (function () {
         if (o.contentType !== undefined) req.contentType = o.contentType;
         return $.ajax(req).then(function (res) {
             if (res && res.code === 200) return res.data;
-            const msg = (res && res.message) ? res.message : SES.i18n.t('gl.js.operationFailed');
+            const msg = (res && res.message) ? res.message : '操作に失敗しました';
             return $.Deferred().reject({ message: msg, res: res }).promise();
         }, function (xhr) {
             const msg = (xhr.responseJSON && xhr.responseJSON.message)
                 ? xhr.responseJSON.message
-                : SES.i18n.t('gl.js.commError', [xhr.status]);
+                : ('通信エラー (' + xhr.status + ')');
             return $.Deferred().reject({ message: msg, status: xhr.status }).promise();
         });
     }
@@ -137,11 +137,11 @@ window.GL = (function () {
     function notifyError(err) {
         // 法人未割当の案内は画面上部の帯で既に出しているので、同じ文の通知を重ねない
         if (err && err.legalEntityNotAssigned && legalEntityNoticeShown) return;
-        const msg = (err && err.message) ? err.message : SES.i18n.t('gl.js.errorOccurred');
+        const msg = (err && err.message) ? err.message : 'エラーが発生しました';
         if (window.Toast && Toast.error) {
             Toast.error(msg);
         } else if (window.Swal) {
-            Swal.fire({ icon: 'error', title: SES.i18n.t('gl.js.errorTitle'), text: msg });
+            Swal.fire({ icon: 'error', title: 'エラー', text: msg });
         } else {
             window.alert(msg);
         }
@@ -157,7 +157,7 @@ window.GL = (function () {
         if (window.Toast && Toast.warning) {
             Toast.warning(msg);
         } else if (window.Swal) {
-            Swal.fire({ icon: 'warning', title: SES.i18n.t('gl.js.warningTitle'), text: msg });
+            Swal.fire({ icon: 'warning', title: '注意', text: msg });
         } else {
             window.alert(msg);
         }
@@ -171,7 +171,7 @@ window.GL = (function () {
             legalEntityNoticeShown = false;
             if (!list || list.length === 0) {
                 $sel.append('<option value="">'
-                    + esc(t('gl.js.noLegalEntity', '（法人未割当）')) + '</option>');
+                    + esc(t('gl.common.legalEntityUnassigned', '（法人未割当）')) + '</option>');
                 $sel.prop('disabled', true);
                 const banner = '<div id="glLegalEntityNotice" class="alert alert-warning" role="alert">'
                     + '<i class="bi bi-exclamation-triangle me-2" aria-hidden="true"></i>'
@@ -373,50 +373,15 @@ window.GL = (function () {
         return Boolean(window.SES && SES.menu && typeof SES.menu.can === 'function' && SES.menu.can(menuKey));
     }
 
-    function positiveId(v) {
-        const n = Number(v);
-        return Number.isSafeInteger(n) && n > 0 ? n : null;
-    }
-
-    /** 帳簿・一覧の行から確定仕訳の詳細へ移るリンク先（#1676）。法人は遷移先の初期選択にだけ使い、閲覧可否は詳細APIの法人scopeで判定する。 */
-    function entryUrl(entryId, legalEntityId) {
-        const id = positiveId(entryId);
-        if (!id) return null;
-        const entity = positiveId(legalEntityId);
-        return '/general-ledger/entries?entryId=' + id + (entity ? '&legalEntityId=' + entity : '');
-    }
-
-    function entryLink(entryId, label, legalEntityId) {
-        const url = entryUrl(entryId, legalEntityId);
-        const text = esc(label === null || label === undefined ? '' : label);
-        // 仕訳画面を開けるメニューを持つ利用者にだけリンクにし、それ以外は番号の文字だけ残す
-        return url && canOpenMenu('general-ledger') ? '<a href="' + url + '">' + text + '</a>' : text;
-    }
-
-    /** 元の業務データへのリンク。開けるメニューを持つ利用者にだけ出す（範囲外の画面へ誘導しない）。 */
-    function sourceLink(sourceType, sourceId) {
-        const id = positiveId(sourceId);
-        if (!id) return '';
-        if (['INVOICE', 'INVOICE_PAYMENT', 'INVOICE_RETURN'].indexOf(sourceType) >= 0 && canOpenMenu('invoice')) {
-            return ' <a href="/invoice?highlight=' + id + '" class="small">['
-                + esc(SES.i18n.t('gl.entry.sourceInvoice', '請求書')) + ']</a>';
-        }
-        if (sourceType === 'EXPENSE_REQUEST' && canOpenMenu('expenseManagement')) {
-            return ' <a href="/expenses?openId=' + id + '" class="small">['
-                + esc(SES.i18n.t('gl.entry.sourceExpense', '経費')) + ']</a>';
-        }
-        return '';
-    }
-
     function entryBadges(e) {
         const out = [];
-        if (e.lateEntryFlag === 1) out.push('<span class="badge bg-warning text-dark">' + esc(SES.i18n.t('gl.js.badge.late')) + '</span>');
-        if (e.priorMonthFlag === 1) out.push('<span class="badge bg-info text-dark">' + esc(SES.i18n.t('gl.js.badge.priorMonth')) + '</span>');
-        if (e.reversed) out.push('<span class="badge bg-secondary">' + esc(SES.i18n.t('gl.js.badge.reversed')) + '</span>');
-        if (e.entryType === 'REVERSAL') out.push('<span class="badge bg-danger">' + esc(SES.i18n.t('gl.js.badge.reversal')) + '</span>');
-        if (e.entryType === 'CORRECTION' || (e.entryType === 'CLOSING_ADJ' && e.originalEntryId)) out.push('<span class="badge bg-primary">' + esc(SES.i18n.t('gl.js.badge.correction')) + '</span>');
-        if (e.entryType === 'CLOSING_ADJ') out.push('<span class="badge bg-dark">' + esc(SES.i18n.t('gl.js.badge.closingAdj')) + '</span>');
-        if (e.entryType === 'OPENING') out.push('<span class="badge bg-success">' + esc(SES.i18n.t('gl.js.badge.opening')) + '</span>');
+        if (e.lateEntryFlag === 1) out.push('<span class="badge bg-warning text-dark">遅入力</span>');
+        if (e.priorMonthFlag === 1) out.push('<span class="badge bg-info text-dark">前月分</span>');
+        if (e.reversed) out.push('<span class="badge bg-secondary">取消済</span>');
+        if (e.entryType === 'REVERSAL') out.push('<span class="badge bg-danger">取消</span>');
+        if (e.entryType === 'CORRECTION' || (e.entryType === 'CLOSING_ADJ' && e.originalEntryId)) out.push('<span class="badge bg-primary">訂正</span>');
+        if (e.entryType === 'CLOSING_ADJ') out.push('<span class="badge bg-dark">決算整理</span>');
+        if (e.entryType === 'OPENING') out.push('<span class="badge bg-success">開始残高</span>');
         return out.join(' ');
     }
 
@@ -435,9 +400,6 @@ window.GL = (function () {
         today: today,
         currentMonth: currentMonth,
         canOpenMenu: canOpenMenu,
-        entryUrl: entryUrl,
-        entryLink: entryLink,
-        sourceLink: sourceLink,
         canWrite: canWrite,
         label: label,
         dateTime: dateTime,

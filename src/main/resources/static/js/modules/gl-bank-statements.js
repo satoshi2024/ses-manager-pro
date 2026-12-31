@@ -265,13 +265,13 @@
                         + '（' + GL.esc(statusLabel(l.status)) + '）</div>';
                 }).join(''));
                 $('#glGlOnlyList').html((r.glOnly || []).map(function (g) {
-                    return '<div>' + GL.esc(g.txDate || '') + ' ' + GL.entryLink(g.entryId, '#' + (g.entryNumber || ''), GL.currentEntityId())
+                    return '<div>' + GL.esc(g.txDate || '') + ' #' + GL.esc(g.entryNumber || '')
                         + ' ' + GL.esc(GL.label('normalBalance', g.side)) + ' ' + GL.yen(g.amount) + ' ' + GL.esc(g.summary || '') + '</div>';
                 }).join(''));
                 var unassigned = r.unassignedGl || [];
                 $('#glUnassignedGlWrap').toggleClass('d-none', !(r.unassignedGlCount > 0));
                 $('#glUnassignedGlList').html(unassigned.map(function (g) {
-                    return '<div>' + GL.esc(g.txDate || '') + ' ' + GL.entryLink(g.entryId, '#' + (g.entryNumber || ''), GL.currentEntityId())
+                    return '<div>' + GL.esc(g.txDate || '') + ' #' + GL.esc(g.entryNumber || '')
                         + ' ' + GL.esc(GL.label('normalBalance', g.side)) + ' ' + GL.yen(g.amount) + ' ' + GL.esc(g.summary || '') + '</div>';
                 }).join(''));
             }).catch(GL.notifyError);
