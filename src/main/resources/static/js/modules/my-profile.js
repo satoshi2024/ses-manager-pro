@@ -279,6 +279,12 @@ function careerRow(c) {
         <div class="row g-2 mb-1">
             ${f('techStack', '使用技術', 'text', 'col-12')}
         </div>
+        <div class="row g-2 mb-1">
+            ${f('phases', '担当工程', 'text', 'col-12 col-sm-6')}
+            ${f('os', 'OS', 'text', 'col-6 col-sm-2')}
+            ${f('db', 'DB', 'text', 'col-6 col-sm-2')}
+            ${f('framework', 'フレームワーク', 'text', 'col-12 col-sm-2')}
+        </div>
         <textarea class="form-control form-control-sm career-description mt-1" rows="2" placeholder="${SES.escapeHtml(SES.i18n.t('my.changeRequest.career.description', '業務概要'))}">${SES.escapeHtml(String(c.description ?? ''))}</textarea>
         <button type="button" class="btn btn-sm btn-outline-danger mt-1 career-remove">- ${SES.escapeHtml(SES.i18n.t('common.delete', '削除'))}</button>
     </div>`;
@@ -358,7 +364,12 @@ async function submitChangeRequestOnce() {
                 role: row.querySelector('.career-role').value || null,
                 description: row.querySelector('.career-description').value || null,
                 techStack: row.querySelector('.career-techStack').value || null,
-                teamSize: row.querySelector('.career-teamSize').value === '' ? null : Number(row.querySelector('.career-teamSize').value)
+                teamSize: row.querySelector('.career-teamSize').value === '' ? null : Number(row.querySelector('.career-teamSize').value),
+                // 担当工程・OS・DB・フレームワークも持ち回る（#1692。空は明示クリアとして送る）。
+                phases: row.querySelector('.career-phases').value,
+                os: row.querySelector('.career-os').value,
+                db: row.querySelector('.career-db').value,
+                framework: row.querySelector('.career-framework').value
             });
         });
         await doCreate(type, { careers }, reason, attachmentDocumentId);

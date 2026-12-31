@@ -265,6 +265,7 @@ class AssetApiControllerTest extends BaseIntegrationTest {
                 .andExpect(jsonPath("$.data.incidentDetails").value("API紛失報告"));
 
         String updatePayload = objectMapper.writeValueAsString(Map.of(
+                "version", 0,
                 "remoteWipeStatus", "CONFIRMED",
                 "policeReportNumber", "POLICE-API-0001",
                 "insuranceClaimStatus", "APPLIED"));

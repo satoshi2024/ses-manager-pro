@@ -25,4 +25,6 @@ public class TaskListDto {
     private LocalDateTime createdAt;
     private LocalDateTime updatedAt;
     private boolean overdue;
+    /** 編集画面が送り返す楽観ロック版（#1696）。 */
+    private Integer version;
 }

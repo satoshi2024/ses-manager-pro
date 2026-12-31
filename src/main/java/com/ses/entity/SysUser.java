@@ -2,6 +2,7 @@ package com.ses.entity;
 
 import com.baomidou.mybatisplus.annotation.TableField;
 import com.baomidou.mybatisplus.annotation.TableName;
+import com.baomidou.mybatisplus.annotation.Version;
 import com.ses.common.base.BaseEntity;
 import jakarta.validation.constraints.Email;
 import jakarta.validation.constraints.NotBlank;
@@ -88,4 +89,8 @@ public class SysUser extends BaseEntity {
     @com.fasterxml.jackson.annotation.JsonIgnore
     @com.baomidou.mybatisplus.annotation.TableField(exist = false)
     private String expectedRole;
+
+    /** 楽観ロック（#1696）。編集画面が開いた時の版を送り、古ければ409にする。 */
+    @Version
+    private Integer version;
 }

@@ -131,7 +131,7 @@ class EmailTemplateApiControllerTest {
 
         mockMvc.perform(put("/api/email-templates/" + id).with(admin()).with(csrf())
                         .contentType(MediaType.APPLICATION_JSON)
-                        .content(body("更新後", "件名2", "本文2", "お礼")))
+                        .content(body("更新後", "件名2", "本文2", "お礼").replace("}", ",\"version\":0}")))
                 .andExpect(status().isOk());
         assertEquals("更新後", emailTemplateService.getById(id).getTemplateName());
     }

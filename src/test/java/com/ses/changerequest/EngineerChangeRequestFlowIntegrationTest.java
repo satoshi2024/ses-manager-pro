@@ -530,6 +530,133 @@ class EngineerChangeRequestFlowIntegrationTest {
                 "マスタに無いスキルIDの名前を出してはいけない: " + detail.skillNames());
     }
 
+
+    // ===== #1692 職務経歴の4項目（担当工程・OS・DB・フレームワーク） =====
+
+    private com.ses.entity.EngineerCareer insertCareerWithFourFields(long engineerId) {
+        com.ses.entity.EngineerCareer career = new com.ses.entity.EngineerCareer();
+        career.setEngineerId(engineerId);
+        career.setProjectName("既存案件");
+        career.setRole("SE");
+        career.setPeriodFrom(LocalDate.of(2023, 1, 1));
+        career.setPeriodTo(LocalDate.of(2023, 12, 31));
+        career.setPhases("BASIC_DESIGN,DEVELOPMENT");
+        career.setOs("Windows");
+        career.setDb("MySQL");
+        career.setFramework("Spring Boot");
+        engineerCareerMapper.insert(career);
+        return career;
+    }
+
+    private java.util.List<com.ses.entity.EngineerCareer> careersOf(long engineerId) {
+        return engineerCareerMapper.selectList(
+                new LambdaQueryWrapper<com.ses.entity.EngineerCareer>()
+                        .eq(com.ses.entity.EngineerCareer::getEngineerId, engineerId)
+                        .orderByAsc(com.ses.entity.EngineerCareer::getId));
+    }
+
+    @Test
+    void 職務経歴申請に4項目を含めて承認しても残る() {
+        long applicant = insertUser();
+        long approver = insertUser();
+        long engineerId = createEngineer();
+        link(engineerId, applicant);
+        insertRoute("career.change", List.of(List.of(approver)));
+        insertCareerWithFourFields(engineerId);
+        authenticate(applicant, "要員");
+
+        Map<String, Object> career = new java.util.LinkedHashMap<>();
+        career.put("projectName", "既存案件");
+        career.put("role", "SE");
+        career.put("periodFrom", "2023-01-01");
+        career.put("periodTo", "2023-12-31");
+        career.put("phases", "BASIC_DESIGN,DEVELOPMENT");
+        career.put("os", "Windows");
+        career.put("db", "MySQL");
+        career.put("framework", "Spring Boot");
+        EngineerChangeRequestService.ChangeRequestDto draft = changeRequestService.createDraft(engineerId,
+                "career.change", Map.of("careers", List.of(career)));
+        EngineerChangeRequestService.ChangeRequestDto submitted = changeRequestService.submit(engineerId, draft.id());
+
+        authenticate(approver, "HR");
+        approvalEngineService.approve(submitted.approvalRequestId(), approver, "OK");
+
+        java.util.List<com.ses.entity.EngineerCareer> after = careersOf(engineerId);
+        assertEquals(1, after.size());
+        assertEquals("BASIC_DESIGN,DEVELOPMENT", after.get(0).getPhases());
+        assertEquals("Windows", after.get(0).getOs());
+        assertEquals("MySQL", after.get(0).getDb());
+        assertEquals("Spring Boot", after.get(0).getFramework());
+    }
+
+    @Test
+    void 申請後にHRが4項目を変えたら承認は競合になり経歴は変わらない() {
+        long applicant = insertUser();
+        long approver = insertUser();
+        long engineerId = createEngineer();
+        link(engineerId, applicant);
+        insertRoute("career.change", List.of(List.of(approver)));
+        com.ses.entity.EngineerCareer existing = insertCareerWithFourFields(engineerId);
+        authenticate(applicant, "要員");
+
+        Map<String, Object> career = new java.util.LinkedHashMap<>();
+        career.put("projectName", "既存案件");
+        career.put("role", "PM");
+        career.put("periodFrom", "2023-01-01");
+        career.put("periodTo", "2023-12-31");
+        career.put("phases", "BASIC_DESIGN,DEVELOPMENT");
+        career.put("os", "Windows");
+        career.put("db", "MySQL");
+        career.put("framework", "Spring Boot");
+        EngineerChangeRequestService.ChangeRequestDto draft = changeRequestService.createDraft(engineerId,
+                "career.change", Map.of("careers", List.of(career)));
+        EngineerChangeRequestService.ChangeRequestDto submitted = changeRequestService.submit(engineerId, draft.id());
+
+        // 申請後にHRがOSを直す。
+        existing.setOs("macOS");
+        engineerCareerMapper.updateById(existing);
+
+        authenticate(approver, "HR");
+        approvalEngineService.approve(submitted.approvalRequestId(), approver, "OK");
+
+        ApprovalRequest ar = approvalRequestMapper.selectById(submitted.approvalRequestId());
+        assertEquals("conflict", ar.getStatus());
+        java.util.List<com.ses.entity.EngineerCareer> after = careersOf(engineerId);
+        assertEquals(1, after.size());
+        assertEquals("SE", after.get(0).getRole());
+        assertEquals("macOS", after.get(0).getOs());
+        assertEquals("BASIC_DESIGN,DEVELOPMENT", after.get(0).getPhases());
+    }
+
+    @Test
+    void 四項目が無い旧形式の申請を承認しても現在値が消えない() {
+        long applicant = insertUser();
+        long approver = insertUser();
+        long engineerId = createEngineer();
+        link(engineerId, applicant);
+        insertRoute("career.change", List.of(List.of(approver)));
+        insertCareerWithFourFields(engineerId);
+        authenticate(applicant, "要員");
+
+        // 旧形式: phases/os/db/framework を含まない。
+        EngineerChangeRequestService.ChangeRequestDto draft = changeRequestService.createDraft(engineerId,
+                "career.change", Map.of("careers", List.of(
+                        Map.of("projectName", "既存案件", "role", "PM",
+                                "periodFrom", "2023-01-01", "periodTo", "2023-12-31"))));
+        EngineerChangeRequestService.ChangeRequestDto submitted = changeRequestService.submit(engineerId, draft.id());
+
+        authenticate(approver, "HR");
+        approvalEngineService.approve(submitted.approvalRequestId(), approver, "OK");
+
+        java.util.List<com.ses.entity.EngineerCareer> after = careersOf(engineerId);
+        assertEquals(1, after.size());
+        assertEquals("PM", after.get(0).getRole());
+        assertEquals("BASIC_DESIGN,DEVELOPMENT", after.get(0).getPhases());
+        assertEquals("Windows", after.get(0).getOs());
+        assertEquals("MySQL", after.get(0).getDb());
+        assertEquals("Spring Boot", after.get(0).getFramework());
+    }
+
     // ----------------------------------------------------------------
     // ヘルパー
     // ----------------------------------------------------------------

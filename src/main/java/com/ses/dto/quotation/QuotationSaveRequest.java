@@ -93,6 +93,9 @@ public class QuotationSaveRequest {
     /** 自社担当者（sys_user ID） */
     private Long salesUserId;
 
+    /** 編集開始時に取得した版（#1691）。更新時は必須で、現在の版と違えば409。作成時は使わない。 */
+    private Integer version;
+
     /** 明細（未送信=nullは旧クライアント互換。送信時は1件以上必須） */
     @Valid
     private List<Line> lines;

@@ -44,6 +44,8 @@ public class SalesOrderSaveRequest {
     private Integer settlementUnitMinutes;
     /** 精算方式（上下割／中間割／直接指定。他値はサービス側で400。#858） */
     private String settlementMethod;
+    /** 編集開始時に取得した版（#1691）。更新時は必須で、現在の版と違えば409。作成時は使わない。 */
+    private Integer version;
 
     @NotNull(message = "error.order.lineRequired")
     @Valid

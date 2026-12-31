@@ -157,7 +157,7 @@ class ProjectSharingIntegrationTest extends BaseIntegrationTest {
         when(organizationScopeService.allowedProposalIds(any())).thenReturn(Set.of(proposalId));
         assertThat(json(check + ownEngineerId, "マネージャー").get("data").size()).isEqualTo(1);
         assertThat(send(put("/api/proposals/" + proposalId),
-                proposalBody(ownEngineerId, sharedProjectId))).isEqualTo(200);
+                proposalBody(ownEngineerId, sharedProjectId).replace("}", ",\"version\":0}"))).isEqualTo(200);
         assertThat(send(put("/api/proposals/" + proposalId + "/status"), "{\"status\":\"見送り\"}")).isEqualTo(200);
         assertThat(json("/api/engineers/" + ownEngineerId + "/proposal-history", "マネージャー")
                 .at("/data/0/projectId").asLong()).isEqualTo(sharedProjectId);

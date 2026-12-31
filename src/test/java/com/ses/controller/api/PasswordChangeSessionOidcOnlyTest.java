@@ -132,7 +132,10 @@ class PasswordChangeSessionOidcOnlyTest {
     private void setPassword(Long userId, String username) throws Exception {
         mockMvc.perform(put("/api/users/{id}", userId).with(authentication(operator)).with(csrf())
                         .contentType(MediaType.APPLICATION_JSON)
-                        .content("{\"username\":\"" + username + "\",\"password\":\"" + NEW_PASSWORD + "\"}"))
+                        .content("{\"username\":\"" + username + "\",\"version\":"
+                                + jdbc.queryForObject("SELECT version FROM sys_user WHERE id = ?",
+                                        Integer.class, userId)
+                                + ",\"password\":\"" + NEW_PASSWORD + "\"}"))
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.code").value(200));
     }

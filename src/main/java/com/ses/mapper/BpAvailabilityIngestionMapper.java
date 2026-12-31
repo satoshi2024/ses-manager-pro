@@ -61,7 +61,7 @@ public interface BpAvailabilityIngestionMapper extends BaseMapper<BpAvailability
                                                      @Param("contentHash") String contentHash);
 
     /** 解析workerの状態遷移も、作成者ユーザーのtenant ownershipを条件にする。 */
-    @Update("UPDATE t_bp_availability_ingestion b SET status = #{toStatus} "
+    @Update("UPDATE t_bp_availability_ingestion b SET status = #{toStatus}, version = version + 1 "
             + "WHERE b.id = #{id} AND b.status = #{fromStatus} AND b.deleted_flag = 0 "
             + "AND EXISTS (SELECT 1 FROM sys_user u WHERE u.id = b.created_by "
             + "AND u.tenant_id = #{tenantId} AND u.deleted_flag = 0)")
@@ -70,7 +70,8 @@ public interface BpAvailabilityIngestionMapper extends BaseMapper<BpAvailability
 
     /** 解析結果保存をtenant付きでCAS更新する。 */
     @Update("UPDATE t_bp_availability_ingestion b SET status = #{status}, extracted_text = #{extractedText}, "
-            + "parsed_json = #{parsedJson}, ai_provider = #{aiProvider}, ai_model = #{aiModel} "
+            + "parsed_json = #{parsedJson}, ai_provider = #{aiProvider}, ai_model = #{aiModel}, "
+            + "version = version + 1 "
             + "WHERE b.id = #{id} AND b.status = '抽出中' AND b.deleted_flag = 0 "
             + "AND EXISTS (SELECT 1 FROM sys_user u WHERE u.id = b.created_by "
             + "AND u.tenant_id = #{tenantId} AND u.deleted_flag = 0)")
@@ -80,31 +81,40 @@ public interface BpAvailabilityIngestionMapper extends BaseMapper<BpAvailability
                               @Param("aiModel") String aiModel);
 
     // 失敗行の手入力一時保存は「要確認」へ戻す（#1188）。確定済・却下の上書きはしない。
+    // 画面が開いた時の version を条件に CAS し、古い画面からの保存は 0 件にする（#1694）。
     @Update("UPDATE t_bp_availability_ingestion b SET status = '要確認', error_message = NULL, "
-            + "parsed_json = #{parsedJson}, review_note = #{reviewNote} "
+            + "parsed_json = #{parsedJson}, review_note = #{reviewNote}, version = version + 1 "
             + "WHERE b.id = #{id} AND b.deleted_flag = 0 AND b.status IN ('要確認','失敗') "
+            + "AND b.version = #{expectedVersion} "
             + "AND EXISTS (SELECT 1 FROM sys_user u WHERE u.id = b.created_by "
             + "AND u.tenant_id = #{tenantId} AND u.deleted_flag = 0)")
     int updateReviewForTenant(@Param("id") Long id, @Param("tenantId") String tenantId,
-                              @Param("parsedJson") String parsedJson, @Param("reviewNote") String reviewNote);
+                              @Param("parsedJson") String parsedJson, @Param("reviewNote") String reviewNote,
+                              @Param("expectedVersion") Integer expectedVersion);
 
     @Update("UPDATE t_bp_availability_ingestion b SET status = '確定済', converted_availability_id = #{availabilityId}, "
-            + "review_note = #{reviewNote} WHERE b.id = #{id} AND b.status IN ('要確認','失敗') "
+            + "review_note = #{reviewNote}, version = version + 1 "
+            + "WHERE b.id = #{id} AND b.status IN ('要確認','失敗') "
             + "AND b.converted_availability_id IS NULL AND b.deleted_flag = 0 "
+            + "AND b.version = #{expectedVersion} "
             + "AND EXISTS (SELECT 1 FROM sys_user u WHERE u.id = b.created_by "
             + "AND u.tenant_id = #{tenantId} AND u.deleted_flag = 0)")
     int confirmForTenant(@Param("id") Long id, @Param("tenantId") String tenantId,
-                         @Param("availabilityId") Long availabilityId, @Param("reviewNote") String reviewNote);
+                         @Param("availabilityId") Long availabilityId, @Param("reviewNote") String reviewNote,
+                         @Param("expectedVersion") Integer expectedVersion);
 
-    @Update("UPDATE t_bp_availability_ingestion b SET status = '却下', error_message = #{reason} "
+    @Update("UPDATE t_bp_availability_ingestion b SET status = '却下', error_message = #{reason}, "
+            + "version = version + 1 "
             + "WHERE b.id = #{id} AND b.deleted_flag = 0 AND b.status IN ('取込待ち','抽出中','要確認','失敗') "
             + "AND EXISTS (SELECT 1 FROM sys_user u WHERE u.id = b.created_by "
             + "AND u.tenant_id = #{tenantId} AND u.deleted_flag = 0)")
     int rejectForTenant(@Param("id") Long id, @Param("tenantId") String tenantId,
                         @Param("reason") String reason);
 
-    @Update("UPDATE t_bp_availability_ingestion b SET status = '失敗', error_message = #{message} "
-            + "WHERE b.id = #{id} AND b.deleted_flag = 0 "
+    // 解析中に却下された取込を、遅れて届いた解析失敗で「失敗」に戻さない（#1694）。
+    @Update("UPDATE t_bp_availability_ingestion b SET status = '失敗', error_message = #{message}, "
+            + "version = version + 1 "
+            + "WHERE b.id = #{id} AND b.deleted_flag = 0 AND b.status = '抽出中' "
             + "AND EXISTS (SELECT 1 FROM sys_user u WHERE u.id = b.created_by "
             + "AND u.tenant_id = #{tenantId} AND u.deleted_flag = 0)")
     int updateFailedForTenant(@Param("id") Long id, @Param("tenantId") String tenantId,
@@ -125,7 +135,8 @@ public interface BpAvailabilityIngestionMapper extends BaseMapper<BpAvailability
     List<BpAvailabilityIngestion> selectExpiredWithTextForTenant(@Param("tenantId") String tenantId,
                                                                   @Param("cutoff") LocalDateTime cutoff);
 
-    @Update("UPDATE t_bp_availability_ingestion b SET extracted_text = NULL, content_hash = NULL "
+    @Update("UPDATE t_bp_availability_ingestion b SET extracted_text = NULL, content_hash = NULL, "
+            + "version = version + 1 "
             + "WHERE b.id = #{id} AND b.deleted_flag = 0 "
             + "AND EXISTS (SELECT 1 FROM sys_user u WHERE u.id = b.created_by "
             + "AND u.tenant_id = #{tenantId} AND u.deleted_flag = 0)")

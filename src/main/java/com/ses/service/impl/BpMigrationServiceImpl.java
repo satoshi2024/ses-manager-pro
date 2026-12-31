@@ -54,7 +54,10 @@ public class BpMigrationServiceImpl implements BpMigrationService {
             }
             BpCompany company = findOrCreateProvisionalCompany(rawName);
             avail.setBpCompanyId(company.getId());
-            availabilityMapper.updateById(avail);
+            // #1690でversion列が付いたため、同時編集と重なった0件を成功扱いしない。
+            if (availabilityMapper.updateById(avail) != 1) {
+                throw BusinessException.of(409, "error.common.optimisticLock");
+            }
         }
 
         // 2. BpPayment 移行
@@ -158,7 +161,9 @@ public class BpMigrationServiceImpl implements BpMigrationService {
             BpAvailability avail = availabilityMapper.selectById(sourceId);
             if (avail != null) {
                 avail.setBpCompanyId(bpCompanyId);
-                availabilityMapper.updateById(avail);
+                if (availabilityMapper.updateById(avail) != 1) {
+                    throw BusinessException.of(409, "error.common.optimisticLock");
+                }
             }
         } else if ("PAYMENT".equalsIgnoreCase(sourceType)) {
             BpPayment pay = paymentMapper.selectById(sourceId);

@@ -93,10 +93,10 @@ public class AssetLostIncidentServiceImpl implements AssetLostIncidentService {
                                     LocalDateTime remoteWipeRequestedAt, LocalDateTime remoteWipeExecutedAt,
                                     LocalDateTime remoteWipeConfirmedAt, String policeReportNumber,
                                     String insuranceClaimStatus, LocalDateTime insuranceClaimedAt,
-                                    List<Long> documentIds, Long actorUserId) {
+                                    List<Long> documentIds, Long actorUserId, Integer version) {
         return update(assetId, incidentDetails, remoteWipeStatus, remoteWipeRequestedAt, remoteWipeExecutedAt,
                 remoteWipeConfirmedAt, policeReportNumber, insuranceClaimStatus, insuranceClaimedAt, documentIds,
-                actorUserId, false);
+                actorUserId, false, version);
     }
 
     @Override
@@ -109,7 +109,7 @@ public class AssetLostIncidentServiceImpl implements AssetLostIncidentService {
                 request.getRemoteWipeRequestedAt(), request.getRemoteWipeExecutedAt(),
                 request.getRemoteWipeConfirmedAt(), request.getPoliceReportNumber(),
                 request.getInsuranceClaimStatus(), request.getInsuranceClaimedAt(), request.getDocumentIds(),
-                actorUserId, true);
+                actorUserId, true, request.getVersion());
     }
 
     private static int length(String value) {
@@ -120,7 +120,8 @@ public class AssetLostIncidentServiceImpl implements AssetLostIncidentService {
                                      LocalDateTime remoteWipeRequestedAt, LocalDateTime remoteWipeExecutedAt,
                                      LocalDateTime remoteWipeConfirmedAt, String policeReportNumber,
                                      String insuranceClaimStatus, LocalDateTime insuranceClaimedAt,
-                                     List<Long> documentIds, Long actorUserId, boolean replaceAll) {
+                                     List<Long> documentIds, Long actorUserId, boolean replaceAll,
+                                     Integer version) {
         Asset asset = getLostAsset(assetId);
         AssetLostIncident stored = assetLostIncidentMapper.selectLatestByAssetId(assetId);
         if (stored == null) {
@@ -129,6 +130,14 @@ public class AssetLostIncidentServiceImpl implements AssetLostIncidentService {
         AssetLostIncident incident = assetLostIncidentMapper.selectByIdForUpdate(stored.getId());
         if (incident == null) {
             throw BusinessException.of(404, "error.asset.lostIncident.notFound");
+        }
+        // #1693: 行ロックの中で編集開始時の版と照合する。古い画面の保存で
+        // 先に入力された受理番号・遠隔消去日時等を消さない。
+        if (version == null) {
+            throw BusinessException.of(400, "error.common.optimisticLock");
+        }
+        if (!java.util.Objects.equals(version, incident.getVersion())) {
+            throw BusinessException.of(409, "error.common.optimisticLock");
         }
 
         boolean changed = replaceAll;
@@ -203,7 +212,9 @@ public class AssetLostIncidentServiceImpl implements AssetLostIncidentService {
 
         linkDocuments(incident.getId(), assetId, documentIds, actorUserId);
         if (changed) {
-            assetLostIncidentMapper.updateById(incident);
+            if (assetLostIncidentMapper.updateById(incident) != 1) {
+                throw BusinessException.of(409, "error.common.optimisticLock");
+            }
             assetEventService.recordEvent(
                     assetId,
                     "LOST_INCIDENT_UPDATED",

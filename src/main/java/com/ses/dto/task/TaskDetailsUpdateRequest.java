@@ -19,6 +19,9 @@ public class TaskDetailsUpdateRequest {
 
     private String priority;
 
+    /** 編集画面を開いた時の版（#1696）。未送信は400、古ければ409。 */
+    private Integer version;
+
     public String getTitle() { return title; }
     public void setTitle(String title) { this.title = title; }
     public String getDescription() { return description; }
@@ -47,6 +50,9 @@ public class TaskDetailsUpdateRequest {
     public void setClearDueDate(Boolean clearDueDate) {
         this.clearDueDate = clearDueDate;
     }
+
+    public Integer getVersion() { return version; }
+    public void setVersion(Integer version) { this.version = version; }
 
     public String getPriority() {
         return priority;

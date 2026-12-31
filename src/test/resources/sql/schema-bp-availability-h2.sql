@@ -16,7 +16,8 @@ CREATE TABLE t_bp_availability (
   created_at         DATETIME DEFAULT CURRENT_TIMESTAMP,
   updated_at         DATETIME DEFAULT CURRENT_TIMESTAMP,
   deleted_flag       TINYINT NOT NULL DEFAULT 0,
-  created_by         BIGINT
+  created_by         BIGINT,
+  version            INT NOT NULL DEFAULT 0
 );
 
 DROP TABLE IF EXISTS t_bp_availability_ingestion;
@@ -38,5 +39,6 @@ CREATE TABLE t_bp_availability_ingestion (
   created_at            DATETIME DEFAULT CURRENT_TIMESTAMP,
   updated_at            DATETIME DEFAULT CURRENT_TIMESTAMP,
   deleted_flag          TINYINT NOT NULL DEFAULT 0,
-  created_by            BIGINT
+  created_by            BIGINT,
+  version               INT NOT NULL DEFAULT 0
 );

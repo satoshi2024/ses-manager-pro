@@ -104,6 +104,7 @@ public class SysUserServiceImpl extends ServiceImpl<SysUserMapper, SysUser> impl
     @Transactional(rollbackFor = Exception.class, isolation = Isolation.READ_COMMITTED)
     public void createUser(SysUser sysUser, Authentication authentication) {
         com.ses.common.util.EntityProtectUtil.protectForCreate(sysUser);
+        sysUser.setVersion(null);
         boolean managedLocal = localAccountPolicy != null && localAccountPolicy.isManaged(sysUser);
         if (managedLocal) {
             // 設定コードで管理する local の利用者は、パスワードを管理者が決めない（初期パスワードを人が運ばない。ENT-AUTH-E A5）
@@ -170,6 +171,14 @@ public class SysUserServiceImpl extends ServiceImpl<SysUserMapper, SysUser> impl
         if (sysUser.getExpectedRole() != null && !sysUser.getExpectedRole().equals(old.getRole())) {
             throw BusinessException.of(409, "error.common.optimisticLock");
         }
+        // #1696: 氏名・メール等の編集は、画面を開いた時の版が必須。未送信は400、
+        // lockの下で読んだ今の版と違えば409で先の人の変更を残す（roleだけの比較では足りない）。
+        if (sysUser.getVersion() == null || sysUser.getVersion() < 0) {
+            throw BusinessException.of(400, "error.common.versionRequired");
+        }
+        if (!sysUser.getVersion().equals(old.getVersion())) {
+            throw BusinessException.of(409, "error.common.optimisticLock");
+        }
         sysUser.setId(id);
         // NF01 F-1（計画 §11）: tenantは更新で変えない。bodyのtenantIdがDB上の値と異なれば拒否し、同じ値でも書き込まない。
         if (StringUtils.hasText(sysUser.getTenantId()) && !sysUser.getTenantId().equals(old.getTenantId())) {
@@ -214,7 +223,8 @@ public class SysUserServiceImpl extends ServiceImpl<SysUserMapper, SysUser> impl
                 && !sysUser.getRole().equals(old.getRole());
         boolean success = updateById(sysUser);
         if (!success) {
-            throw BusinessException.of(404, "error.scope.notFound");
+            // 行はlock済みで存在するため、0件は版CASの競合（#1696）。
+            throw BusinessException.of(409, "error.common.optimisticLock");
         }
         // ロール変更は営業のDataScope発動条件・組織scopeの分岐（部門責任者/一般ユーザー）を変える。
         // 進めないと、変更直後もDashboardキャッシュのTTLが切れるまで旧ロールの母集団で集計される

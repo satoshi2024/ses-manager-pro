@@ -52,6 +52,21 @@ public class RoleMenuServiceImpl extends ServiceImpl<RoleMenuMapper, RoleMenu> i
     @Override
     @Transactional(rollbackFor = Exception.class, isolation = Isolation.READ_COMMITTED)
     public void replaceMenus(String role, List<Long> menuIds) {
+        replaceMenusInternal(role, menuIds, null, false);
+    }
+
+    @Override
+    @Transactional(rollbackFor = Exception.class, isolation = Isolation.READ_COMMITTED)
+    public void replaceMenus(String role, List<Long> menuIds, java.util.Collection<Long> expectedMenuIds) {
+        // #1696: 開いた時の一覧が無い保存は400（古い画面か判別できないため）。
+        if (expectedMenuIds == null || expectedMenuIds.contains(null)) {
+            throw BusinessException.of(400, "error.common.versionRequired");
+        }
+        replaceMenusInternal(role, menuIds, expectedMenuIds, true);
+    }
+
+    private void replaceMenusInternal(String role, List<Long> menuIds,
+                                      java.util.Collection<Long> expectedMenuIds, boolean checkExpected) {
         if (StatusConstants.ROLE_ADMIN.equals(role)) {
             throw BusinessException.of(403, "error.roleMenu.adminUnchangeable");
         }
@@ -70,6 +85,10 @@ public class RoleMenuServiceImpl extends ServiceImpl<RoleMenuMapper, RoleMenu> i
         // 旧集合の読取と置換はこのlockの保持下で行い、並行する置換やCONFIRMのreader（全体epoch行のS lock）と直列化する。
         authorizationEpochFence.lockForUpdate(AuthorizationEpochAnchor.global());
         Set<Long> beforeMenuIds = currentMenuIds(role);
+        // #1696: lockの下で読んだ現在の一覧が、画面を開いた時と違えば409で何も書かない。
+        if (checkExpected && !beforeMenuIds.equals(new TreeSet<>(expectedMenuIds))) {
+            throw BusinessException.of(409, "error.common.optimisticLock");
+        }
 
         List<Long> distinctMenuIds = menuIds != null
                 ? new ArrayList<>(menuIds.stream().distinct().toList())

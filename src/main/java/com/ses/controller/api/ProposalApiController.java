@@ -137,6 +137,8 @@ public class ProposalApiController {
             if (proposal.getProjectId() != null) projectAccessService.assertViewable(proposal.getProjectId());
         }
         validateSourceOpportunity(proposal);
+        // 新規ではクライアント送信のversionを採番値として受け付けない（#1696。列の既定値0で始める）。
+        proposal.setVersion(null);
         return ApiResult.success(proposalService.save(proposal));
     }
 
@@ -153,9 +155,24 @@ public class ProposalApiController {
             if (proposal.getProjectId() != null) projectAccessService.assertViewable(proposal.getProjectId());
         }
         validateSourceOpportunity(proposal);
+        // #1696: 編集画面を開いた時の版が必須。未送信は400、古い版は409で先の人の変更を残す。
+        if (proposal.getVersion() == null || proposal.getVersion() < 0) {
+            throw BusinessException.of(400, "error.common.versionRequired");
+        }
+        Proposal current = proposalService.getById(id);
+        if (current == null) {
+            throw BusinessException.of(404, "error.proposal.notFound");
+        }
+        if (!proposal.getVersion().equals(current.getVersion())) {
+            throw BusinessException.of(409, "error.common.optimisticLock");
+        }
         com.ses.common.util.EntityProtectUtil.protectForUpdate(proposal);
         proposal.setId(id);
-        return ApiResult.success(proposalService.updateById(proposal));
+        // 読取後に並行更新が入れば@VersionのCASが0件になる。成功と偽らず409にする。
+        if (!proposalService.updateById(proposal)) {
+            throw BusinessException.of(409, "error.common.optimisticLock");
+        }
+        return ApiResult.success(true);
     }
 
     /**

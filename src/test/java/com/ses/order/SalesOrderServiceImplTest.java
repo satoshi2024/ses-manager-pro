@@ -265,6 +265,7 @@ class SalesOrderServiceImplTest {
         com.ses.dto.order.SalesOrderSaveRequest request = new com.ses.dto.order.SalesOrderSaveRequest();
         request.setCustomerId(10L);
         request.setLegalEntityId(500L);
+        request.setVersion(0);
         request.setOrderDate(LocalDate.of(2026, 12, 12));
         // contactId/customerPoNo/startDate/endDate/paymentTermsを明示的に空（null送信）で保存する
         request.setContactId(null);
@@ -721,6 +722,7 @@ class SalesOrderServiceImplTest {
         com.ses.dto.order.SalesOrderSaveRequest request = new com.ses.dto.order.SalesOrderSaveRequest();
         request.setCustomerId(10L);
         request.setLegalEntityId(500L);
+        request.setVersion(0);
         request.setOrderDate(LocalDate.of(2026, 12, 20));
         com.ses.entity.OrganizationUnit unit = new com.ses.entity.OrganizationUnit();
         unit.setLegalEntityId(500L);

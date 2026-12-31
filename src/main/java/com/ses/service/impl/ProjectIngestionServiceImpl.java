@@ -274,10 +274,15 @@ public class ProjectIngestionServiceImpl
         if (dto == null) {
             throw BusinessException.of("error.project.nameRequired");
         }
+        // 画面が開いた時の version を条件にする（#1694）。直前に読んだサーバの版を
+        // 使うと古い画面を検知できず、先の人の修正を丸ごと消してしまう。
+        if (dto.getVersion() == null) {
+            throw BusinessException.of(409, "error.common.optimisticLock");
+        }
         try {
             String parsedJson = objectMapper.writeValueAsString(dto);
             if (baseMapper.saveReviewForTenant(id, tenantId, parsedJson, dto.getReviewNote(),
-                    versionOf(job)) != 1) {
+                    dto.getVersion()) != 1) {
                 throw BusinessException.of(409, "error.common.optimisticLock");
             }
         } catch (BusinessException e) {
@@ -308,6 +313,10 @@ public class ProjectIngestionServiceImpl
         }
         if (pp.getCustomerId() == null) {
             throw BusinessException.of(400, "error.project.validation.customerRequired");
+        }
+        // 古い画面からの確定で先の人の一時保存を消さない（#1694）。
+        if (dto.getVersion() == null || !dto.getVersion().equals(versionOf(job))) {
+            throw BusinessException.of(409, "error.common.optimisticLock");
         }
         validateReviewedProject(dto);
         Customer customer = customerMapper.selectByIdForTenant(pp.getCustomerId(), tenantId);
@@ -372,7 +381,7 @@ public class ProjectIngestionServiceImpl
         // 寄せたスキル名はレビューメモに残し、確定後に確認できるようにする
         String reviewNote = com.ses.service.SkillTagResolver.appendMergeNote(dto.getReviewNote(), resolvedSkills, 500);
         if (baseMapper.confirmForTenant(id, tenantId, project.getId(), reviewNote,
-                versionOf(job)) != 1) {
+                dto.getVersion()) != 1) {
             throw BusinessException.of(409, "error.projectIngestion.alreadyConfirmed");
         }
         return project.getId();

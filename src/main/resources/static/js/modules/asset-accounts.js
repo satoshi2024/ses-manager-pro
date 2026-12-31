@@ -278,8 +278,8 @@ $(function () {
         systems.forEach(function (s) {
             const active = Number(s.isActive) === 1;
             const toggle = !canWrite ? '' : active
-                ? '<button type="button" class="btn btn-outline-warning btn-sm btn-system-toggle" data-id="' + s.id + '" data-active="0">' + escapeHtml(SES.i18n.t('asset.accounts.systemDisable', '無効化')) + '</button>'
-                : '<button type="button" class="btn btn-outline-success btn-sm btn-system-toggle" data-id="' + s.id + '" data-active="1">' + escapeHtml(SES.i18n.t('asset.accounts.systemEnable', '有効化')) + '</button>';
+                ? '<button type="button" class="btn btn-outline-warning btn-sm btn-system-toggle" data-id="' + s.id + '" data-active="0" data-version="' + s.version + '">' + escapeHtml(SES.i18n.t('asset.accounts.systemDisable', '無効化')) + '</button>'
+                : '<button type="button" class="btn btn-outline-success btn-sm btn-system-toggle" data-id="' + s.id + '" data-active="1" data-version="' + s.version + '">' + escapeHtml(SES.i18n.t('asset.accounts.systemEnable', '有効化')) + '</button>';
             tbody.append('<tr><td><strong class="text-info">' + escapeHtml(s.systemCode) + '</strong></td>'
                 + '<td>' + escapeHtml(s.systemName) + '</td><td>' + escapeHtml(s.systemType || '-') + '</td>'
                 + '<td>' + escapeHtml(s.authType || '-') + '</td>'
@@ -289,9 +289,10 @@ $(function () {
         $('.btn-system-toggle').on('click', function () {
             const id = $(this).data('id');
             const isActive = Number($(this).data('active'));
+            const version = Number($(this).data('version'));
             $.ajax({
                 url: '/api/external-accounts/systems', method: 'POST', contentType: 'application/json',
-                data: JSON.stringify({ id: id, isActive: isActive }),
+                data: JSON.stringify({ id: id, isActive: isActive, version: version }),
                 headers: SES.csrf.header(),
                 success: function (res) {
                     if (res.code === 200) {

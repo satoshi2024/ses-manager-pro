@@ -20,7 +20,7 @@ public interface AssetLostIncidentService {
                              LocalDateTime remoteWipeRequestedAt, LocalDateTime remoteWipeExecutedAt,
                              LocalDateTime remoteWipeConfirmedAt, String policeReportNumber,
                              String insuranceClaimStatus, LocalDateTime insuranceClaimedAt,
-                             List<Long> documentIds, Long actorUserId);
+                             List<Long> documentIds, Long actorUserId, Integer version);
 
     /**
      * 画面のように全項目を送る更新（#988）。{@link #update} と違い、空の日時・届出番号は「消す」とみなす。

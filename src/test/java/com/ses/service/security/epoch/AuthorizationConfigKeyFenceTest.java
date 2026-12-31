@@ -138,8 +138,9 @@ class AuthorizationConfigKeyFenceTest {
             }
         }
         assertEquals(List.of(), violations, "認可キーを書けるのは SystemConfigServiceImpl.updateAll だけ（計画 §4.1・§4.5）");
-        // 勤怠同期・勤怠差異・会計照合・本番bootstrapの直接書込みと、勤怠同期・ポータル規約のputを検出できていること。
-        assertTrue(directWriters >= 4, "m_system_configの直接書込みクラスを検出できていること: " + directWriters);
+        // 勤怠同期・会計照合・本番bootstrapの直接書込みと、勤怠同期・ポータル規約のputを検出できていること。
+        // 勤怠差異の確認は#1689で専用表へ移り、m_system_configを直接書かなくなった。
+        assertTrue(directWriters >= 3, "m_system_configの直接書込みクラスを検出できていること: " + directWriters);
         assertTrue(putCalls >= 2, "SystemConfigService.putの呼出しを検出できていること: " + putCalls);
     }
 

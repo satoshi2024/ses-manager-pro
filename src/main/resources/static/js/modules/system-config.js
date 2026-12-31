@@ -41,7 +41,15 @@ function configDescription(key, rawDesc) {
     return formatConfigDescription(rawDesc);
 }
 
+// #1688: 画面を開いた時の値。保存時は変わった行だけを expectedValue 付きで送り、
+// 別の管理者の変更を古い画面の値で戻さない（サーバーは競合したら409で全体を断る）。
+let originalConfigValues = {};
+
 function renderConfigs(configs) {
+    originalConfigValues = {};
+    configs.forEach(function(c) {
+        originalConfigValues[c.configKey] = c.configValue != null ? String(c.configValue) : '';
+    });
     const $body = $('#configTableBody');
     if (!configs.length) {
         $body.html('<tr><td colspan="3" class="text-center text-muted py-4">' + SES.i18n.t('common.msg.noData') + '</td></tr>');
@@ -73,10 +81,19 @@ function saveConfigs() {
     markInvalidConfig(null);
     const configs = [];
     $('#configTableBody tr[data-key]').each(function() {
+        const key = $(this).data('key');
+        const value = $(this).find('.cfg-value').val();
+        const original = Object.prototype.hasOwnProperty.call(originalConfigValues, key)
+            ? originalConfigValues[key] : '';
+        if (value === original) {
+            return; // #1688: 変えていない行は送らない（他人の変更を古い値で戻さない）
+        }
         const $descEl = $(this).find('.cfg-desc');
         configs.push({
-            configKey: $(this).data('key'),
-            configValue: $(this).find('.cfg-value').val(),
+            configKey: key,
+            configValue: value,
+            // 画面を開いた時の値。サーバーは現在の値と違えば409で全体を断る
+            expectedValue: original,
             // 画面側注記・表示整形を除いた元の説明のみを送る
             description: $descEl.attr('data-raw-desc') != null ? $descEl.attr('data-raw-desc') : $descEl.text()
         });
@@ -90,6 +107,8 @@ function saveConfigs() {
         success: function(res) {
             if (res.code === 200) {
                 Toast.success(SES.i18n.t('systemConfig.msg.saveSuccess'));
+                // 開いた時の値を最新の保存結果へ合わせる（次の保存で誤って競合にしない）
+                loadConfigs();
             } else {
                 markInvalidConfig(res.message);
                 Toast.error(res.message || SES.i18n.t('common.msg.saveFail'));

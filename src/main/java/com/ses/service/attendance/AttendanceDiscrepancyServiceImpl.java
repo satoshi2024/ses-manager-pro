@@ -1,16 +1,17 @@
 package com.ses.service.attendance;
 
 import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
-import com.fasterxml.jackson.core.type.TypeReference;
-import com.fasterxml.jackson.databind.ObjectMapper;
+import com.baomidou.mybatisplus.core.conditions.update.LambdaUpdateWrapper;
 import com.ses.common.exception.BusinessException;
 import com.ses.common.util.SecurityUtils;
 import com.ses.dto.attendance.discrepancy.AttendanceDiscrepancyDto;
+import com.ses.entity.AttendanceDiscrepancyConfirmation;
 import com.ses.entity.AttendanceMonth;
 import com.ses.entity.Contract;
 import com.ses.entity.Engineer;
 import com.ses.entity.SystemConfig;
 import com.ses.entity.WorkRecord;
+import com.ses.mapper.AttendanceDiscrepancyConfirmationMapper;
 import com.ses.mapper.AttendanceMonthMapper;
 import com.ses.mapper.ContractMapper;
 import com.ses.mapper.EngineerMapper;
@@ -41,9 +42,10 @@ import java.util.stream.Collectors;
  * 月次で比較する。read-only DTOであり、{@code WorkRecordServiceImpl}の金額計算・請求ロジックへ
  * 一切接続しない。差異を確認・理由保存しても請求金額は変わらない（R4.2 / design §5.4）。</p>
  *
- * <p>理由の保存先はm_system_configのJSON（closing.confirmed-months前例）である。
- * 新規テーブルは予約外migration禁止（NOTE-R4-04）のため作れず、work record系テーブルへの
- * 書込みは「請求ロジックへの接続」と見なされるため避ける（逸脱と根拠をledgerへ記録）。</p>
+ * <p>理由の保存先は専用表 {@code t_attendance_discrepancy_confirmation}（tenant×要員×月で1行）。
+ * 以前はm_system_configのJSON全体を読んで書き戻していたため、同時保存で片方の確認記録が
+ * 消えた（#1689）。V305で既存JSONを移行し、旧キーは参照しない。work record系テーブルへの
+ * 書込みは「請求ロジックへの接続」と見なされるため避ける。</p>
  */
 @Slf4j
 @Service
@@ -51,16 +53,15 @@ import java.util.stream.Collectors;
 public class AttendanceDiscrepancyServiceImpl implements AttendanceDiscrepancyService {
 
     static final String CONFIG_THRESHOLD = "attendance.discrepancy.threshold-minutes";
-    static final String CONFIG_CONFIRMED = "attendance.discrepancy.confirmed";
 
     private final AttendanceMonthMapper attendanceMonthMapper;
     private final WorkRecordMapper workRecordMapper;
     private final ContractMapper contractMapper;
     private final EngineerMapper engineerMapper;
     private final SystemConfigMapper systemConfigMapper;
+    private final AttendanceDiscrepancyConfirmationMapper confirmationMapper;
     private final AttendanceScopeResolver attendanceScopeResolver;
     private final OrganizationScopeService organizationScopeService;
-    private final ObjectMapper objectMapper;
 
     @Override
     @Transactional(readOnly = true)
@@ -87,7 +88,7 @@ public class AttendanceDiscrepancyServiceImpl implements AttendanceDiscrepancySe
 
         // 契約工数（分）: engineer_idで稼働中契約を引き、work_recordのactual_hours×60を合算
         Map<Long, Integer> contractMinutesByEngineer = contractMinutesByEngineer(target, engineerIds);
-        Map<String, ConfirmedEntry> confirmed = readConfirmed();
+        Map<String, AttendanceDiscrepancyConfirmation> confirmed = readConfirmed(engineerIds, target);
 
         AttendanceDiscrepancyDto dto = AttendanceDiscrepancyDto.empty(month, threshold);
         for (AttendanceMonth m : months) {
@@ -95,7 +96,7 @@ public class AttendanceDiscrepancyServiceImpl implements AttendanceDiscrepancySe
             int contractMinutes = contractMinutesByEngineer.getOrDefault(m.getEngineerId(), 0);
             int diffMinutes = attendanceMinutes - contractMinutes;
             boolean overThreshold = Math.abs(diffMinutes) >= threshold;
-            ConfirmedEntry c = confirmed.get(key(m.getEngineerId(), target));
+            AttendanceDiscrepancyConfirmation c = confirmed.get(key(m.getEngineerId(), target));
             Engineer engineer = engineers.get(m.getEngineerId());
             dto.getItems().add(AttendanceDiscrepancyDto.Item.builder()
                     .engineerId(m.getEngineerId())
@@ -108,8 +109,8 @@ public class AttendanceDiscrepancyServiceImpl implements AttendanceDiscrepancySe
                     .overThreshold(overThreshold)
                     .confirmed(c != null)
                     .reason(c == null ? null : c.getReason())
-                    .confirmedAt(c == null ? null : c.getConfirmedAt())
-                    .confirmedBy(c == null ? null : c.getConfirmedBy())
+                    .confirmedAt(c == null || c.getConfirmedAt() == null ? null : c.getConfirmedAt().toString())
+                    .confirmedBy(c == null || c.getConfirmedBy() == null ? null : String.valueOf(c.getConfirmedBy()))
                     .build());
         }
         return dto;
@@ -130,7 +131,7 @@ public class AttendanceDiscrepancyServiceImpl implements AttendanceDiscrepancySe
         Map<Long, Engineer> engineers = engineerMapper.selectBatchIds(engineerIds).stream()
                 .collect(Collectors.toMap(Engineer::getId, e -> e));
         Map<Long, Integer> contractMinutesByEngineer = contractMinutesByEngineer(target, engineerIds);
-        Map<String, ConfirmedEntry> confirmed = readConfirmed();
+        Map<String, AttendanceDiscrepancyConfirmation> confirmed = readConfirmed(engineerIds, target);
 
         AttendanceDiscrepancyDto dto = AttendanceDiscrepancyDto.empty(month, threshold);
         for (AttendanceMonth m : months) {
@@ -177,16 +178,45 @@ public class AttendanceDiscrepancyServiceImpl implements AttendanceDiscrepancySe
         }
         assertScope(monthRow, target);
 
-        Map<String, ConfirmedEntry> confirmed = readConfirmed();
-        Long userId = SecurityUtils.currentUserId();
-        confirmed.put(key(engineerId, target), ConfirmedEntry.builder()
+        // #1689: 1件1行で保存する。別要員・別月の同時保存は行が違うため互いを消さない。
+        // tenantは要員の所有tenant（legacyのNULL行は呼出元のtenant文脈）。
+        Engineer engineer = engineerMapper.selectById(engineerId);
+        String tenantId = engineer != null && engineer.getTenantId() != null && !engineer.getTenantId().isBlank()
+                ? engineer.getTenantId()
+                : com.ses.service.accounting.AccountingTenantContextHolder.requireTenantContext();
+        LocalDateTime now = LocalDateTime.now();
+        AttendanceDiscrepancyConfirmation confirmation = AttendanceDiscrepancyConfirmation.builder()
+                .tenantId(tenantId)
                 .engineerId(engineerId)
                 .workMonth(target.toString())
                 .reason(reason.trim())
-                .confirmedAt(LocalDateTime.now().toString())
-                .confirmedBy(userId == null ? null : String.valueOf(userId))
-                .build());
-        writeConfirmed(confirmed);
+                .confirmedBy(SecurityUtils.currentUserId())
+                .confirmedAt(now)
+                .createdAt(now)
+                .updatedAt(now)
+                .build();
+        if (updateConfirmation(confirmation) == 0) {
+            try {
+                confirmationMapper.insert(confirmation);
+            } catch (org.springframework.dao.DuplicateKeyException e) {
+                // 同じ要員・月を同時に初回保存した競合。先行行がcommit済みなので更新で上書きする
+                // （再確認と同じ意味。別要員の行には触れない）。
+                if (updateConfirmation(confirmation) == 0) {
+                    throw BusinessException.of(500, "error.attendance.discrepancy.saveFailed");
+                }
+            }
+        }
+    }
+
+    private int updateConfirmation(AttendanceDiscrepancyConfirmation c) {
+        return confirmationMapper.update(null, new LambdaUpdateWrapper<AttendanceDiscrepancyConfirmation>()
+                .eq(AttendanceDiscrepancyConfirmation::getTenantId, c.getTenantId())
+                .eq(AttendanceDiscrepancyConfirmation::getEngineerId, c.getEngineerId())
+                .eq(AttendanceDiscrepancyConfirmation::getWorkMonth, c.getWorkMonth())
+                .set(AttendanceDiscrepancyConfirmation::getReason, c.getReason())
+                .set(AttendanceDiscrepancyConfirmation::getConfirmedBy, c.getConfirmedBy())
+                .set(AttendanceDiscrepancyConfirmation::getConfirmedAt, c.getConfirmedAt())
+                .set(AttendanceDiscrepancyConfirmation::getUpdatedAt, c.getUpdatedAt()));
     }
 
     private void assertScope(AttendanceMonth monthRow, YearMonth target) {
@@ -280,41 +310,19 @@ public class AttendanceDiscrepancyServiceImpl implements AttendanceDiscrepancySe
         }
     }
 
-    private Map<String, ConfirmedEntry> readConfirmed() {
-        SystemConfig config = systemConfigMapper.selectById(CONFIG_CONFIRMED);
-        if (config == null || config.getConfigValue() == null || config.getConfigValue().isBlank()) {
-            return new HashMap<>();
+    /** 対象要員・月の確認記録を専用表から読む（#1689）。要員IDは全tenantで一意なためtenantで絞らない。 */
+    private Map<String, AttendanceDiscrepancyConfirmation> readConfirmed(Set<Long> engineerIds, YearMonth target) {
+        if (engineerIds.isEmpty()) {
+            return Map.of();
         }
-        try {
-            List<ConfirmedEntry> entries = objectMapper.readValue(config.getConfigValue(),
-                    new TypeReference<List<ConfirmedEntry>>() {});
-            Map<String, ConfirmedEntry> result = new HashMap<>();
-            if (entries != null) {
-                for (ConfirmedEntry e : entries) {
-                    result.put(key(e.getEngineerId(), YearMonth.parse(e.getWorkMonth())), e);
-                }
-            }
-            return result;
-        } catch (Exception e) {
-            log.warn("attendance.discrepancy.confirmedが読み取れないため空で扱います");
-            return new HashMap<>();
+        Map<String, AttendanceDiscrepancyConfirmation> result = new HashMap<>();
+        for (AttendanceDiscrepancyConfirmation c : confirmationMapper.selectList(
+                new LambdaQueryWrapper<AttendanceDiscrepancyConfirmation>()
+                        .in(AttendanceDiscrepancyConfirmation::getEngineerId, engineerIds)
+                        .eq(AttendanceDiscrepancyConfirmation::getWorkMonth, target.toString()))) {
+            result.put(key(c.getEngineerId(), target), c);
         }
-    }
-
-    private void writeConfirmed(Map<String, ConfirmedEntry> confirmed) {
-        try {
-            SystemConfig config = systemConfigMapper.selectById(CONFIG_CONFIRMED);
-            String json = objectMapper.writeValueAsString(new ArrayList<>(confirmed.values()));
-            if (config == null) {
-                systemConfigMapper.insert(new SystemConfig(CONFIG_CONFIRMED, json,
-                        "客先工数差異の確認理由（システム管理）"));
-            } else {
-                config.setConfigValue(json);
-                systemConfigMapper.updateById(config);
-            }
-        } catch (Exception e) {
-            throw BusinessException.of(500, "error.attendance.discrepancy.saveFailed");
-        }
+        return result;
     }
 
     private String key(Long engineerId, YearMonth target) {
@@ -333,15 +341,4 @@ public class AttendanceDiscrepancyServiceImpl implements AttendanceDiscrepancySe
         return v == null ? 0 : v;
     }
 
-    @lombok.Data
-    @lombok.Builder
-    @lombok.NoArgsConstructor
-    @lombok.AllArgsConstructor
-    public static class ConfirmedEntry {
-        private Long engineerId;
-        private String workMonth;
-        private String reason;
-        private String confirmedAt;
-        private String confirmedBy;
-    }
 }

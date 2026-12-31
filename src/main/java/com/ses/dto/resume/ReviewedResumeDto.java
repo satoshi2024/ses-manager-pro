@@ -28,6 +28,9 @@ public class ReviewedResumeDto {
     /** レビューメモ */
     private String reviewNote;
 
+    /** レビュー画面を開いた時の取込ジョブ version（#1694）。古い画面からの保存・確定は 409。 */
+    private Integer version;
+
     @Data
     public static class EngineerPart {
         private String fullName;

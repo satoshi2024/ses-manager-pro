@@ -2,6 +2,7 @@ package com.ses.entity;
 
 import com.baomidou.mybatisplus.annotation.TableField;
 import com.baomidou.mybatisplus.annotation.TableName;
+import com.baomidou.mybatisplus.annotation.Version;
 import com.ses.common.base.BaseEntity;
 import lombok.*;
 import jakarta.validation.constraints.NotBlank;
@@ -44,4 +45,8 @@ public class SkillTag extends BaseEntity {
     @NotBlank(message = "カテゴリは必須です")
     @Size(max = 50, message = "カテゴリは50文字以内で入力してください")
     private String category;
+
+    /** 楽観ロック（#1696）。編集画面が開いた時の版を送り、古ければ409にする。 */
+    @Version
+    private Integer version;
 }

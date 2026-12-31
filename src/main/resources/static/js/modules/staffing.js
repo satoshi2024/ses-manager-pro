@@ -335,6 +335,7 @@ window.SES_staffing = (function () {
                 skillsJson: col.position.skillsJson || '',
                 unitPriceMin: col.position.unitPriceMin != null ? col.position.unitPriceMin : '',
                 unitPriceMax: col.position.unitPriceMax != null ? col.position.unitPriceMax : '',
+                version: col.position.version,
                 allocations: col.allocations || []
             };
         });
@@ -550,10 +551,12 @@ window.SES_staffing = (function () {
     // ---------------- ポジションモーダル（案件詳細） ----------------
 
     let modalPositionId = null;
+    let modalPositionVersion = null; // 編集画面を開いた時の版（#1696）
 
     function openPositionModal(positionId) {
         modalPositionId = positionId || null;
         const column = positionId ? boardColumns.find(function (c) { return c.positionId === positionId; }) : null;
+        modalPositionVersion = column ? column.version : null;
         $('#sp-id').val(positionId || '');
         $('#sp-positionNo').val(column ? column.positionNo : '');
         $('#sp-roleName').val(column ? column.roleName : '');
@@ -607,6 +610,8 @@ window.SES_staffing = (function () {
             unitPriceMax: $('#sp-unitPriceMax').val() ? Number($('#sp-unitPriceMax').val()) : null,
             priority: null
         };
+        // 編集時は開いた時の版を送る（statusは送らない。古ければ409で入力は残る。#1696）。
+        if (payload.id) payload.version = modalPositionVersion;
         const method = payload.id ? 'PUT' : 'POST';
         const url = payload.id
             ? '/api/projects/' + boardProjectId + '/positions/' + payload.id

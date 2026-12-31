@@ -121,6 +121,8 @@ $(function () {
         lostWipeConfirmedAt: 'remoteWipeConfirmedAt' };
     // 読み込んだ値。入力欄は分までしか持たないため、触っていない日時は秒を落とさず元の値を送り返す。
     let lostIncident = null;
+    // 資産編集開始時に取得した版（#1693）。
+    let editingAssetVersion = null;
 
     function toInputDateTime(value) {
         return value ? String(value).replace(' ', 'T').substring(0, 16) : '';
@@ -164,6 +166,8 @@ $(function () {
         // 関連文書は送らない（送らなければサーバーは今の関連を変えない）。
         const payload = {
             replaceAll: true,
+            // 編集開始時に取得した版（#1693）。他の人が先に保存していたら409になる。
+            version: lostIncident ? lostIncident.version : null,
             incidentDetails: $('#lostDetails').val().trim(),
             remoteWipeStatus: $('#lostWipeStatus').val(),
             policeReportNumber: $('#lostPoliceNumber').val().trim(),
@@ -252,6 +256,7 @@ $(function () {
     // 新規登録モーダル
     $('#btnOpenCreateModal').on('click', function () {
         $('#assetForm')[0].reset();
+        editingAssetVersion = null;
         $('#assetId').val('');
         $('#inputAssetTag').prop('readonly', false);
         $('#assetModalTitle').text(SES.i18n.t('asset.new', '資産新規登録'));
@@ -273,6 +278,8 @@ $(function () {
             leaseExpiry: $('#inputLeaseExpiry').val() || null,
             note: $('#inputNote').val().trim()
         };
+        // 編集時のみ開始時の版を送る（#1693。新規登録では送らない）。
+        if (id) payload.version = editingAssetVersion;
 
         const isEdit = !!id;
         const url = isEdit ? `/api/assets/${id}` : '/api/assets';
@@ -532,6 +539,7 @@ $(function () {
                 success: function (res) {
                     if (res.code === 200) {
                         const a = res.data;
+                        editingAssetVersion = a.version != null ? a.version : null;
                         $('#assetId').val(a.id);
                         $('#inputAssetTag').val(a.assetTag).prop('readonly', true);
                         $('#inputAssetName').val(a.assetName);

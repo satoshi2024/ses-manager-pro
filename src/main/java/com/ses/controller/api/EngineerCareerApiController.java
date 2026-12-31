@@ -38,27 +38,34 @@ public class EngineerCareerApiController {
     @PostMapping
     public ApiResult<Boolean> save(@PathVariable Long engineerId, @Valid @RequestBody EngineerCareer career) {
         dataScopeService.assertAllowedEngineer(engineerId);
-        // 無い要員への登録はFK違反（500）ではなく404で断る（#1191）。
+        // 無い要員への登録はFK違反（500）ではなく404で断る（#1191。保存側でもロック時に再確認する）。
         if (engineerService.getById(engineerId) == null) {
             throw BusinessException.of(404, "error.engineer.notFound");
         }
         validatePeriod(career);
         normalizePhases(career);
         com.ses.common.util.EntityProtectUtil.protectForCreate(career);
-        career.setEngineerId(engineerId);
-        return ApiResult.success(engineerCareerService.save(career));
+        career.setVersion(null);
+        // 要員行ロックの中で保存し、変更申請の承認と直列化する（#1692）。
+        return ApiResult.success(engineerCareerService.saveForEngineer(engineerId, career));
     }
 
     @PutMapping("/{id}")
     public ApiResult<Boolean> update(@PathVariable Long engineerId, @PathVariable Long id, @Valid @RequestBody EngineerCareer career) {
         dataScopeService.assertAllowedEngineer(engineerId);
         // 更新対象が本当にこの要員に属する経歴かを確認する（他要員のIDを指定した書き換えを防止）
-        findOwnedOrThrow(engineerId, id);
+        EngineerCareer current = findOwnedOrThrow(engineerId, id);
+        // #1696: 編集画面を開いた時の版が必須。未送信は400、古い版は409。
+        if (career.getVersion() == null || career.getVersion() < 0) {
+            throw BusinessException.of(400, "error.common.versionRequired");
+        }
+        if (!career.getVersion().equals(current.getVersion())) {
+            throw BusinessException.of(409, "error.common.optimisticLock");
+        }
         validatePeriod(career);
         normalizePhases(career);
-        career.setId(id);
-        career.setEngineerId(engineerId);
-        boolean success = engineerCareerService.updateById(career);
+        // 所有確認と更新は要員行ロックの中で行う（#1692。他要員のID指定の書き換え防止も含む）。
+        boolean success = engineerCareerService.updateForEngineer(engineerId, id, career);
         if (!success) throw com.ses.common.exception.BusinessException.of(404, "error.scope.notFound");
         return ApiResult.success(true);
     }
@@ -66,9 +73,8 @@ public class EngineerCareerApiController {
     @DeleteMapping("/{id}")
     public ApiResult<Boolean> delete(@PathVariable Long engineerId, @PathVariable Long id) {
         dataScopeService.assertAllowedEngineer(engineerId);
-        // 削除対象が本当にこの要員に属する経歴かを確認する（他要員の経歴を削除できてしまう不備を防止）
-        findOwnedOrThrow(engineerId, id);
-        boolean success = engineerCareerService.removeById(id);
+        // 所有確認と削除は要員行ロックの中で行う（#1692）。
+        boolean success = engineerCareerService.removeForEngineer(engineerId, id);
         if (!success) throw com.ses.common.exception.BusinessException.of(404, "error.scope.notFound");
         return ApiResult.success(true);
     }

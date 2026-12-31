@@ -301,6 +301,8 @@ public class QuotationServiceImpl extends ServiceImpl<QuotationMapper, Quotation
         validate(q);
         // 全登録経路を下書き開始に固定する（内部経路からの受注等の状態注入を防ぐ / R3R-26）。
         q.setStatus("下書き");
+        // 版はDB既定から始める（作成payloadのversion注入を受け付けない / #1691）。
+        q.setVersion(null);
         // 発行日・宛名snapshotは提出済遷移／PDF生成で固定する項目。作成時の注入は受け付けない（#825）。
         q.setIssuedDate(null);
         q.setCustomerContactSnapshotJson(null);
@@ -365,6 +367,15 @@ public class QuotationServiceImpl extends ServiceImpl<QuotationMapper, Quotation
             throw BusinessException.of(400, "error.quotation.terminalUpdate");
         }
         assertNotApprovalPending(q.getId());
+        // #1691: 編集開始時の版を必須とし、行ロックの中で現在の版と照合する。
+        // 明細は物理削除→再作成のため、古い画面の保存をここで止めないと
+        // 先に保存した人の明細と見出しが黙って消える。
+        if (q.getVersion() == null) {
+            throw BusinessException.of(400, "error.common.optimisticLock");
+        }
+        if (!java.util.Objects.equals(q.getVersion(), current.getVersion())) {
+            throw BusinessException.of(409, "error.common.optimisticLock");
+        }
         // 未送信の任意項目は既存値を保持する（明示的に空にした項目だけ NULL 保存）。
         java.util.Set<String> present = q.getPresentAlwaysFields();
         if (q.getProjectId() == null && !present.contains("projectId")) q.setProjectId(current.getProjectId());
@@ -411,11 +422,14 @@ public class QuotationServiceImpl extends ServiceImpl<QuotationMapper, Quotation
         // 発行日・宛名snapshotは固定後に編集しない（#825）。既存値をそのまま書き戻す。
         q.setIssuedDate(current.getIssuedDate());
         q.setCustomerContactSnapshotJson(current.getCustomerContactSnapshotJson());
-        // 行ロックで読んだversionを渡し、楽観ロックでversionを進める（#325）。
+        // 照合済みの版（=行ロックで読んだ現在の版）で楽観ロックを進める（#325/#1691）。
         // version未設定のまま更新すると承認engineの対象version再検証が
         // 編集を検知できず、申請時snapshotと食い違う値のまま承認が通ってしまう。
         q.setVersion(current.getVersion());
-        this.updateById(q);
+        if (!this.updateById(q)) {
+            // 明細に触る前に止める（見出しだけ旧・明細だけ新の混在を作らない）。
+            throw BusinessException.of(409, "error.common.optimisticLock");
+        }
         // 明細は物理削除→再作成で差し替える（#825。未送信時は親項目から再生成した1行）。
         replaceLines(q);
     }

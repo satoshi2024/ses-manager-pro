@@ -447,7 +447,6 @@ public class OneOnOneRequestServiceImpl implements OneOnOneRequestService {
     @Override
     @Transactional(rollbackFor = Exception.class)
     public OneOnOneDto savePrivateNote(Long id, String note) {
-        OneOnOneRequest request = require(id);
         if (!canAccessPrivateNote()) {
             throw BusinessException.of(403, "error.accessDenied");
         }
@@ -457,46 +456,45 @@ public class OneOnOneRequestServiceImpl implements OneOnOneRequestService {
         if (note.length() > MAX_NOTE_LENGTH) {
             throw BusinessException.of(400, "error.oneOnOne.noteTooLong");
         }
-        // confidential相談は文書台帳(PRIVATE_NOTE)へ保存し、通常DTOへはprivate_note_refのみを渡す（design §6.2）。
-        String businessKey = "ONE_ON_ONE_PRIVATE:" + id;
-        Long documentId = request.getPrivateNoteRef() == null
-                ? null : Long.valueOf(request.getPrivateNoteRef());
-        if (documentId == null) {
-            com.ses.entity.Document document = documentService.registerGenerated(
-                    com.ses.dto.document.DocumentRegisterRequest.builder()
-                            .documentType("PRIVATE_NOTE")
-                            .title("1on1相談メモ #" + id)
-                            .sourceType("GENERATED")
-                            .direction("INTERNAL")
-                            .counterpartyType("INTERNAL")
-                            .transactionDate(LocalDate.now(clock))
-                            .businessKey(businessKey)
-                            .versionDiscriminator("v1")
-                            .originalName("private-note-" + id + ".txt")
-                            .contentType("text/plain;charset=UTF-8")
-                            .build(),
-                    new java.io.ByteArrayInputStream(note.getBytes(java.nio.charset.StandardCharsets.UTF_8)));
-            documentId = document.getId();
-        } else {
-            documentService.addVersion(documentId,
-                    com.ses.dto.document.DocumentRegisterRequest.builder()
-                            .documentType("PRIVATE_NOTE")
-                            .title("1on1相談メモ #" + id)
-                            .sourceType("GENERATED")
-                            .direction("INTERNAL")
-                            .counterpartyType("INTERNAL")
-                            .transactionDate(LocalDate.now(clock))
-                            .businessKey(businessKey)
-                            .versionDiscriminator("v" + (clock.millis() % 1_000_000))
-                            .originalName("private-note-" + id + ".txt")
-                            .contentType("text/plain;charset=UTF-8")
-                            .changeReason("1on1相談メモ更新")
-                            .build(),
-                    new java.io.ByteArrayInputStream(note.getBytes(java.nio.charset.StandardCharsets.UTF_8)));
+        // #1695: 最初の保存が重なると、固定のversionDiscriminator（v1）の冪等登録が
+        // 後の人の違う文を捨てていた。1on1行をFOR UPDATEで取り、初回登録か版追加かの
+        // 判断からprivate_note_refの更新までを直列化する。文書登録はNOT_SUPPORTEDの
+        // 別transactionで動きt_one_on_one_requestには触れないため、このlockと
+        // 待ち合わせ（deadlock）にはならない。後の人はlock待ちの後、確定した
+        // private_note_refを見て版として追加する。
+        OneOnOneRequest request = id == null ? null : oneOnOneMapper.selectByIdForUpdate(id);
+        if (request == null) {
+            throw BusinessException.of(404, "error.oneOnOne.notFound");
         }
+        // confidential相談は文書台帳(PRIVATE_NOTE)へ保存し、通常DTOへはprivate_note_refのみを渡す（design §6.2）。
+        // 内容の指紋（SHA-256）を版の識別に使うregisterGeneratedRevisionなら、
+        // 同じ文の再送では版が増えず、違う文は初回でも2件目以降でも版として残る。
+        byte[] content = note.getBytes(java.nio.charset.StandardCharsets.UTF_8);
+        String fingerprint;
+        try {
+            fingerprint = java.util.HexFormat.of().formatHex(
+                    java.security.MessageDigest.getInstance("SHA-256").digest(content));
+        } catch (java.security.NoSuchAlgorithmException e) {
+            throw new IllegalStateException(e);
+        }
+        com.ses.entity.Document document = documentService.registerGeneratedRevision(
+                com.ses.dto.document.DocumentRegisterRequest.builder()
+                        .documentType("PRIVATE_NOTE")
+                        .title("1on1相談メモ #" + id)
+                        .sourceType("GENERATED")
+                        .direction("INTERNAL")
+                        .counterpartyType("INTERNAL")
+                        .transactionDate(LocalDate.now(clock))
+                        .businessKey("ONE_ON_ONE_PRIVATE:" + id)
+                        .originalName("private-note-" + id + ".txt")
+                        .contentType("text/plain;charset=UTF-8")
+                        .changeReason("1on1相談メモ更新")
+                        .build(),
+                fingerprint,
+                new java.io.ByteArrayInputStream(content));
         oneOnOneMapper.update(null, new UpdateWrapper<OneOnOneRequest>()
                 .eq("id", id)
-                .set("private_note_ref", String.valueOf(documentId))
+                .set("private_note_ref", String.valueOf(document.getId()))
                 .set("updated_at", LocalDateTime.now(clock)));
         return toDto(require(id), true, true);
     }

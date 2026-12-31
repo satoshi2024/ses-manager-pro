@@ -1,5 +1,6 @@
 let templateModal = null;
 let currentTemplates = [];
+let editingTemplateVersion = null; // 編集画面を開いた時の版（#1696）
 
 $(document).ready(function() {
     templateModal = new bootstrap.Modal(document.getElementById('templateModal'));
@@ -73,6 +74,7 @@ function renderTemplates(list) {
 function showTemplateModal() {
     $('#template-form')[0].reset();
     $('#template-id').val('');
+    editingTemplateVersion = null;
     $('#modal-title').text(SES.i18n.t('emailTemplate.modal.title.new', '新規テンプレート作成'));
     updateVariableHint();
     templateModal.show();
@@ -84,6 +86,7 @@ function editTemplate(id) {
     const data = currentTemplates.find(t => t.id === id);
     if (!data) return;
     $('#template-id').val(data.id);
+    editingTemplateVersion = data.version;
     $('#template-name').val(data.templateName);
     $('#template-type').val(data.templateType);
     $('#subject-template').val(data.subjectTemplate);
@@ -111,6 +114,7 @@ function saveTemplate() {
     
     if (!isNew) {
         data.id = id;
+        data.version = editingTemplateVersion;
     }
 
     $.ajax({

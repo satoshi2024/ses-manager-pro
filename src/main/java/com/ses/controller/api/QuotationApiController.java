@@ -188,6 +188,7 @@ public class QuotationApiController {
         quotation.setShowAgeGender(request.getShowAgeGender());
         quotation.setShowPeriodTotal(request.getShowPeriodTotal());
         quotation.setSalesUserId(request.getSalesUserId());
+        quotation.setVersion(request.getVersion());
         if (request.getLines() != null) {
             java.util.List<com.ses.entity.QuotationLine> lines = new java.util.ArrayList<>();
             for (com.ses.dto.quotation.QuotationSaveRequest.Line req : request.getLines()) {

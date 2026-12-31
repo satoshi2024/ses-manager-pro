@@ -250,6 +250,7 @@ public class PortalBpServiceImpl implements PortalBpService {
                 .set("experience_years", existing.getExperienceYears())
                 .set("remarks", existing.getRemarks())
                 .set("status", existing.getStatus())
+                .setSql("version = version + 1")
                 .set("updated_at", LocalDateTime.now(clock)));
         if (updated == 0) {
             throw BusinessException.of(409, "error.portal.bp.availabilityReviewed");
@@ -278,7 +279,8 @@ public class PortalBpServiceImpl implements PortalBpService {
                 .eq("bp_company_id", bpCompanyId)
                 .eq("tenant_id", tenantId())
                 .eq("status", AVAILABILITY_ACTIVE)
-                .set("status", AVAILABILITY_EXPIRED));
+                .set("status", AVAILABILITY_EXPIRED)
+                .setSql("version = version + 1"));
         if (updated == 0) {
             throw BusinessException.of(404, "error.scope.notFound");
         }

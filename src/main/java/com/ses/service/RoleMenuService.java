@@ -33,4 +33,10 @@ public interface RoleMenuService extends IService<RoleMenu> {
      * @param menuIds 許可するメニューID一覧
      */
     void replaceMenus(String role, List<Long> menuIds);
+
+    /**
+     * 画面からの置換。{@code expectedMenuIds} は画面を開いた時の許可一覧で必須（#1696）。
+     * 未送信（null）は400、lock後に読んだ現在の一覧と違えば409で何も書かない。
+     */
+    void replaceMenus(String role, List<Long> menuIds, java.util.Collection<Long> expectedMenuIds);
 }

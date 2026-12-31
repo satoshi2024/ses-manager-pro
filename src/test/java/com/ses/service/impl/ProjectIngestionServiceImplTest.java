@@ -88,6 +88,7 @@ public class ProjectIngestionServiceImplTest {
         when(customerMapper.selectByIdForTenant(10L, "default")).thenReturn(customer);
 
         ReviewedProjectDto dto = new ReviewedProjectDto();
+        dto.setVersion(0);
         ReviewedProjectDto.ProjectPart projectPart = new ReviewedProjectDto.ProjectPart();
         projectPart.setCustomerId(10L);
         projectPart.setName("Test Project");
@@ -133,8 +134,10 @@ public class ProjectIngestionServiceImplTest {
         }).when(projectService).save(any(com.ses.entity.Project.class));
 
         ReviewedProjectDto dto = new ReviewedProjectDto();
+        dto.setVersion(0);
         ReviewedProjectDto.ProjectPart projectPart = new ReviewedProjectDto.ProjectPart();
         projectPart.setCustomerId(10L);
+        dto.setVersion(3);
         projectPart.setName("手入力案件");
         dto.setProject(projectPart);
 
@@ -155,6 +158,7 @@ public class ProjectIngestionServiceImplTest {
         when(projectIngestionMapper.selectByIdForUpdateForTenant(jobId, "default")).thenReturn(job);
 
         ReviewedProjectDto dto = new ReviewedProjectDto();
+        dto.setVersion(0);
         ReviewedProjectDto.ProjectPart projectPart = new ReviewedProjectDto.ProjectPart();
         projectPart.setCustomerId(10L);
         projectPart.setName("Test Project");
@@ -183,6 +187,7 @@ public class ProjectIngestionServiceImplTest {
         when(customerMapper.selectByIdForTenant(10L, "default")).thenReturn(customer);
 
         ReviewedProjectDto dto = new ReviewedProjectDto();
+        dto.setVersion(0);
         ReviewedProjectDto.ProjectPart projectPart = new ReviewedProjectDto.ProjectPart();
         projectPart.setCustomerId(10L);
         projectPart.setName("Test Project");
@@ -351,6 +356,7 @@ public class ProjectIngestionServiceImplTest {
         }).when(projectService).save(any(com.ses.entity.Project.class));
 
         ReviewedProjectDto dto = new ReviewedProjectDto();
+        dto.setVersion(0);
         ReviewedProjectDto.ProjectPart projectPart = new ReviewedProjectDto.ProjectPart();
         projectPart.setCustomerId(10L);
         projectPart.setName("Test Project");
@@ -376,6 +382,7 @@ public class ProjectIngestionServiceImplTest {
         when(projectIngestionMapper.selectByIdForUpdateForTenant(1L, "default")).thenReturn(job);
 
         ReviewedProjectDto dto = new ReviewedProjectDto();
+        dto.setVersion(0);
         ReviewedProjectDto.ProjectPart projectPart = new ReviewedProjectDto.ProjectPart();
         projectPart.setName("Test Project");
         dto.setProject(projectPart);
@@ -395,6 +402,7 @@ public class ProjectIngestionServiceImplTest {
         job.setVersion(0);
         when(projectIngestionMapper.selectByIdForUpdateForTenant(1L, "default")).thenReturn(job);
         ReviewedProjectDto dto = new ReviewedProjectDto();
+        dto.setVersion(0);
         ReviewedProjectDto.ProjectPart projectPart = new ReviewedProjectDto.ProjectPart();
         projectPart.setName("Test Project");
         projectPart.setCustomerId(10L);
@@ -530,5 +538,59 @@ public class ProjectIngestionServiceImplTest {
 
         assertEquals(100L, service.confirm(1L, dto));
         verify(projectSkillService, never()).replaceSkills(eq(100L), any(com.ses.dto.skill.SkillReplaceRequest.class));
+    }
+
+    // #1694: 古い画面（開いた時の version）からの一時保存は、直前に読んだ
+    // サーバの版ではなく画面の版で CAS して 409 になる。
+    @Test
+    void saveReview_古いversionは409になる() throws Exception {
+        ProjectIngestion job = new ProjectIngestion();
+        job.setId(1L);
+        job.setLegalEntityId(1L);
+        job.setTenantId("default");
+        job.setStatus("要確認");
+        job.setVersion(1);
+        when(projectIngestionMapper.selectByIdForTenant(1L, "default")).thenReturn(job);
+        when(objectMapper.writeValueAsString(any())).thenReturn("{}");
+        when(projectIngestionMapper.saveReviewForTenant(eq(1L), eq("default"), any(), any(), eq(0)))
+                .thenReturn(0);
+
+        ReviewedProjectDto dto = new ReviewedProjectDto();
+        dto.setVersion(0);
+
+        BusinessException ex = assertThrows(BusinessException.class, () -> service.saveReview(1L, dto));
+        assertEquals(409, ex.getCode());
+        assertEquals("error.common.optimisticLock", ex.getMessageKey());
+        verify(projectIngestionMapper).saveReviewForTenant(eq(1L), eq("default"), any(), any(), eq(0));
+    }
+
+    @Test
+    void saveReview_version無しは409になる() {
+        ProjectIngestion job = new ProjectIngestion();
+        job.setId(1L);
+        job.setLegalEntityId(1L);
+        job.setTenantId("default");
+        job.setStatus("要確認");
+        job.setVersion(0);
+        when(projectIngestionMapper.selectByIdForTenant(1L, "default")).thenReturn(job);
+
+        ReviewedProjectDto dto = new ReviewedProjectDto();
+        dto.setVersion(null);
+
+        BusinessException ex = assertThrows(BusinessException.class, () -> service.saveReview(1L, dto));
+        assertEquals(409, ex.getCode());
+        verify(projectIngestionMapper, never()).saveReviewForTenant(any(), any(), any(), any(), any());
+    }
+
+    // #1694: 古い画面からの確定で先の人の一時保存を消さない。
+    @Test
+    void confirm_古いversionは409で案件を作らない() {
+        ReviewedProjectDto dto = reviewInReviewState(p -> { });
+        dto.setVersion(9);
+
+        BusinessException ex = assertThrows(BusinessException.class, () -> service.confirm(1L, dto));
+        assertEquals(409, ex.getCode());
+        assertEquals("error.common.optimisticLock", ex.getMessageKey());
+        verify(projectService, never()).save(any(com.ses.entity.Project.class));
     }
 }

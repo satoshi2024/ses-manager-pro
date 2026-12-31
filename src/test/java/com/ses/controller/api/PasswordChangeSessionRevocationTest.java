@@ -122,7 +122,10 @@ class PasswordChangeSessionRevocationTest {
                 "pwrev-op-" + suffix);
         mockMvc.perform(put("/api/users/{id}", operatorId).session(operatorSession).with(authentication(operator))
                         .with(csrf()).contentType(MediaType.APPLICATION_JSON)
-                        .content("{\"username\":\"pwrev-op-" + suffix + "\",\"password\":\"" + NEW_PASSWORD + "\"}"))
+                        .content("{\"username\":\"pwrev-op-" + suffix + "\",\"version\":"
+                                + jdbc.queryForObject("SELECT version FROM sys_user WHERE id = ?",
+                                        Integer.class, operatorId)
+                                + ",\"password\":\"" + NEW_PASSWORD + "\"}"))
                 .andExpect(status().isOk());
 
         assertThat(revokeReasons(operatorId)).containsExactly("PASSWORD_SET_BY_ADMINISTRATOR");
@@ -150,8 +153,11 @@ class PasswordChangeSessionRevocationTest {
     }
 
     private void adminUpdate(String body) throws Exception {
+        String withVersion = body.replace("}", ",\"version\":"
+                + jdbc.queryForObject("SELECT version FROM sys_user WHERE id = ?", Integer.class, targetId)
+                + "}");
         mockMvc.perform(put("/api/users/{id}", targetId).session(operatorSession).with(authentication(operator))
-                        .with(csrf()).contentType(MediaType.APPLICATION_JSON).content(body))
+                        .with(csrf()).contentType(MediaType.APPLICATION_JSON).content(withVersion))
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.code").value(200));
     }

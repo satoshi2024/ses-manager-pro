@@ -435,12 +435,20 @@ public class ExternalAccountServiceImpl implements ExternalAccountService {
             if (system.getIsActive() == null) {
                 system.setIsActive(1);
             }
+            system.setVersion(null);
             externalAccountSystemMapper.insert(system);
             return system;
         }
         ExternalAccountSystem current = externalAccountSystemMapper.selectById(system.getId());
         if (current == null) {
             throw BusinessException.of(404, "error.externalAccount.systemNotFound");
+        }
+        // #1696: 開いた時の版が必須（有効・無効の切替も含む）。未送信は400、古い版は409。
+        if (system.getVersion() == null || system.getVersion() < 0) {
+            throw BusinessException.of(400, "error.common.versionRequired");
+        }
+        if (!system.getVersion().equals(current.getVersion())) {
+            throw BusinessException.of(409, "error.common.optimisticLock");
         }
         // 無効化・再有効化を含む部分更新。未送信項目は現値を保持する。
         if (StringUtils.hasText(system.getSystemName())) {
@@ -455,7 +463,9 @@ public class ExternalAccountServiceImpl implements ExternalAccountService {
         if (system.getIsActive() != null) {
             current.setIsActive(system.getIsActive());
         }
-        externalAccountSystemMapper.updateById(current);
+        if (externalAccountSystemMapper.updateById(current) == 0) {
+            throw BusinessException.of(409, "error.common.optimisticLock");
+        }
         return current;
     }
 

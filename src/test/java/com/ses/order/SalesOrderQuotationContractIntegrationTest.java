@@ -117,6 +117,7 @@ class SalesOrderQuotationContractIntegrationTest {
         SalesOrderSaveRequest req = new SalesOrderSaveRequest();
         req.setLegalEntityId(legalEntityId);
         req.setCustomerId(customerId);
+        req.setVersion(0);
         req.setOrderDate(LocalDate.now());
         SalesOrderSaveRequest.Line line = new SalesOrderSaveRequest.Line();
         line.setEngineerId(engineerId);
@@ -146,6 +147,7 @@ class SalesOrderQuotationContractIntegrationTest {
         SalesOrderSaveRequest req = new SalesOrderSaveRequest();
         req.setLegalEntityId(legalEntityId);
         req.setCustomerId(customerId);
+        req.setVersion(0);
         req.setOrderDate(LocalDate.now());
         SalesOrderSaveRequest.Line l1 = new SalesOrderSaveRequest.Line();
         l1.setEngineerId(engineerId);
@@ -249,6 +251,7 @@ class SalesOrderQuotationContractIntegrationTest {
         SalesOrderSaveRequest req = new SalesOrderSaveRequest();
         req.setLegalEntityId(legalEntityId);
         req.setCustomerId(customerId);
+        req.setVersion(0);
         req.setOrderDate(LocalDate.now());
         req.setStartDate(LocalDate.now().plusDays(10));
         req.setEndDate(LocalDate.now().plusMonths(6));
@@ -328,6 +331,7 @@ class SalesOrderQuotationContractIntegrationTest {
         SalesOrderSaveRequest req = new SalesOrderSaveRequest();
         req.setLegalEntityId(legalEntityId);
         req.setCustomerId(customer);
+        req.setVersion(0);
         req.setQuotationId(quotationId);
         req.setOrderDate(LocalDate.now());
         SalesOrderSaveRequest.Line line = new SalesOrderSaveRequest.Line();
@@ -472,4 +476,127 @@ class SalesOrderQuotationContractIntegrationTest {
         assertEquals(0, new BigDecimal("1600000").compareTo(after.getTotalAmountSnapshot()),
                 "totalAmountSnapshotは税抜月額合計のまま");
     }
+
+    // ===== #1691 同時編集の版確認 =====
+
+    private Quotation draftQuotationWithLine() {
+        Quotation q = new Quotation();
+        q.setCustomerId(customerId);
+        q.setProjectId(projectId);
+        q.setTitle("同時編集見積");
+        q.setRemarks("初期備考");
+        com.ses.entity.QuotationLine line = new com.ses.entity.QuotationLine();
+        line.setEngineerId(engineerId);
+        line.setUnitPrice(new BigDecimal("600000"));
+        q.setLines(new java.util.ArrayList<>(List.of(line)));
+        quotationService.saveWithBusinessRules(q);
+        return quotationMapper.selectById(q.getId());
+    }
+
+    private Quotation quotationEdit(Long id, Integer version, String remarks, int lineCount) {
+        Quotation edit = new Quotation();
+        edit.setId(id);
+        edit.setCustomerId(customerId);
+        edit.setProjectId(projectId);
+        edit.setTitle("同時編集見積");
+        edit.setRemarks(remarks);
+        edit.setVersion(version);
+        java.util.List<com.ses.entity.QuotationLine> lines = new java.util.ArrayList<>();
+        for (int i = 0; i < lineCount; i++) {
+            com.ses.entity.QuotationLine line = new com.ses.entity.QuotationLine();
+            line.setEngineerId(i == 0 ? engineerId : engineerId2);
+            line.setUnitPrice(new BigDecimal("600000"));
+            lines.add(line);
+        }
+        edit.setLines(lines);
+        return edit;
+    }
+
+    @Test
+    @DisplayName("#1691 見積: 古い版・版なしの保存は409/400で明細と見出しが先の保存のまま残る")
+    void quotationStaleVersionRejected() {
+        Quotation created = draftQuotationWithLine();
+        Integer openedVersion = created.getVersion();
+
+        // Aが明細を1行足して保存する。
+        quotationService.updateWithBusinessRules(
+                quotationEdit(created.getId(), openedVersion, "Aの備考", 2));
+
+        // Bは開いたままの古い版で備考だけ変えて保存する。
+        BusinessException stale = assertThrows(BusinessException.class, () ->
+                quotationService.updateWithBusinessRules(
+                        quotationEdit(created.getId(), openedVersion, "Bの備考", 1)));
+        assertEquals(409, stale.getCode());
+        assertTrue(stale.getMessage().contains("error.common.optimisticLock"), stale.getMessage());
+
+        BusinessException missing = assertThrows(BusinessException.class, () ->
+                quotationService.updateWithBusinessRules(
+                        quotationEdit(created.getId(), null, "版なし", 1)));
+        assertEquals(400, missing.getCode());
+
+        Quotation after = quotationMapper.selectById(created.getId());
+        assertEquals("Aの備考", after.getRemarks());
+        assertEquals(2, quotationService.listLines(created.getId()).size());
+    }
+
+    @Test
+    @DisplayName("#1691 注文: 古い版・版なしの保存は409/400で明細と見出しが先の保存のまま残る")
+    void salesOrderStaleVersionRejected() {
+        SalesOrder order = orderService.createFromRequest(orderRequest(customerId, null));
+        Integer openedVersion = orderService.detail(order.getId()).getVersion();
+
+        SalesOrderSaveRequest a = orderRequest(customerId, null);
+        a.setVersion(openedVersion);
+        a.setCustomerPoNo("PO-A");
+        SalesOrderSaveRequest.Line aLine = new SalesOrderSaveRequest.Line();
+        aLine.setEngineerId(engineerId2);
+        aLine.setProjectId(projectId);
+        aLine.setUnitPrice(new BigDecimal("700000"));
+        a.setLines(List.of(a.getLines().get(0), aLine));
+        orderService.updateFromRequest(order.getId(), a);
+
+        SalesOrderSaveRequest b = orderRequest(customerId, null);
+        b.setVersion(openedVersion);
+        b.setCustomerPoNo("PO-B");
+        BusinessException stale = assertThrows(BusinessException.class,
+                () -> orderService.updateFromRequest(order.getId(), b));
+        assertEquals(409, stale.getCode());
+        assertTrue(stale.getMessage().contains("error.common.optimisticLock"), stale.getMessage());
+
+        SalesOrderSaveRequest noVersion = orderRequest(customerId, null);
+        noVersion.setVersion(null);
+        BusinessException missing = assertThrows(BusinessException.class,
+                () -> orderService.updateFromRequest(order.getId(), noVersion));
+        assertEquals(400, missing.getCode());
+
+        SalesOrderDetailDto after = orderService.detail(order.getId());
+        assertEquals("PO-A", after.getCustomerPoNo());
+        assertEquals(2, after.getLines().size());
+        assertEquals(engineerId2, after.getLines().get(1).getEngineerId());
+    }
+
+    @Test
+    @DisplayName("#1691 注文: 受注（受領確認）後の編集・削除は409で明細も注文も残る")
+    void salesOrderEditAndDeleteAfterReceivedRejected() {
+        SalesOrder order = orderService.createFromRequest(orderRequest(customerId, null));
+        Integer openedVersion = orderService.detail(order.getId()).getVersion();
+        orderService.changeStatus(order.getId(), "受領確認");
+
+        SalesOrderSaveRequest edit = orderRequest(customerId, null);
+        edit.setVersion(openedVersion);
+        edit.setCustomerPoNo("PO-受注後");
+        BusinessException editEx = assertThrows(BusinessException.class,
+                () -> orderService.updateFromRequest(order.getId(), edit));
+        assertEquals(409, editEx.getCode());
+
+        BusinessException deleteEx = assertThrows(BusinessException.class,
+                () -> orderService.deleteOrder(order.getId()));
+        assertEquals(409, deleteEx.getCode());
+
+        SalesOrderDetailDto after = orderService.detail(order.getId());
+        assertEquals("受領確認", after.getStatus());
+        assertEquals(1, after.getLines().size());
+        assertEquals(engineerId, after.getLines().get(0).getEngineerId());
+    }
+
 }

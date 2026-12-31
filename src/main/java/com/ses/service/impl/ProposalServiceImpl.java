@@ -248,7 +248,10 @@ public class ProposalServiceImpl extends ServiceImpl<ProposalMapper, Proposal> i
         if ("成約".equals(newStatus) || "見送り".equals(newStatus)) {
             proposal.setClosedAt(LocalDateTime.now());
         }
-        this.updateById(proposal);
+        // 状態変更も版CASで書く。並行編集で版が進んでいれば履歴だけ残さず409で全体を戻す（#1696）。
+        if (!this.updateById(proposal)) {
+            throw BusinessException.of(409, "error.common.optimisticLock");
+        }
 
         // 提案履歴の作成
         ProposalHistory history = new ProposalHistory();
@@ -367,8 +370,18 @@ public class ProposalServiceImpl extends ServiceImpl<ProposalMapper, Proposal> i
         com.ses.dto.file.StoredFile storedFile = fileStorageService.store(
                 data, originalName, com.ses.common.enums.FileKind.SKILL_SHEET);
 
-        proposal.setSkillSheetPath(storedFile.getStoredName());
-        updateById(proposal);
+        // #1687: 生成中に別の操作で変わった status・単価・メール文・備考等を、読取時点の
+        // 古い行全体で書き戻さない。書くのは skill_sheet_path（と更新日時）だけにする。
+        int updated = this.baseMapper.update(null,
+                new com.baomidou.mybatisplus.core.conditions.update.UpdateWrapper<Proposal>()
+                        .eq("id", proposalId)
+                        .eq("deleted_flag", 0)
+                        .set("skill_sheet_path", storedFile.getStoredName())
+                        .setSql("version = version + 1")
+                        .set("updated_at", LocalDateTime.now()));
+        if (updated != 1) {
+            throw BusinessException.of(409, "error.common.optimisticLock");
+        }
         return storedFile.getStoredName();
     }
 }

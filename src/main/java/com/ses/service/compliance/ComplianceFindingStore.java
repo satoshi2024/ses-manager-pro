@@ -1,6 +1,7 @@
 package com.ses.service.compliance;
 
 import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
+import com.baomidou.mybatisplus.core.conditions.update.LambdaUpdateWrapper;
 import com.ses.dto.compliance.ComplianceFinding;
 import com.ses.mapper.ComplianceFindingMapper;
 import org.springframework.stereotype.Component;
@@ -65,15 +66,39 @@ public class ComplianceFindingStore {
                 insert.setDueDate(candidate.getDueDate());
                 findingMapper.insert(insert);
                 opened++;
-            } else {
-                entity.setDueDate(candidate.getDueDate());
-                if (STATUS_RESOLVED.equals(entity.getStatus())) {
-                    entity.setStatus(STATUS_OPEN);
-                    entity.setDetectedAt(LocalDateTime.now());
-                    findingMapper.updateById(entity);
+            } else if (STATUS_RESOLVED.equals(entity.getStatus())) {
+                // 再検出でOPENへ戻すのは、まだRESOLVEDの行だけ（#1697）。全列の
+                // 書き戻しでは確認・例外承認の並行更新と重なると版違いで0件になり、
+                // 再オープンは保存されないのに opened と数える。0件は人の操作を
+                // 残して kept と数える。
+                LocalDateTime now = LocalDateTime.now();
+                int updated = findingMapper.update(null,
+                        new LambdaUpdateWrapper<com.ses.entity.ComplianceFinding>()
+                                .eq(com.ses.entity.ComplianceFinding::getId, entity.getId())
+                                .eq(com.ses.entity.ComplianceFinding::getStatus, STATUS_RESOLVED)
+                                .set(com.ses.entity.ComplianceFinding::getStatus, STATUS_OPEN)
+                                .set(com.ses.entity.ComplianceFinding::getDetectedAt, now)
+                                .set(com.ses.entity.ComplianceFinding::getDueDate,
+                                        candidate.getDueDate())
+                                .set(com.ses.entity.ComplianceFinding::getUpdatedAt, now)
+                                .setSql("version = COALESCE(version, 0) + 1"));
+                if (updated == 1) {
                     opened++;
                 } else {
-                    findingMapper.updateById(entity);
+                    kept++;
+                }
+            } else {
+                // 検出中はstatusを保持し、期限だけをそろえる（#1697）。期限が
+                // 同じなら書かない（版を進めて確認画面と競合させない）。
+                if (java.util.Objects.equals(entity.getDueDate(), candidate.getDueDate())
+                        || findingMapper.update(null,
+                                new LambdaUpdateWrapper<com.ses.entity.ComplianceFinding>()
+                                        .eq(com.ses.entity.ComplianceFinding::getId, entity.getId())
+                                        .set(com.ses.entity.ComplianceFinding::getDueDate,
+                                                candidate.getDueDate())
+                                        .set(com.ses.entity.ComplianceFinding::getUpdatedAt,
+                                                LocalDateTime.now())
+                                        .setSql("version = COALESCE(version, 0) + 1")) == 1) {
                     kept++;
                 }
             }
@@ -87,10 +112,24 @@ public class ComplianceFindingStore {
             }
             if (STATUS_OPEN.equals(entity.getStatus()) || STATUS_ACKNOWLEDGED.equals(entity.getStatus())
                     || STATUS_IN_PROGRESS.equals(entity.getStatus())) {
-                entity.setStatus(STATUS_RESOLVED);
-                entity.setResolutionNote("rule再実行で条件が解消したため自動解消");
-                findingMapper.updateById(entity);
-                resolved++;
+                // 自動解消は対象statusの行だけ（#1697）。例外承認などの並行更新と
+                // 重なったら人の操作を残し、resolved と数えない。
+                LocalDateTime now = LocalDateTime.now();
+                int updated = findingMapper.update(null,
+                        new LambdaUpdateWrapper<com.ses.entity.ComplianceFinding>()
+                                .eq(com.ses.entity.ComplianceFinding::getId, entity.getId())
+                                .in(com.ses.entity.ComplianceFinding::getStatus,
+                                        STATUS_OPEN, STATUS_ACKNOWLEDGED, STATUS_IN_PROGRESS)
+                                .set(com.ses.entity.ComplianceFinding::getStatus, STATUS_RESOLVED)
+                                .set(com.ses.entity.ComplianceFinding::getResolutionNote,
+                                        "rule再実行で条件が解消したため自動解消")
+                                .set(com.ses.entity.ComplianceFinding::getUpdatedAt, now)
+                                .setSql("version = COALESCE(version, 0) + 1"));
+                if (updated == 1) {
+                    resolved++;
+                } else {
+                    kept++;
+                }
             }
         }
         return new SyncResult(opened, resolved, kept);

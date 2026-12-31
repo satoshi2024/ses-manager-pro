@@ -115,6 +115,7 @@ class ResumeIngestionConfirmUnknownSkillMySqlTest {
         long jobId = keyHolder.getKey().longValue();
 
         ReviewedResumeDto dto = new ReviewedResumeDto();
+        dto.setVersion(0);
         ReviewedResumeDto.EngineerPart ep = new ReviewedResumeDto.EngineerPart();
         ep.setFullName("テスト 太郎");
         ep.setEmploymentType("正社員");

@@ -121,7 +121,7 @@ function renderTaskTable(tasks) {
                 <td class="text-nowrap" data-label="${SES.escapeHtml(SES.i18n.t('todo.task.col.due', '期限'))}">${dueText}</td>
                 <td class="text-end pe-4 text-nowrap" data-label="${SES.escapeHtml(SES.i18n.t('todo.task.col.action', '操作'))}">
 <div class="d-inline-flex flex-nowrap justify-content-end align-items-center gap-1">${!isTerminal ? `
-                        ${isMemberRole ? '' : `<button class="btn btn-sm btn-outline-warning text-nowrap" onclick="openEditTaskModal(this)" data-id="${t.id}" data-assignee="${t.assigneeUserId}" data-due-date="${t.dueDate || ''}" data-title="${SES.escapeHtml(t.title || '')}" data-description="${SES.escapeHtml(t.description || '')}" data-priority="${t.priority || 'MEDIUM'}" title="${SES.escapeHtml(SES.i18n.t('todo.task.btn.editTitle'))}" aria-label="${SES.escapeHtml(SES.i18n.t('todo.task.btn.editTitle'))}"><i class="bi bi-pencil me-1" aria-hidden="true"></i>${SES.i18n.t('todo.task.btn.edit')}</button>`}
+                        ${isMemberRole ? '' : `<button class="btn btn-sm btn-outline-warning text-nowrap" onclick="openEditTaskModal(this)" data-id="${t.id}" data-assignee="${t.assigneeUserId}" data-due-date="${t.dueDate || ''}" data-title="${SES.escapeHtml(t.title || '')}" data-description="${SES.escapeHtml(t.description || '')}" data-priority="${t.priority || 'MEDIUM'}" data-version="${t.version != null ? t.version : ''}" title="${SES.escapeHtml(SES.i18n.t('todo.task.btn.editTitle'))}" aria-label="${SES.escapeHtml(SES.i18n.t('todo.task.btn.editTitle'))}"><i class="bi bi-pencil me-1" aria-hidden="true"></i>${SES.i18n.t('todo.task.btn.edit')}</button>`}
                         ${t.status === 'NOT_STARTED' ? `<button class="btn btn-sm btn-outline-info text-nowrap" onclick="updateTaskStatus(${t.id}, 'IN_PROGRESS')">${SES.i18n.t('todo.task.btn.toInProgress')}</button>` : ''}
                         ${t.status === 'IN_PROGRESS' ? `<button class="btn btn-sm btn-outline-success text-nowrap" onclick="updateTaskStatus(${t.id}, 'COMPLETED')">${SES.i18n.t('todo.task.btn.complete')}</button>` : ''}
                         <button class="btn btn-sm btn-outline-secondary text-nowrap" onclick="updateTaskStatus(${t.id}, 'CANCELLED')">${SES.i18n.t('todo.task.btn.cancelTask')}</button>
@@ -166,7 +166,10 @@ function renderTaskTablePagination(pageData) {
     container.html(html);
 }
 
+let editingTaskVersion = null; // 編集画面を開いた時の版（#1696）
+
 function openNewTaskModal() {
+    editingTaskVersion = null;
     document.getElementById('taskForm').reset();
     document.getElementById('task-id').value = '';
     const label = document.getElementById('taskModalLabel');
@@ -185,6 +188,7 @@ async function openEditTaskModal(el) {
     const title = ds.title;
     const description = ds.description;
     const priority = ds.priority;
+    editingTaskVersion = ds.version !== undefined && ds.version !== '' ? Number(ds.version) : null;
 
     document.getElementById('task-id').value = id || '';
     const label = document.getElementById('taskModalLabel');
@@ -261,7 +265,8 @@ async function saveTask() {
                     assigneeUserId: parseInt(assigneeUserId),
                     dueDate: dueDate,
                     clearDueDate: clearDueDate,
-                    priority: priority
+                    priority: priority,
+                    version: editingTaskVersion
                 })
             });
         } else {

@@ -423,6 +423,7 @@ class ActorEpochFenceMySqlTest {
         SysUser body = new SysUser();
         body.setRole(role);
         body.setStatus(null);
+        body.setVersion(0);
         return body;
     }
 
