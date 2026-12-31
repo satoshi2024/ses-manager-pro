@@ -56,6 +56,8 @@ public class ContractServiceImpl extends ServiceImpl<ContractMapper, Contract> i
 
     /** BP要員に所属BPが無いことを示す finding code（#984）。 */
     private static final String MISSING_BP_AFFILIATION = "MISSING_BP_AFFILIATION";
+    /** 所属はあるが判定日を覆っていないことを示す finding code（#1659 横掃）。 */
+    private static final String BP_AFFILIATION_NOT_EFFECTIVE = "BP_AFFILIATION_NOT_EFFECTIVE";
 
     private final EngineerStatusService engineerStatusService;
     private final WorkRecordMapper workRecordMapper;
@@ -749,10 +751,17 @@ public class ContractServiceImpl extends ServiceImpl<ContractMapper, Contract> i
             if (engineer == null || !"BP".equals(engineer.getEmploymentType())) {
                 return List.of();
             }
+            // 所属そのものはあるが判定日を覆っていない場合は「未設定」と言わず、
+            // 開始日・終了日の確認を案内する（#1659 横掃）。
+            java.util.List<com.ses.entity.EngineerBpAffiliation> history =
+                    engineerBpAffiliationService.getAffiliationHistory(contract.getEngineerId());
+            boolean hasHistory = history != null && !history.isEmpty();
             return List.of(com.ses.dto.compliance.ProcurementComplianceFinding.builder()
-                    .code(MISSING_BP_AFFILIATION)
+                    .code(hasHistory ? BP_AFFILIATION_NOT_EFFECTIVE : MISSING_BP_AFFILIATION)
                     .severity("ERROR")
-                    .message("BP要員の所属BPが未設定です")
+                    .message(hasHistory
+                            ? "BP要員の所属BPが判定日時点で有効ではありません。所属の開始日・終了日を確認してください"
+                            : "BP要員の所属BPが未設定です")
                     .build());
         }
         List<com.ses.dto.compliance.ProcurementComplianceFinding> findings =
@@ -774,7 +783,8 @@ public class ContractServiceImpl extends ServiceImpl<ContractMapper, Contract> i
     @Override
     public boolean isBpAffiliationMissing(Contract contract) {
         return bpComplianceErrors(contract).stream()
-                .anyMatch(f -> MISSING_BP_AFFILIATION.equals(f.getCode()));
+                .anyMatch(f -> MISSING_BP_AFFILIATION.equals(f.getCode())
+                        || BP_AFFILIATION_NOT_EFFECTIVE.equals(f.getCode()));
     }
 
     /**

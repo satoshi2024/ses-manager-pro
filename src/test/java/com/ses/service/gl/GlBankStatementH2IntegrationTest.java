@@ -419,6 +419,72 @@ class GlBankStatementH2IntegrationTest {
     }
 
     @Test
+    void 同BP同額の出金候補は対象月と要員と案件と支払日で区別でき金額不一致は後ろに少数だけ出る() {
+        // #1663: 同じBP会社・同じ金額の支払が対象月違いで複数ある
+        jdbcTemplate.update("INSERT INTO t_work_record (id, contract_id, work_month, actual_hours, billing_amount, payment_amount, status) "
+                + "VALUES (9402, 9401, '2026-08', 160, 800000, 300000, '確定')");
+        jdbcTemplate.update("INSERT INTO t_bp_payment (id, work_record_id, layer_order, payee_company_name, "
+                + "bp_company_name_snapshot, amount, tax_amount, tax_inclusive_amount, tax_confirmed_flag, "
+                + "company_bears_payment_flag, status, paid_date, bank_transfer_fee, deleted_flag, version) "
+                + "VALUES (9410, 9401, 1, '架空BP株式会社', '架空BP株式会社', 300000, 30000, 330000, 1, 1, "
+                + "'支払済', '2026-10-30', 0, 0, 0)");
+        jdbcTemplate.update("INSERT INTO t_bp_payment (id, work_record_id, layer_order, payee_company_name, "
+                + "bp_company_name_snapshot, amount, tax_amount, tax_inclusive_amount, tax_confirmed_flag, "
+                + "company_bears_payment_flag, status, bank_transfer_fee, deleted_flag, version) "
+                + "VALUES (9411, 9402, 1, '架空BP株式会社', '架空BP株式会社', 300000, 30000, 330000, 1, 1, "
+                + "'未払', 0, 0, 0)");
+        // 金額の合わない経費を多数置いても不一致候補で埋まらない
+        for (int i = 0; i < 12; i++) {
+            jdbcTemplate.update("INSERT INTO t_expense_request (id, engineer_id, expense_no, expense_date, category, "
+                    + "amount, counterparty_name, status, deleted_flag, version) "
+                    + "VALUES (?, 9401, ?, '2026-09-01', '立替経費', ?, '架空商店', '会計連携済', 0, 0)",
+                    9410 + i, "EX-941" + i, 5500 + i);
+        }
+        bankService.importStatement(MAIN_ACCOUNT, csvFile("oct.csv",
+                mainRow("2026-10-1", "2026-10-31", "", "", "", "", "", "¥1,000,000"),
+                mainRow("2026-10-1", "2026-10-31", "10", "30", "", "¥330,000", "振込　カクウBP", "¥670,000"),
+                mainRow("2026-10-1", "2026-10-31", "10", "30", "", "¥550,000", "振込　カクウBP", "¥120,000")));
+
+        List<LineView> lines = bankService.listLines(MAIN_ACCOUNT, "UNPROCESSED", null, null, 50);
+        LineView line330 = lines.stream()
+                .filter(l -> l.getAmount().compareTo(new BigDecimal("330000")) == 0).findFirst().orElseThrow();
+        var bpCandidates = line330.getCandidates().stream()
+                .filter(c -> "BP_PAYMENT".equals(c.getType())).toList();
+        assertThat(bpCandidates).hasSize(2);
+        assertThat(bpCandidates).allMatch(c -> c.isAmountMatch()
+                && "架空 太郎".equals(c.getPersonName())
+                && "架空プロジェクト".equals(c.getProjectName()));
+        assertThat(bpCandidates.stream().map(c -> c.getTargetMonth()).toList())
+                .containsExactlyInAnyOrder("2026-09", "2026-08");
+        assertThat(bpCandidates.stream()
+                .filter(c -> Long.valueOf(9410L).equals(c.getTargetId())).findFirst().orElseThrow().getDate())
+                .isEqualTo(LocalDate.of(2026, 10, 30));
+        // 金額一致が金額不一致より前に並び、不一致は最大10件
+        int firstMismatch = -1;
+        for (int i = 0; i < line330.getCandidates().size(); i++) {
+            if (!line330.getCandidates().get(i).isAmountMatch()
+                    && !"ACCOUNT".equals(line330.getCandidates().get(i).getType())) {
+                firstMismatch = i;
+                break;
+            }
+        }
+        assertThat(firstMismatch).isGreaterThanOrEqualTo(2);
+        assertThat(line330.getCandidates().stream()
+                .filter(c -> !c.isAmountMatch() && !"ACCOUNT".equals(c.getType())).count())
+                .isLessThanOrEqualTo(10);
+
+        // 550,000円の明細では330,000円のBPも5,500円台の経費も金額不一致として後ろに分けて出る
+        LineView line550 = lines.stream()
+                .filter(l -> l.getAmount().compareTo(new BigDecimal("550000")) == 0).findFirst().orElseThrow();
+        assertThat(line550.getCandidates()).noneMatch(c -> c.isAmountMatch()
+                && ("BP_PAYMENT".equals(c.getType()) || "EXPENSE_REQUEST".equals(c.getType())));
+        assertThat(line550.getCandidates()).anyMatch(c -> "BP_PAYMENT".equals(c.getType())
+                && "2026-09".equals(c.getTargetMonth()) && "架空 太郎".equals(c.getPersonName()));
+        assertThat(line550.getCandidates()).anyMatch(c -> "EXPENSE_REQUEST".equals(c.getType())
+                && "架空 太郎".equals(c.getPersonName()) && c.getDate() != null);
+    }
+
+    @Test
     void 口座間振替とCSV取込元の入金消込とfreee選択の遮断() {
         bankService.importStatement(MAIN_ACCOUNT, csvFile("main-sep.csv",
                 mainRow("2026-9-1", "2026-9-30", "", "", "", "", "", "¥100,000"),

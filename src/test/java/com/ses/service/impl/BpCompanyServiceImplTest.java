@@ -257,7 +257,7 @@ class BpCompanyServiceImplTest {
     }
 
     @Test
-    @DisplayName("無期限支払条件（effectiveTo=null）を複数件や重複で検証できること（LocalDate.MAX 回避）")
+    @DisplayName("無期限支払条件（effectiveTo=null）の変更は前日で閉じて履歴を残すこと（#1658）")
     void addTerms_openEndedEffectiveTo_succeedsAndDetectsOverlap() {
         BpCompany company = BpCompany.builder()
                 .legalName("無期限支払条件テスト株式会社")
@@ -279,6 +279,7 @@ class BpCompanyServiceImplTest {
         BpTerms saved = bpCompanyService.addTerms(company.getId(), openEnded);
         assertNotNull(saved.getId());
 
+        // #1658: 無期限の現行条件への後続登録は「変更」として、現行を前日で閉じる。
         BpTerms overlapping = BpTerms.builder()
                 .effectiveFrom(LocalDate.of(2025, 6, 1))
                 .effectiveTo(null)
@@ -287,10 +288,13 @@ class BpCompanyServiceImplTest {
                 .paymentDay(30)
                 .maxPaymentDays(60)
                 .build();
-        com.ses.common.exception.BusinessException ex = assertThrows(
-                com.ses.common.exception.BusinessException.class,
-                () -> bpCompanyService.addTerms(company.getId(), overlapping));
-        assertEquals(409, ex.getCode());
+        BpTerms changed = bpCompanyService.addTerms(company.getId(), overlapping);
+        assertNotNull(changed.getId());
+        BpTermsDto before = bpCompanyService.getActiveTermsAsOf(company.getId(), LocalDate.of(2025, 5, 31));
+        assertEquals(31, before.getPaymentDay());
+        assertEquals(LocalDate.of(2025, 5, 31), before.getEffectiveTo());
+        BpTermsDto after = bpCompanyService.getActiveTermsAsOf(company.getId(), LocalDate.of(2025, 6, 1));
+        assertEquals(30, after.getPaymentDay());
     }
 
     @Test

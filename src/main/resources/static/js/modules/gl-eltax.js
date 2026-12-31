@@ -229,7 +229,7 @@
                     + '<td class="text-end">' + esc(a.quantity != null ? a.quantity : '') + '</td>'
                     + '<td class="text-end">' + (a.acquisitionCost != null ? '¥' + GL.yen(a.acquisitionCost) : '') + '</td>'
                     + '<td>' + esc(a.reason || '') + '</td>'
-                    + '<td><button type="button" class="btn btn-sm btn-outline-secondary btn-eltax-edit" data-kind="' + kind
+                    + '<td><button type="button" data-gl-write class="btn btn-sm btn-outline-secondary btn-eltax-edit" data-kind="' + kind
                     + '" data-group="' + groupIndex + '" data-index="' + ai + '">' + esc(t('common.edit')) + '</button></td></tr>';
             }).join('');
         }

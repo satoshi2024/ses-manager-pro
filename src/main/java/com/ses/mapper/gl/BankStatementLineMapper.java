@@ -25,13 +25,25 @@ public interface BankStatementLineMapper extends BaseMapper<BankStatementLine> {
     /**
      * 出金候補のBP支払（未払・支払済で、まだ明細へ対応づけていないもの）。
      * BP支払は tenant 列を持たないため、実績→契約の所有権で絞る。
+     * 同額候補を区別できるよう対象月・要員・案件も返す（#1663）。
      */
     @Select("""
-            SELECT b.* FROM t_bp_payment b
+            SELECT b.id AS id, b.amount AS amount, b.tax_amount AS taxAmount,
+                   b.tax_inclusive_amount AS taxInclusiveAmount,
+                   b.bank_transfer_fee AS bankTransferFee, b.status AS status,
+                   b.paid_date AS paidDate, b.layer_order AS layerOrder,
+                   b.bp_company_name_snapshot AS bpCompanyNameSnapshot,
+                   b.payee_company_name AS payeeCompanyName,
+                   w.work_month AS workMonth, e.full_name AS engineerName,
+                   p.project_name AS projectName
+            FROM t_bp_payment b
             INNER JOIN t_work_record w ON b.work_record_id = w.id
             INNER JOIN t_contract c ON w.contract_id = c.id
                 AND c.tenant_id = #{tenantId} AND c.deleted_flag = 0
                 AND c.legal_entity_id = #{legalEntityId}
+            LEFT JOIN t_engineer e ON c.engineer_id = e.id
+                AND e.tenant_id = #{tenantId} AND e.deleted_flag = 0
+            LEFT JOIN t_project p ON c.project_id = p.id AND p.deleted_flag = 0
             WHERE b.deleted_flag = 0
               AND b.status IN ('未払', '支払済')
               AND NOT EXISTS (SELECT 1 FROM t_bank_statement_line_link l
@@ -40,9 +52,9 @@ public interface BankStatementLineMapper extends BaseMapper<BankStatementLine> {
             ORDER BY b.id DESC
             LIMIT #{limit}
             """)
-    List<BpPayment> selectBpCandidates(@Param("tenantId") String tenantId,
-                                       @Param("legalEntityId") Long legalEntityId,
-                                       @Param("limit") int limit);
+    List<Map<String, Object>> selectBpCandidates(@Param("tenantId") String tenantId,
+                                                 @Param("legalEntityId") Long legalEntityId,
+                                                 @Param("limit") int limit);
 
     /** BP支払1件を tenant・法人で絞って取得する（対応づけ前の検証用）。 */
     @Select("""
@@ -62,7 +74,12 @@ public interface BankStatementLineMapper extends BaseMapper<BankStatementLine> {
      * 法人は要員の所属法人で絞る。
      */
     @Select("""
-            SELECT er.* FROM t_expense_request er
+            SELECT er.id AS id, er.expense_no AS expenseNo, er.expense_date AS expenseDate,
+                   er.category AS category, er.amount AS amount,
+                   er.counterparty_name AS counterpartyName, er.description AS description,
+                   er.status AS status, er.paid_date AS paidDate,
+                   e.full_name AS engineerName
+            FROM t_expense_request er
             INNER JOIN t_engineer e ON er.engineer_id = e.id
                 AND e.tenant_id = #{tenantId} AND e.deleted_flag = 0
                 AND e.legal_entity_id = #{legalEntityId}
@@ -74,9 +91,9 @@ public interface BankStatementLineMapper extends BaseMapper<BankStatementLine> {
             ORDER BY er.id DESC
             LIMIT #{limit}
             """)
-    List<ExpenseRequest> selectExpenseCandidates(@Param("tenantId") String tenantId,
-                                                 @Param("legalEntityId") Long legalEntityId,
-                                                 @Param("limit") int limit);
+    List<Map<String, Object>> selectExpenseCandidates(@Param("tenantId") String tenantId,
+                                                      @Param("legalEntityId") Long legalEntityId,
+                                                      @Param("limit") int limit);
 
     /** 経費1件を tenant・法人で絞って取得する（対応づけ前の検証用）。 */
     @Select("""
@@ -172,7 +189,7 @@ public interface BankStatementLineMapper extends BaseMapper<BankStatementLine> {
     @Select("""
             SELECT ip.id AS paymentId, ip.invoice_id AS invoiceId, ip.paid_date AS paidDate,
                    ip.amount AS amount, ip.fee AS fee, ip.bank_account_id AS bankAccountId,
-                   i.invoice_no AS invoiceNo, c.company_name AS customerName,
+                   i.invoice_no AS invoiceNo, i.billing_month AS billingMonth, c.company_name AS customerName,
                    c.company_name_kana AS customerNameKana
             FROM t_invoice_payment ip
             INNER JOIN t_invoice i ON i.id = ip.invoice_id AND i.deleted_flag = 0

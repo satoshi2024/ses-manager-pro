@@ -232,6 +232,41 @@ public class GlobalControllerAdvice {
     }
 
     /**
+     * 会計帳簿の登録・変更・削除ができるか（#1656）。閲覧専用グループ（gl-viewer）では
+     * 画面の書き込みボタンを出さないため、body の data-gl-can-write へ渡す。
+     * 会計の画面以外では判定せず true（ボタン自体が無い）。判定できない時は
+     * ボタンを出さない（fail-closed。サーバー側の 403 と食い違わせない）。
+     */
+    @ModelAttribute("glCanWrite")
+    public boolean glCanWrite(Authentication authentication, HttpServletRequest request) {
+        String uri = request == null ? null : request.getRequestURI();
+        if (uri == null || !(uri.equals("/general-ledger") || uri.startsWith("/general-ledger/"))) {
+            return true;
+        }
+        if (authentication == null || isBootstrapSession(request)) {
+            return false;
+        }
+        com.ses.service.security.AuthorizationService authorizationService =
+                authorizationServiceProvider == null ? null : authorizationServiceProvider.getIfAvailable();
+        if (authorizationService == null) {
+            return false;
+        }
+        try {
+            for (String action : List.of("general-ledger.create", "general-ledger.update", "general-ledger.delete")) {
+                if (authorizationService.isAllowed(authentication, action)
+                        && allowsInBreakGlassIfBound(request, authentication, action)) {
+                    return true;
+                }
+            }
+            return false;
+        } catch (RuntimeException e) {
+            log.warn("会計の書き込み権限の判定に失敗したためボタンを出しません: exceptionClass={}",
+                    e.getClass().getSimpleName());
+            return false;
+        }
+    }
+
+    /**
      * ログイン中ユーザーのロールがアクセス可能なメニューキー一覧
      * サイドバーのメニュー表示可否の判定に使用する。
      * 機能スイッチOFFの機能のメニューは、管理者を含む全ロールで除外する（権限ではなく公開可否）。

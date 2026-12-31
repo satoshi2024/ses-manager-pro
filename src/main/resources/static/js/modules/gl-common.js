@@ -19,6 +19,29 @@ window.GL = (function () {
         return n.toLocaleString('ja-JP');
     }
 
+    function t(key, fallback) {
+        return (window.SES && SES.i18n && typeof SES.i18n.t === 'function')
+            ? SES.i18n.t(key, fallback) : fallback;
+    }
+
+    // 法人未割当（#1655）: 請求書画面と同じ案内を出し、不正な legalEntityId の依頼を送らない
+    let legalEntityNoticeShown = false;
+    function legalEntityNotice() {
+        return t('error.legalEntity.notAssigned',
+            '組織に法人が割り当てられていません。管理者は組織管理の「全ての組織に法人を割り当てる」を行ってから、もう一度操作してください');
+    }
+
+    function hasInvalidLegalEntityId(url, o) {
+        if (/[?&]legalEntityId=(?:null|undefined|NaN)?(?:&|$)/.test(String(url))) return true;
+        if (o.json && typeof o.json === 'object' && 'legalEntityId' in o.json
+                && !o.json.legalEntityId) return true;
+        if (window.FormData && o.data instanceof FormData && o.data.has('legalEntityId')) {
+            const v = o.data.get('legalEntityId');
+            if (!v || v === 'null' || v === 'undefined' || v === 'NaN') return true;
+        }
+        return false;
+    }
+
     function headers() {
         const h = {};
         if (window.SES && SES.csrf && typeof SES.csrf.header === 'function') {
@@ -58,6 +81,11 @@ window.GL = (function () {
 
     function api(url, opts) {
         const o = opts || {};
+        if (hasInvalidLegalEntityId(url, o)) {
+            return $.Deferred().reject({
+                message: legalEntityNotice(), legalEntityNotAssigned: true
+            }).promise();
+        }
         const method = String(o.method || 'GET').toUpperCase();
         if (method === 'GET') return send(url, o);
         const key = requestKeyOf(method, url, o);
@@ -107,6 +135,8 @@ window.GL = (function () {
     }
 
     function notifyError(err) {
+        // 法人未割当の案内は画面上部の帯で既に出しているので、同じ文の通知を重ねない
+        if (err && err.legalEntityNotAssigned && legalEntityNoticeShown) return;
         const msg = (err && err.message) ? err.message : 'エラーが発生しました';
         if (window.Toast && Toast.error) {
             Toast.error(msg);
@@ -137,10 +167,21 @@ window.GL = (function () {
         return api('/api/general-ledger/legal-entities').then(function (list) {
             const $sel = $(selectSelector);
             $sel.empty();
+            $('#glLegalEntityNotice').remove();
+            legalEntityNoticeShown = false;
             if (!list || list.length === 0) {
-                $sel.append('<option value="">（法人未割当）</option>');
+                $sel.append('<option value="">'
+                    + esc(t('gl.common.legalEntityUnassigned', '（法人未割当）')) + '</option>');
+                $sel.prop('disabled', true);
+                const banner = '<div id="glLegalEntityNotice" class="alert alert-warning" role="alert">'
+                    + '<i class="bi bi-exclamation-triangle me-2" aria-hidden="true"></i>'
+                    + esc(legalEntityNotice()) + '</div>';
+                const $header = $sel.parent().parent();
+                if ($header.length) { $header.after(banner); } else { $sel.after(banner); }
+                legalEntityNoticeShown = true;
                 return null;
             }
+            $sel.prop('disabled', false);
             const stored = window.sessionStorage.getItem('gl_legal_entity_id');
             let initial = list[0].legalEntityId;
             list.forEach(function (e) {
@@ -159,6 +200,13 @@ window.GL = (function () {
         });
     }
 
+    /** 出力（画面遷移・ダウンロード）用。法人が無ければ案内を出して false を返す。 */
+    function requireEntityId(entityId) {
+        if (entityId) return true;
+        notifyWarn(legalEntityNotice());
+        return false;
+    }
+
     function currentEntityId() {
         const v = $('#glLegalEntitySelect').val();
         return v ? Number(v) : null;
@@ -173,6 +221,88 @@ window.GL = (function () {
 
     function currentMonth() {
         return today().slice(0, 7);
+    }
+
+    // 内部の値の表示名（#1657）。表や選択肢に TAXABLE・OPEN などをそのまま出さない。
+    // 値は [message key, 日本語の初期値]。知らない値はそのまま返す（新しい値が増えても空にしない）。
+    const LABELS = {
+        taxPayerType: {
+            TAXABLE: ['gl.setting.taxable', '課税事業者'],
+            EXEMPT: ['gl.setting.exempt', '免税事業者']
+        },
+        taxAccountingMethod: {
+            EXCLUSIVE: ['gl.setting.exclusive', '税抜経理'],
+            INCLUSIVE: ['gl.setting.inclusive', '税込経理']
+        },
+        taxRoundingMode: {
+            DOWN: ['gl.setting.roundingDown', '切捨'],
+            HALF_UP: ['gl.setting.roundingHalfUp', '四捨五入'],
+            UP: ['gl.setting.roundingUp', '切上']
+        },
+        periodStatus: {
+            OPEN: ['gl.label.periodStatus.OPEN', '未確定'],
+            CLOSED: ['gl.label.periodStatus.CLOSED', '締め済み'],
+            FINALIZED: ['gl.label.periodStatus.FINALIZED', '確定済み']
+        },
+        accountCategory: {
+            ASSET: ['gl.label.accountCategory.ASSET', '資産'],
+            LIABILITY: ['gl.label.accountCategory.LIABILITY', '負債'],
+            EQUITY: ['gl.label.accountCategory.EQUITY', '純資産'],
+            REVENUE: ['gl.label.accountCategory.REVENUE', '収益'],
+            EXPENSE: ['gl.label.accountCategory.EXPENSE', '費用']
+        },
+        displaySection: {
+            CURRENT_ASSET: ['gl.label.displaySection.CURRENT_ASSET', '流動資産'],
+            FIXED_ASSET: ['gl.label.displaySection.FIXED_ASSET', '固定資産'],
+            DEFERRED_ASSET: ['gl.label.displaySection.DEFERRED_ASSET', '繰延資産'],
+            CURRENT_LIABILITY: ['gl.label.displaySection.CURRENT_LIABILITY', '流動負債'],
+            FIXED_LIABILITY: ['gl.label.displaySection.FIXED_LIABILITY', '固定負債'],
+            EQUITY: ['gl.label.displaySection.EQUITY', '純資産'],
+            REVENUE: ['gl.label.displaySection.REVENUE', '収益'],
+            COST_OF_SALES: ['gl.label.displaySection.COST_OF_SALES', '売上原価'],
+            SGA: ['gl.label.displaySection.SGA', '販売費及び一般管理費'],
+            NON_OPERATING_INCOME: ['gl.label.displaySection.NON_OPERATING_INCOME', '営業外収益'],
+            NON_OPERATING_EXPENSE: ['gl.label.displaySection.NON_OPERATING_EXPENSE', '営業外費用'],
+            EXTRAORDINARY_INCOME: ['gl.label.displaySection.EXTRAORDINARY_INCOME', '特別利益'],
+            EXTRAORDINARY_EXPENSE: ['gl.label.displaySection.EXTRAORDINARY_EXPENSE', '特別損失'],
+            INCOME_TAX: ['gl.label.displaySection.INCOME_TAX', '法人税等']
+        },
+        normalBalance: {
+            DEBIT: ['gl.label.normalBalance.DEBIT', '借方'],
+            CREDIT: ['gl.label.normalBalance.CREDIT', '貸方']
+        },
+        subledgerType: {
+            NONE: ['gl.label.subledgerType.NONE', 'なし'],
+            PARTNER: ['gl.label.subledgerType.PARTNER', '取引先'],
+            BANK_ACCOUNT: ['gl.label.subledgerType.BANK_ACCOUNT', '銀行口座'],
+            EMPLOYEE: ['gl.label.subledgerType.EMPLOYEE', '従業員'],
+            FIXED_ASSET: ['gl.label.subledgerType.FIXED_ASSET', '固定資産']
+        },
+        entryType: {
+            NORMAL: ['gl.label.entryType.NORMAL', '通常'],
+            OPENING: ['gl.label.entryType.OPENING', '開始残高'],
+            CLOSING_ADJ: ['gl.label.entryType.CLOSING_ADJ', '決算整理'],
+            CARRY_FORWARD: ['gl.label.entryType.CARRY_FORWARD', '損益振替'],
+            REVERSAL: ['gl.label.entryType.REVERSAL', '取消'],
+            CORRECTION: ['gl.label.entryType.CORRECTION', '訂正']
+        }
+    };
+
+    function label(group, value) {
+        if (value === null || value === undefined || value === '') return '';
+        const entry = LABELS[group] && LABELS[group][value];
+        return entry ? t(entry[0], entry[1]) : String(value);
+    }
+
+    /** 取込日時などの表示（#1657）。2027-01-05T10:22:19.916 を 2027-01-05 10:22:19 にする。 */
+    function dateTime(value) {
+        return value ? String(value).replace('T', ' ').slice(0, 19) : '';
+    }
+
+    /** 会計の登録・変更・削除ができるか（#1656）。閲覧専用では書き込みボタンを CSS で隠す。 */
+    function canWrite() {
+        return !(document.body && document.body.dataset
+            && document.body.dataset.glCanWrite === 'false');
     }
 
     function canOpenMenu(menuKey) {
@@ -201,9 +331,14 @@ window.GL = (function () {
         notifyWarn: notifyWarn,
         loadLegalEntities: loadLegalEntities,
         currentEntityId: currentEntityId,
+        requireEntityId: requireEntityId,
+        legalEntityNotice: legalEntityNotice,
         today: today,
         currentMonth: currentMonth,
         canOpenMenu: canOpenMenu,
+        canWrite: canWrite,
+        label: label,
+        dateTime: dateTime,
         entryBadges: entryBadges
     };
 })();
