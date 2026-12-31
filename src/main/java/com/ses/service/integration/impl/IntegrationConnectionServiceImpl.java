@@ -40,11 +40,12 @@ public class IntegrationConnectionServiceImpl
     private final Map<Long, ReentrantLock> connectionLocks = new ConcurrentHashMap<>();
 
     /**
-     * 会計接続tokenの暗号鍵。専用キー未指定時は給与接続と同じ {@code freee.token-encryption-key}
-     * （FREEE_TOKEN_ENCRYPTION_KEY）を使う。以前は専用キー名（ドット区切り）が設定ファイルのどこにも無く、
-     * 常にソース内の固定既定値で暗号化される状態だった。
+     * 会計接続tokenの暗号鍵（{@code freee.accounting.token-encryption-key}）。
+     * 専用鍵（FREEE_ACCOUNTING_TOKEN_ENCRYPTION_KEY）未指定時は給与接続と同じ共通鍵
+     * {@code freee.token-encryption-key} を使う。専用鍵が空文字の場合は共通鍵へ戻らず、
+     * {@link #encrypt(String)} が暗号化前に止まる（空鍵のゼロ埋め鍵で暗号化しない）。
      */
-    @Value("${freee.token.encryption-key:${freee.token-encryption-key:ses-manager-pro-default-32byte-key!!}}")
+    @Value("${freee.accounting.token-encryption-key:${FREEE_ACCOUNTING_TOKEN_ENCRYPTION_KEY:${freee.token-encryption-key:}}}")
     private String encryptionKey;
 
     @Override
@@ -95,6 +96,9 @@ public class IntegrationConnectionServiceImpl
         try {
             String json = objectMapper.writeValueAsString(tokens);
             encrypted = encrypt(json);
+        } catch (IllegalStateException e) {
+            // 空の暗号鍵など設定誤りは原因が分かるようそのまま伝える
+            throw e;
         } catch (Exception e) {
             throw new RuntimeException("Tokens JSON serialization / encryption failed", e);
         }
@@ -469,6 +473,18 @@ public class IntegrationConnectionServiceImpl
                 // 既に抑制中（並行するジョブも403を受けた）。期限は延ばさない
                 return FORBIDDEN_SUSPECTED;
             }
+            if (conn.getSendSuspendedUntil() != null
+                    && conn.getSendSuspendedUntil()
+                            .plusSeconds(FORBIDDEN_SUSPECT_STALE_SECONDS - FORBIDDEN_SUSPEND_SECONDS)
+                            .isBefore(now)) {
+                // 印を付けてから1時間を超えている。約10分の待機直後の試行ではないため、
+                // 前回の403と結び付けて権限誤りと確定せず、初回の403として扱い直す。
+                baseMapper.suspendSending(connectionId, "FORBIDDEN_SUSPECT",
+                        now.plusSeconds(FORBIDDEN_SUSPEND_SECONDS), now);
+                log.warn("freee会計の403の印が古いため初回として扱い、送信を{}秒止めます: connectionId={}",
+                        FORBIDDEN_SUSPEND_SECONDS, connectionId);
+                return FORBIDDEN_SUSPECTED;
+            }
             // 約10分待った後の試行でも403。権限・プラン誤りと確定する
             baseMapper.suspendSending(connectionId, "FORBIDDEN_CONFIRMED", null, now);
             log.warn("freee会計の403が待機後も続くため権限・プラン誤りと確定します: connectionId={}", connectionId);
@@ -484,6 +500,21 @@ public class IntegrationConnectionServiceImpl
     @Override
     public void registerForbiddenConfirmed(Long connectionId) {
         baseMapper.suspendSending(connectionId, "FORBIDDEN_CONFIRMED", null, LocalDateTime.now());
+    }
+
+    @Override
+    public void clearForbiddenSuspect(Long connectionId) {
+        if (connectionId == null) {
+            return;
+        }
+        try {
+            baseMapper.clearForbiddenSuspectSending(connectionId, LocalDateTime.now());
+        } catch (Exception e) {
+            // 取得・送信自体は成功している。印の解除失敗で成功を失敗に変えない
+            // （次の成功で解除し直す。古い印は1時間超で初回扱いになる）。
+            log.warn("freee会計の403の印の解除に失敗しました: connectionId={} error_type={}",
+                    connectionId, e.getClass().getSimpleName());
+        }
     }
 
     @Override
@@ -629,6 +660,10 @@ public class IntegrationConnectionServiceImpl
     // === AES-256 GCM 暗号化 / 復号 ===
 
     private String encrypt(String plainText) throws Exception {
+        if (encryptionKey == null || encryptionKey.isBlank()) {
+            throw new IllegalStateException(
+                    "freee.accounting.token-encryption-key（会計接続の暗号鍵）が空のため暗号化しません");
+        }
         byte[] keyBytes = Arrays.copyOf(encryptionKey.getBytes(StandardCharsets.UTF_8), 32);
         SecretKeySpec keySpec = new SecretKeySpec(keyBytes, "AES");
 

@@ -659,12 +659,20 @@ class AttendanceSyncServiceTest {
             AttendanceSyncResultDto result = attendanceSyncService.syncPush("2026-08");
             assertEquals(1, pushCalls.get(), "403の後は残りの人を送らない");
             assertEquals(0, result.getPushedCount());
+            assertFalse(result.isSuccess());
             assertTrue(result.getErrors().stream()
-                            .anyMatch(e -> e.contains("engineer=" + engineerId)),
-                    "1人目が結果に出る: " + result.getErrors());
-            assertTrue(result.getErrors().stream()
-                            .anyMatch(e -> e.contains("engineer=" + engineerId2)),
-                    "送れていない2人目も結果に出る: " + result.getErrors());
+                            .anyMatch(e -> e.contains("error.payroll.rateLimitSuspected")),
+                    "制限の理由が結果に出る: " + result.getErrors());
+            // 送れていない人は失敗にせず未完了のまま残し、抑制の約10分を待って続ける
+            var persons = attendanceSyncService.persons("2026-08", "push");
+            assertEquals(2, persons.size());
+            assertTrue(persons.stream().allMatch(person -> "PENDING".equals(person.getStatus())),
+                    "2人とも未完了のまま残る: " + persons);
+            var run = attendanceSyncService.latestRuns("2026-08").stream()
+                    .filter(r -> "push".equals(r.getDirection())).findFirst().orElseThrow();
+            assertEquals("WAITING", run.getStatus());
+            assertTrue(run.getNextAttemptAt().isAfter(java.time.LocalDateTime.now().plusSeconds(500)),
+                    "60秒で空振りせず抑制の約10分を待つ: " + run.getNextAttemptAt());
         } finally {
             ReflectionTestUtils.setField(attendanceSyncService, "providers", originalProviders);
         }

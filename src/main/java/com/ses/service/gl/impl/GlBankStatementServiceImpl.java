@@ -153,6 +153,10 @@ public class GlBankStatementServiceImpl implements GlBankStatementService {
     @org.springframework.beans.factory.annotation.Autowired(required = false)
     private com.ses.mapper.PayerNameAliasMapper payerNameAliasMapper;
 
+    /** 手数料候補の上限設定（入金消込と共通。テスト互換のため任意注入）。 */
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    private com.ses.service.SystemConfigService systemConfigService;
+
     /** 対応づける相手（請求書・入金・BP支払・経費）の行 lock 用（GL-R15・R23）。 */
     @org.springframework.beans.factory.annotation.Autowired
     private com.ses.mapper.gl.GlPostingRequestMapper postingRequestMapper;
@@ -645,6 +649,8 @@ public class GlBankStatementServiceImpl implements GlBankStatementService {
         private final Map<String, List<Map<String, Object>>> existingGlCandidates = new HashMap<>();
         /** 学習済み振込名義（正規化名義 → 顧客ID集合。#1712）。 */
         private final Map<String, Set<Long>> learnedAliases = new HashMap<>();
+        /** 手数料候補の上限（システム設定。入金消込と同じ値を使う）。 */
+        private BigDecimal feeLimit;
 
         private CandidateContext(String tenantId, IssuerBankAccount account, LocalDate minDate, LocalDate maxDate) {
             this.tenantId = tenantId;
@@ -676,6 +682,13 @@ public class GlBankStatementServiceImpl implements GlBankStatementService {
 
         private String cachedAccountName(String code) {
             return accountNames.computeIfAbsent(code, c -> accountName(tenantId, entityId, c));
+        }
+
+        private BigDecimal feeLimit() {
+            if (feeLimit == null) {
+                feeLimit = PaymentReconciliationServiceImpl.configuredFeeLimit(systemConfigService);
+            }
+            return feeLimit;
         }
 
         private List<InvoiceBalanceDto> outstandingInvoices() {
@@ -796,7 +809,9 @@ public class GlBankStatementServiceImpl implements GlBankStatementService {
             probe.setPayerName(counterparty != null ? counterparty : description);
             Set<Long> learnedCustomerIds = learnedCustomerIds(ctx, probe.getPayerName());
             for (InvoiceBalanceDto inv : ctx.outstandingInvoices()) {
+                // 手数料上限は入金消込と同じシステム設定値を使う（既定値固定にしない）
                 ReconciliationCandidateDto scored = PaymentReconciliationServiceImpl.score(probe, inv,
+                        ctx.feeLimit(),
                         inv.getCustomerId() != null && learnedCustomerIds.contains(inv.getCustomerId()));
                 if (scored == null) {
                     continue;

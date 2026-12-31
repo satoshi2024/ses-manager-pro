@@ -116,6 +116,16 @@ public class PaymentReconciliationServiceImpl implements PaymentReconciliationSe
 
     /** 手数料候補とみなす差額の上限（円）。設定が無ければ {@value #DEFAULT_FEE_LIMIT_YEN} 円、負の設定は0に倒す。 */
     private BigDecimal feeLimit() {
+        return configuredFeeLimit(systemConfigService);
+    }
+
+    /**
+     * システム設定 {@code reconciliation.fee-limit-yen} の手数料上限（円）。
+     * 銀行明細画面の候補計算も入金消込と同じ上限を使うため、取得方法をここに一本化する
+     * （画面ごとに既定値へ倒すと、設定を変えた時に候補の出方が食い違う）。
+     * 設定サービスが無い（テストslice等）場合は既定値、負の設定は0に倒す。
+     */
+    public static BigDecimal configuredFeeLimit(com.ses.service.SystemConfigService systemConfigService) {
         int configured = systemConfigService == null
                 ? (int) DEFAULT_FEE_LIMIT_YEN
                 : systemConfigService.getInt(FEE_LIMIT_CONFIG_KEY, (int) DEFAULT_FEE_LIMIT_YEN);
@@ -710,10 +720,6 @@ public class PaymentReconciliationServiceImpl implements PaymentReconciliationSe
                 .toList();
     }
 
-    public static ReconciliationCandidateDto score(BankDeposit deposit, InvoiceBalanceDto inv) {
-        return score(deposit, inv, BigDecimal.valueOf(DEFAULT_FEE_LIMIT_YEN));
-    }
-
     /**
      * 突合候補の算出。名義が合い、残高−入金額が {@code feeLimit} 以下（0より大きい）なら
      * 手数料候補として差額を提示する（#1709）。手数料候補でも自動消込はしない
@@ -721,12 +727,6 @@ public class PaymentReconciliationServiceImpl implements PaymentReconciliationSe
      */
     public static ReconciliationCandidateDto score(BankDeposit deposit, InvoiceBalanceDto inv, BigDecimal feeLimit) {
         return score(deposit, inv, feeLimit, false);
-    }
-
-    /** 突合候補の算出（学習済み名義つき・手数料上限は既定値。銀行明細画面用）。 */
-    public static ReconciliationCandidateDto score(BankDeposit deposit, InvoiceBalanceDto inv,
-                                                   boolean learnedNameMatch) {
-        return score(deposit, inv, BigDecimal.valueOf(DEFAULT_FEE_LIMIT_YEN), learnedNameMatch);
     }
 
     /**

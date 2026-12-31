@@ -1503,7 +1503,12 @@ public class FreeeAccountingProvider implements AccountingProvider {
         try {
             // #1716: 日次上限の接近を数える（401後の再送も1回として数える）
             connectionService.recordApiCall(connection.getId());
-            return execution.execute(headers);
+            ResponseEntity<T> response = execution.execute(headers);
+            // #1711: 取得（fetchPayments・fetchBankDeposits等）も送信も、成功すれば
+            // 利用制限の可能性という403の印は解けたものとして消す。消さないと、取得が
+            // 成功した後の送信403が「待った後の403」として権限誤りに確定してしまう。
+            connectionService.clearForbiddenSuspect(connection.getId());
+            return response;
         } catch (HttpClientErrorException httpEx) {
             if (httpEx.getStatusCode().value() == 401) {
                 log.warn("Received 401 from freee API, attempting forced token refresh with observedVersion={} and single replay", observedVersion);
@@ -1519,7 +1524,9 @@ public class FreeeAccountingProvider implements AccountingProvider {
                         newHeaders.setBearerAuth(refreshed.getAccessToken());
                         // 最大1回のリプレイ実行
                         connectionService.recordApiCall(connection.getId());
-                        return execution.execute(newHeaders);
+                        ResponseEntity<T> replayed = execution.execute(newHeaders);
+                        connectionService.clearForbiddenSuspect(connection.getId());
+                        return replayed;
                     }
                 } catch (com.ses.common.exception.TokenRefreshInProgressException refreshInProgress) {
                     // 他ノードがトークンを更新中: 認証失敗（401）ではないため置き換えずに返す（短い間隔で再試行させる）

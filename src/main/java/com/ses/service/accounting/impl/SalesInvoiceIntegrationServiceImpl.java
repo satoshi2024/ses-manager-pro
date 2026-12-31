@@ -532,7 +532,11 @@ public class SalesInvoiceIntegrationServiceImpl implements SalesInvoiceIntegrati
      * それ以外（タイムアウト・5xx・401・システムエラー・試行上限など）は反映されたかを確定できない。
      */
     private static final Set<String> NOT_REFLECTED_ERROR_CODES = Set.of(
-            "DEPOSIT_ALREADY_RECONCILED", "PLAN_LIMITATION", "VALIDATION_ERROR", "HTTP_CLIENT_ERROR", "RATE_LIMITED",
+            "DEPOSIT_ALREADY_RECONCILED", "PLAN_LIMITATION", "VALIDATION_ERROR", "HTTP_CLIENT_ERROR",
+            // 利用制限の待機・待機超過そのものはfreeeへ反映されていない。ただし以前に結果不明の
+            // 試行があれば反映の可能性が残るため、ジョブイベントと合わせて判定する
+            // （{@link #mayHaveReachedFreee(IntegrationJob, Integer)}）。
+            "RATE_LIMITED", "RATE_LIMIT_SUSPECTED", "RATE_LIMIT_WAIT_EXCEEDED",
             "INVALID_SNAPSHOT", "TOKEN_REFRESH_IN_PROGRESS", "CONNECTION_NOT_FOUND", "LEGACY_SNAPSHOT_MISSING",
             "PAYLOAD_HASH_MISMATCH", "SCOPE_MISSING", "MAPPING_MISSING", "MAPPING_UNVERIFIED",
             DEPOSIT_RECONCILE_STALE);
@@ -768,7 +772,7 @@ public class SalesInvoiceIntegrationServiceImpl implements SalesInvoiceIntegrati
                 }
             } else if ("PENDING".equals(status) || "RETRYABLE".equals(status) || "FAILED".equals(status)) {
                 // まだfreeeで消込されていないジョブは取消す。以前の試行が結果不明（タイムアウト等）なら反映された可能性を残す
-                boolean mayHaveReached = mayHaveReachedFreee(job.getAttemptCount(), job.getErrorCode());
+                boolean mayHaveReached = mayHaveReachedFreee(job, job.getAttemptCount());
                 boolean cancelled = jobService.cancelBySystem(job,
                         mayHaveReached ? DEPOSIT_RECONCILE_ACTION_REQUIRED : DEPOSIT_RECONCILE_STALE,
                         mayHaveReached ? RELEASE_WARNING_UNCERTAIN : DEPOSIT_RECONCILE_STALE_MESSAGE);
@@ -801,6 +805,32 @@ public class SalesInvoiceIntegrationServiceImpl implements SalesInvoiceIntegrati
             return false;
         }
         return lastErrorCode == null || !NOT_REFLECTED_ERROR_CODES.contains(lastErrorCode);
+    }
+
+    /**
+     * 以前の試行がfreeeに反映された可能性があるか（履歴込み）。
+     * 最後のエラーコードが利用制限の待機・待機超過でも、以前に結果不明の試行
+     * （{@code RESULT_UNKNOWN} イベント）があれば可能性を残す。待機だけ・確定的な拒否だけの
+     * ジョブは要対応に誤って印付けない。履歴が読めない場合は、待機コードでも試行回数が
+     * 残っていれば安全側で可能性ありとする。
+     */
+    private boolean mayHaveReachedFreee(IntegrationJob job, Integer priorAttempts) {
+        if (mayHaveReachedFreee(priorAttempts, job.getErrorCode())) {
+            return true;
+        }
+        if (job.getId() == null || jobService == null) {
+            return false;
+        }
+        List<com.ses.entity.IntegrationJobEvent> events = jobService.listEvents(job.getId());
+        if (events != null && events.stream().anyMatch(e ->
+                com.ses.service.integration.IntegrationJobService.RESULT_UNKNOWN_EVENT.equals(e.getToStatus()))) {
+            return true;
+        }
+        boolean waitCode = "RATE_LIMITED".equals(job.getErrorCode())
+                || "RATE_LIMIT_SUSPECTED".equals(job.getErrorCode())
+                || "RATE_LIMIT_WAIT_EXCEEDED".equals(job.getErrorCode());
+        return waitCode && priorAttempts != null && priorAttempts > 0
+                && (events == null || events.isEmpty());
     }
 
     /** 反映ジョブのスナップショットの入金行がこの入金行か（読めなければ安全側で同じとみなす）。 */
@@ -976,7 +1006,7 @@ public class SalesInvoiceIntegrationServiceImpl implements SalesInvoiceIntegrati
      */
     private void cancelStaleDepositReconcileJob(IntegrationJob claimed) {
         int priorAttempts = claimed.getAttemptCount() == null ? 0 : claimed.getAttemptCount() - 1;
-        boolean mayHaveReached = mayHaveReachedFreee(priorAttempts, claimed.getErrorCode());
+        boolean mayHaveReached = mayHaveReachedFreee(claimed, priorAttempts);
         log.warn("SESの入金消込がジョブの内容と異なるため、freeeへ反映せずに取消します: jobId={} error_code={}",
                 claimed.getId(), mayHaveReached ? DEPOSIT_RECONCILE_ACTION_REQUIRED : DEPOSIT_RECONCILE_STALE);
         jobService.cancelBySystem(claimed,

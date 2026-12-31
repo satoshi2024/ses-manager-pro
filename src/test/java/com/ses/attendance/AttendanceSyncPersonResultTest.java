@@ -12,6 +12,7 @@ import com.ses.service.SystemConfigService;
 import com.ses.service.accounting.AccountingTenantContextHolder;
 import com.ses.service.attendance.AttendanceProvider;
 import com.ses.service.attendance.AttendanceSyncService;
+import com.ses.service.attendance.AttendanceSyncServiceImpl;
 import com.ses.test.TenantTestSecurity;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
@@ -32,6 +33,7 @@ import java.util.Map;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
+import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
@@ -61,6 +63,7 @@ class AttendanceSyncPersonResultTest {
         final Map<Long, RuntimeException> pushFailures = new HashMap<>();
         final Map<Long, RuntimeException> fetchFailures = new HashMap<>();
         final Map<Long, Boolean> pushAccepted = new HashMap<>();
+        final Map<Long, Runnable> pushHooks = new HashMap<>();
         List<Long> pullTargets = List.of();
         final Map<Long, List<ExternalAttendanceRecord>> pullRecords = new HashMap<>();
 
@@ -77,6 +80,10 @@ class AttendanceSyncPersonResultTest {
         @Override
         public boolean pushMonthly(AttendanceMonthlyPayload payload, String idempotencyKey, String correlationId) {
             pushCalls.add(payload.getEngineerId());
+            Runnable hook = pushHooks.get(payload.getEngineerId());
+            if (hook != null) {
+                hook.run();
+            }
             RuntimeException failure = pushFailures.get(payload.getEngineerId());
             if (failure != null) {
                 throw failure;
@@ -168,6 +175,7 @@ class AttendanceSyncPersonResultTest {
         stub.pushFailures.put(unknown, BusinessException.of(503, "error.payroll.providerUnavailable"));
 
         AttendanceSyncResultDto result = attendanceSyncService.syncPush("2026-08");
+        assertEquals(List.of(ok, failed, unknown), stub.pushCalls, "1人につき送信は1回だけ");
         assertFalse(result.isSuccess());
         assertEquals(1, result.getPushedCount());
         assertEquals(2, result.getErrors().size());
@@ -358,7 +366,7 @@ class AttendanceSyncPersonResultTest {
     void 制限の可能性がある403は一度待ってから続け_待った後も403なら権限の誤りとして失敗にする_1715() {
         long a = insertEngineerWithMonth("承認済", "2026-08");
         long b = insertEngineerWithMonth("承認済", "2026-08");
-        stub.pushFailures.put(a, BusinessException.of(403, "error.payroll.permissionDenied"));
+        stub.pushFailures.put(a, BusinessException.of(403, "error.payroll.rateLimitSuspected"));
         attendanceSyncService.enqueue("2026-08", "push", false);
 
         attendanceSyncService.processDueRuns(5);
@@ -374,5 +382,128 @@ class AttendanceSyncPersonResultTest {
         assertEquals("FAILED", person(a, "push").getStatus());
         assertEquals("FAILED", person(b, "push").getStatus());
         assertEquals("FAILED", latestPushRun().getStatus());
+    }
+
+    @Test
+    void 権限誤りが確定したら待機せず残りを失敗にして終える() {
+        long a = insertEngineerWithMonth("承認済", "2026-08");
+        long b = insertEngineerWithMonth("承認済", "2026-08");
+        stub.pushFailures.put(a, BusinessException.of(403, "error.payroll.permissionDenied"));
+        attendanceSyncService.enqueue("2026-08", "push", false);
+
+        assertEquals(1, attendanceSyncService.processDueRuns(5));
+        assertEquals(List.of(a), stub.pushCalls, "権限誤りの後は残りの人を送らない");
+        AttendanceSyncRunDto done = latestPushRun();
+        assertEquals("FAILED", done.getStatus(), "待機（WAITING）には入らない");
+        assertNull(done.getNextAttemptAt());
+        assertEquals("FAILED", person(a, "push").getStatus());
+        assertEquals("FAILED", person(b, "push").getStatus());
+
+        stub.pushCalls.clear();
+        assertEquals(0, attendanceSyncService.processDueRuns(5), "終わった実行は再開しない");
+        assertTrue(stub.pushCalls.isEmpty());
+    }
+
+    @Test
+    void 制限403の抑制は残り秒数の間一度で待つ_秒数が無くても60秒で空振りしない() {
+        long a = insertEngineerWithMonth("承認済", "2026-08");
+        insertEngineerWithMonth("承認済", "2026-08");
+        // 例外が抑制の残り秒数を運ぶ場合
+        stub.pushFailures.put(a, BusinessException.rateLimited("error.payroll.rateLimitSuspected", 600));
+        attendanceSyncService.enqueue("2026-08", "push", false);
+        attendanceSyncService.processDueRuns(5);
+        assertEquals("WAITING", latestPushRun().getStatus());
+        assertTrue(latestPushRun().getNextAttemptAt()
+                        .isAfter(java.time.LocalDateTime.now().plusSeconds(500)),
+                "抑制の残り600秒を一度で待つ: " + latestPushRun().getNextAttemptAt());
+        assertEquals("PENDING", person(a, "push").getStatus());
+    }
+
+    @Test
+    void 秒数の無い403抑制でも約10分待つ() {
+        long a = insertEngineerWithMonth("承認済", "2026-08");
+        stub.pushFailures.put(a, BusinessException.of(429, "error.payroll.rateLimitSuspected"));
+        attendanceSyncService.enqueue("2026-08", "push", false);
+        attendanceSyncService.processDueRuns(5);
+        assertEquals("WAITING", latestPushRun().getStatus());
+        assertTrue(latestPushRun().getNextAttemptAt()
+                        .isAfter(java.time.LocalDateTime.now().plusSeconds(500)),
+                "60秒刻みで空振りしない: " + latestPushRun().getNextAttemptAt());
+    }
+
+    @Test
+    void リースを失って未完了が残る実行は成功にせず_続きから進める() {
+        long a = insertEngineerWithMonth("承認済", "2026-08");
+        long b = insertEngineerWithMonth("承認済", "2026-08");
+        attendanceSyncService.enqueue("2026-08", "push", false);
+        // 1人目の送信中にリースを別の実行へ引き継がれた状態を再現する
+        stub.pushHooks.put(a, () -> jdbcTemplate.update(
+                "UPDATE t_attendance_sync_lease SET lease_token = 'taken-over' "
+                        + "WHERE work_month = '2026-08' AND direction = 'push'"));
+
+        assertEquals(1, attendanceSyncService.processDueRuns(5));
+        assertEquals(List.of(a), stub.pushCalls);
+        assertEquals("SUCCEEDED", person(a, "push").getStatus());
+        assertEquals("PENDING", person(b, "push").getStatus());
+        assertEquals("WAITING", latestPushRun().getStatus(),
+                "未完了の人が残る実行をSUCCEEDEDにしない");
+        assertFalse(attendanceSyncService.lastResult().isSuccess(),
+                "直近結果も成功として表示しない");
+
+        // リースが戻れば（引き継ぎが解ければ）残りの人だけを続ける
+        String leaseToken = jdbcTemplate.queryForObject(
+                "SELECT lease_token FROM t_attendance_sync_run WHERE work_month = '2026-08' AND direction = 'push'",
+                String.class);
+        jdbcTemplate.update("UPDATE t_attendance_sync_lease SET lease_token = ? "
+                + "WHERE work_month = '2026-08' AND direction = 'push'", leaseToken);
+        makeRunDue();
+        stub.pushCalls.clear();
+        assertEquals(1, attendanceSyncService.processDueRuns(5));
+        assertEquals(List.of(b), stub.pushCalls, "送信済みの人には送らない");
+        assertEquals("SUCCEEDED", latestPushRun().getStatus());
+    }
+
+    @Test
+    void 待機中の実行が多くても期限の来た実行が進む() {
+        // 再開予定が未来のWAITINGが取得枠を埋めても、期限の来た実行を拾う
+        for (int i = 0; i < 25; i++) {
+            jdbcTemplate.update("INSERT INTO t_attendance_sync_run "
+                    + "(tenant_id, legal_entity_id, work_month, direction, provider, status, "
+                    + "total_count, next_attempt_at, rate_limit_pause_count, version) "
+                    + "VALUES ('default', 72001, '2026-07', 'push', 'mock', 'WAITING', 1, "
+                    + "DATEADD('HOUR', 1, CURRENT_TIMESTAMP), 0, 0)");
+        }
+        long a = insertEngineerWithMonth("承認済", "2026-08");
+        attendanceSyncService.enqueue("2026-08", "push", false);
+
+        assertEquals(1, attendanceSyncService.processDueRuns(5));
+        assertEquals(List.of(a), stub.pushCalls);
+        assertEquals("SUCCEEDED", latestPushRun().getStatus());
+    }
+
+    @Test
+    void 受付は取引で登録し_片方向だけ残らない() throws Exception {
+        // 実行行・リース・対象者行がそろう前にWorkerへ見えないよう取引で登録する
+        assertTrue(AttendanceSyncServiceImpl.class
+                        .getMethod("enqueue", String.class, String.class, boolean.class)
+                        .isAnnotationPresent(Transactional.class),
+                "enqueueは@Transactionalで登録する");
+        long engineerId = insertEngineerWithMonth("承認済", "2026-08");
+        stub.pullTargets = List.of(engineerId);
+        // pull側のリースが既に動いている場合は、push側だけ登録されない
+        jdbcTemplate.update("INSERT INTO t_attendance_sync_lease "
+                        + "(tenant_id, legal_entity_key, work_month, direction, run_id, lease_token, expires_at) "
+                        + "VALUES ('default', 72001, '2026-08', 'pull', NULL, 'other-token', "
+                        + "DATEADD('MINUTE', 10, CURRENT_TIMESTAMP))");
+        BusinessException ex = assertThrows(BusinessException.class,
+                () -> attendanceSyncService.enqueue("2026-08", "all", false));
+        assertEquals(409, ex.getCode());
+        assertEquals(0, jdbcTemplate.queryForObject(
+                "SELECT COUNT(*) FROM t_attendance_sync_run WHERE work_month = '2026-08'",
+                Integer.class).intValue(), "片方向の実行だけ残らない");
+        assertEquals(0, jdbcTemplate.queryForObject(
+                "SELECT COUNT(*) FROM t_attendance_sync_person WHERE work_month = '2026-08'",
+                Integer.class).intValue(), "対象者行だけ残らない");
+        assertTrue(stub.pushCalls.isEmpty());
     }
 }

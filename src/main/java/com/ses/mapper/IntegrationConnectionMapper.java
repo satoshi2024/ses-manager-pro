@@ -125,6 +125,12 @@ public interface IntegrationConnectionMapper extends BaseMapper<IntegrationConne
             + "WHERE id = #{id} AND send_suspension_kind IS NOT NULL AND deleted_flag = 0")
     int clearSendSuspension(@Param("id") Long id, @Param("now") LocalDateTime now);
 
+    /** 403が利用制限の可能性という印だけを解除する（取得・送信の成功時。#1711）。 */
+    @Update("UPDATE m_integration_connection SET send_suspended_until = NULL, "
+            + "send_suspension_kind = NULL, updated_at = #{now} "
+            + "WHERE id = #{id} AND send_suspension_kind = 'FORBIDDEN_SUSPECT' AND deleted_flag = 0")
+    int clearForbiddenSuspectSending(@Param("id") Long id, @Param("now") LocalDateTime now);
+
     /** 当日のAPI呼び出し回数を1増やす。日が変わっていたら1から数え直す（#1716）。 */
     @Update("UPDATE m_integration_connection SET "
             + "api_call_count = CASE WHEN api_call_date = #{date} THEN api_call_count + 1 ELSE 1 END, "

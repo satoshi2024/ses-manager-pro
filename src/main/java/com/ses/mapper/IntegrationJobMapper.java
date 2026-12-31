@@ -106,6 +106,22 @@ public interface IntegrationJobMapper extends BaseMapper<IntegrationJob> {
                            @Param("safeMessage") String safeMessage);
 
     /**
+     * 利用制限の待機上限超過で FAILED へ遷移する。待機の試行は試行回数に数えないため、
+     * claimで増えた分を戻す（試行回数は待機以外の試行だけを表す）。
+     */
+    @Update("UPDATE t_integration_job " +
+            "SET status = 'FAILED', error_code = #{errorCode}, error_category = #{errorCategory}, " +
+            "    error_message_safe = #{safeMessage}, send_wait_started_at = NULL, " +
+            "    attempt_count = CASE WHEN attempt_count > 0 THEN attempt_count - 1 ELSE 0 END, " +
+            "    version = version + 1, updated_at = NOW() " +
+            "WHERE id = #{id} AND version = #{version} AND status = 'RUNNING' AND deleted_flag = 0")
+    int transitionRateLimitWaitExceeded(@Param("id") Long id,
+                                        @Param("version") int version,
+                                        @Param("errorCode") String errorCode,
+                                        @Param("errorCategory") String errorCategory,
+                                        @Param("safeMessage") String safeMessage);
+
+    /**
      * FAILED から CANCELLED へのバージョン CAS 遷移（取引作成系の送信ジョブだけ。呼出側で種別を確認する）。
      * 取消すと送信の世代が進み、内容を直して再送信できる（次の世代は作成前にfreeeの既存取引を確認する）。
      */

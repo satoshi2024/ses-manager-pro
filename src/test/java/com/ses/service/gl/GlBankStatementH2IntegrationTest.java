@@ -22,6 +22,7 @@ import com.ses.dto.invoice.InvoicePaymentResponse;
 import com.ses.dto.reconciliation.ReconciliationFetchResultDto;
 import com.ses.entity.SysUser;
 import com.ses.service.InvoiceService;
+import com.ses.service.SystemConfigService;
 import com.ses.service.billing.PaymentReconciliationService;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
@@ -63,6 +64,7 @@ class GlBankStatementH2IntegrationTest {
     @Autowired private InvoiceService invoiceService;
     @Autowired private GlEntryService entryService;
     @Autowired private JdbcTemplate jdbcTemplate;
+    @Autowired private SystemConfigService systemConfigService;
 
     private static final Long ENTITY_ID = 9401L;
     private static final Long MAIN_ACCOUNT = 9401L;
@@ -402,6 +404,36 @@ class GlBankStatementH2IntegrationTest {
         assertThat(rec.isMatched()).isTrue();
         assertThat(rec.getBankOnlyCount()).isZero();
         assertThat(rec.getGlOnlyCount()).isZero();
+    }
+
+    @Test
+    void 入金候補の手数料上限は入金消込と同じシステム設定を使う() {
+        // 残高30000円・入金28500円（差1500円）・名義一致・期日近傍。
+        // 既定の上限1000円では手数料候補にならず名義30＋期日20=50点、
+        // 設定を2000円に上げると手数料候補40点が加わり90点になる。
+        jdbcTemplate.update("INSERT INTO t_invoice (id, legal_entity_id, customer_id, invoice_no, billing_month, status, "
+                + "subtotal, tax, total, issued_date, due_date, invoice_type, deleted_flag) "
+                + "VALUES (9401, ?, 9401, 'INV-BANK-FEE', '2026-08', '送付済', 27273, 2727, 30000, "
+                + "'2026-08-31', '2026-09-30', 'NORMAL', 0)", ENTITY_ID);
+        bankService.importStatement(MAIN_ACCOUNT, csvFile("fee.csv",
+                mainRow("2026-9-1", "2026-9-30", "", "", "", "", "", "¥0"),
+                mainRow("2026-9-1", "2026-9-30", "9", "5", "¥28,500", "", "振込　カ）カクウショウジ", "¥28,500")));
+        try {
+            systemConfigService.put("reconciliation.fee-limit-yen", "1000", "テスト");
+            assertThat(invoiceCandidateScore()).isEqualTo(50);
+            systemConfigService.put("reconciliation.fee-limit-yen", "2000", "テスト");
+            assertThat(invoiceCandidateScore()).isEqualTo(90);
+        } finally {
+            // 他テストへ影響しないよう既定値へ戻す
+            systemConfigService.put("reconciliation.fee-limit-yen", "1000", "テスト");
+        }
+    }
+
+    private int invoiceCandidateScore() {
+        return bankService.listLines(MAIN_ACCOUNT, "UNPROCESSED", null, null, 50).stream()
+                .flatMap(l -> l.getCandidates().stream())
+                .filter(c -> "INVOICE".equals(c.getType()) && Long.valueOf(9401L).equals(c.getTargetId()))
+                .findFirst().orElseThrow().getScore();
     }
 
     @Test

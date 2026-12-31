@@ -1,4 +1,4 @@
--- V312（#1714）: 外部勤怠同期の実行・人ごと結果・リース（H2変種）。
+-- V314（#1714）: 外部勤怠同期の実行・人ごと結果・リース（H2変種）。
 CREATE TABLE IF NOT EXISTS t_attendance_sync_run (
   id BIGINT AUTO_INCREMENT PRIMARY KEY,
   tenant_id VARCHAR(100) NOT NULL,
@@ -66,7 +66,7 @@ CREATE TABLE IF NOT EXISTS t_attendance_sync_lease (
   PRIMARY KEY (tenant_id, legal_entity_key, work_month, direction)
 );
 
--- V313（#1715）: 裏ジョブの再開予定と制限待機回数
+-- V315（#1715）: 裏ジョブの再開予定と制限待機回数
 ALTER TABLE t_attendance_sync_run ADD COLUMN IF NOT EXISTS next_attempt_at DATETIME;
 ALTER TABLE t_attendance_sync_run ADD COLUMN IF NOT EXISTS rate_limit_pause_count INT NOT NULL DEFAULT 0;
 ALTER TABLE t_attendance_sync_run ADD COLUMN IF NOT EXISTS scope_snapshot TEXT;
