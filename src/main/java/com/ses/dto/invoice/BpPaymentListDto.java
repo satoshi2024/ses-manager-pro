@@ -30,4 +30,6 @@ public class BpPaymentListDto {
     private Integer layerOrder;
     private String payeeCompanyName;
     private Long parentPaymentId;
+    /** 閲覧可能な法人にこのBP支払の確定仕訳があるか（#1660。無ければ仕訳リンクを出さない）。 */
+    private Boolean glEntryExists;
 }

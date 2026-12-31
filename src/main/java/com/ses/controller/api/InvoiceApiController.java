@@ -64,6 +64,16 @@ public class InvoiceApiController {
     @Autowired
     private com.ses.service.security.OrganizationScopeService organizationScopeService;
 
+    // 仕訳リンクの有無判定（#1660）。会計スイッチOFF・未配線・法人範囲外では出さない。
+    @Autowired(required = false)
+    private com.ses.mapper.gl.GlEntryMapper glEntryMapper;
+
+    @Autowired(required = false)
+    private com.ses.service.gl.GlScopeService glScopeService;
+
+    @Autowired(required = false)
+    private com.ses.config.gl.GeneralLedgerProperties generalLedgerProperties;
+
     @GetMapping
     public ApiResult<?> list(@RequestParam(defaultValue = "1") long current,
                           @RequestParam(defaultValue = "10") long size,
@@ -100,7 +110,10 @@ public class InvoiceApiController {
             com.ses.service.InvoiceService.applyOverdueFilter(query);
         }
         query.orderByDesc("id");
-        return ApiResult.success(invoiceService.pageForList(page, query));
+        com.baomidou.mybatisplus.extension.plugins.pagination.Page<com.ses.dto.invoice.InvoiceListDto> result =
+                invoiceService.pageForList(page, query);
+        markInvoiceGlEntryExists(result.getRecords());
+        return ApiResult.success(result);
     }
 
     @PostMapping("/generate")
@@ -189,7 +202,10 @@ public class InvoiceApiController {
     public ApiResult<?> listPayments(@PathVariable Long id,
                                      @RequestParam(defaultValue = "false") boolean includeCancelled) {
         assertInvoiceVisible(id);
-        return ApiResult.success(invoiceService.listPayments(id, includeCancelled));
+        java.util.List<com.ses.dto.invoice.InvoicePaymentResponse> payments =
+                invoiceService.listPayments(id, includeCancelled);
+        markPaymentGlEntryExists(payments);
+        return ApiResult.success(payments);
     }
 
     @PostMapping("/{id}/payments")
@@ -325,6 +341,160 @@ public class InvoiceApiController {
         public void setUseLegacyRecipient(Boolean useLegacyRecipient) { this.useLegacyRecipient = useLegacyRecipient; }
     }
 
+
+    /**
+     * 仕訳リンクを出してよい行だけに印を付ける（#1660）。
+     * 会計スイッチOFF・仕訳が無い・閲覧可能な法人の外にある場合は印を付けない
+     * （存在自体も漏らさない）。判定に失敗しても一覧自体は止めない。
+     */
+    private java.util.List<Long> glLinkAllowedEntityIds() {
+        if (generalLedgerProperties == null || !generalLedgerProperties.isEnabled()
+                || glEntryMapper == null || glScopeService == null) {
+            return null;
+        }
+        try {
+            java.util.List<Long> ids = glScopeService.allowedLegalEntityIds();
+            return ids == null || ids.isEmpty() ? null : ids;
+        } catch (RuntimeException e) {
+            return null;
+        }
+    }
+
+    private void markInvoiceGlEntryExists(java.util.List<com.ses.dto.invoice.InvoiceListDto> rows) {
+        if (rows == null || rows.isEmpty()) return;
+        rows.forEach(r -> r.setGlEntryExists(Boolean.FALSE));
+        java.util.List<Long> entityIds = glLinkAllowedEntityIds();
+        if (entityIds == null) return;
+        try {
+            java.util.List<Long> invoiceIds = rows.stream().map(com.ses.dto.invoice.InvoiceListDto::getId)
+                    .filter(java.util.Objects::nonNull).toList();
+            if (invoiceIds.isEmpty()) return;
+            // by-invoice の逆引きと同じ範囲で有無を判定する（返還は RETURN:{元請求書ID}、
+            // 入金振替は XFER:{入金ID}:{旧請求書ID} で元請求書を指すため source_id だけでは足りない）。
+            java.util.List<String> returnEvents = invoiceIds.stream()
+                    .map(id -> "RETURN:" + id).toList();
+            var wrapper = new com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper<com.ses.entity.gl.GlEntry>()
+                    .select(com.ses.entity.gl.GlEntry::getSourceType,
+                            com.ses.entity.gl.GlEntry::getSourceId,
+                            com.ses.entity.gl.GlEntry::getSourceEvent)
+                    .eq(com.ses.entity.gl.GlEntry::getTenantId, glScopeService.requireTenantId())
+                    .in(com.ses.entity.gl.GlEntry::getLegalEntityId, entityIds)
+                    .and(w -> {
+                        w.and(a -> a.in(com.ses.entity.gl.GlEntry::getSourceType,
+                                        "INVOICE", "INVOICE_PAYMENT", "INVOICE_RETURN", "INVOICE_PAYMENT_TRANSFER")
+                                .in(com.ses.entity.gl.GlEntry::getSourceId, invoiceIds));
+                        w.or(b -> b.eq(com.ses.entity.gl.GlEntry::getSourceType, "INVOICE_RETURN")
+                                .in(com.ses.entity.gl.GlEntry::getSourceEvent, returnEvents));
+                        for (Long invoiceId : invoiceIds) {
+                            w.or(c -> c.eq(com.ses.entity.gl.GlEntry::getSourceType,
+                                            "INVOICE_PAYMENT_TRANSFER")
+                                    .like(com.ses.entity.gl.GlEntry::getSourceEvent, "%:" + invoiceId));
+                        }
+                    });
+            java.util.Set<Long> invoiceIdSet = new java.util.HashSet<>(invoiceIds);
+            java.util.Set<Long> found = new java.util.HashSet<>();
+            for (com.ses.entity.gl.GlEntry entry : glEntryMapper.selectList(wrapper)) {
+                if (invoiceIdSet.contains(entry.getSourceId())) {
+                    found.add(entry.getSourceId());
+                }
+                String event = entry.getSourceEvent();
+                if (event != null && event.startsWith("RETURN:")) {
+                    parseIdSuffix(event, "RETURN:").ifPresent(found::add);
+                } else if (event != null && event.startsWith("XFER:")) {
+                    String[] parts = event.split(":");
+                    if (parts.length >= 3) parseId(parts[2]).ifPresent(found::add);
+                }
+            }
+            found.retainAll(invoiceIdSet);
+            rows.forEach(r -> r.setGlEntryExists(found.contains(r.getId())));
+        } catch (RuntimeException e) {
+            rows.forEach(r -> r.setGlEntryExists(Boolean.FALSE));
+        }
+    }
+
+    private void markBpPaymentGlEntryExists(java.util.List<BpPaymentListDto> rows) {
+        if (rows == null || rows.isEmpty()) return;
+        rows.forEach(r -> r.setGlEntryExists(Boolean.FALSE));
+        java.util.List<Long> entityIds = glLinkAllowedEntityIds();
+        if (entityIds == null) return;
+        try {
+            java.util.List<Long> bpIds = rows.stream().map(BpPaymentListDto::getId)
+                    .filter(java.util.Objects::nonNull).toList();
+            if (bpIds.isEmpty()) return;
+            java.util.Set<Long> found = glEntryMapper.selectList(
+                            new com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper<com.ses.entity.gl.GlEntry>()
+                                    .select(com.ses.entity.gl.GlEntry::getSourceId)
+                                    .eq(com.ses.entity.gl.GlEntry::getTenantId, glScopeService.requireTenantId())
+                                    .in(com.ses.entity.gl.GlEntry::getLegalEntityId, entityIds)
+                                    .eq(com.ses.entity.gl.GlEntry::getSourceType,
+                                            com.ses.service.gl.GlAutoPostingService.SRC_BP_PAYMENT)
+                                    .in(com.ses.entity.gl.GlEntry::getSourceId, bpIds))
+                    .stream().map(com.ses.entity.gl.GlEntry::getSourceId)
+                    .collect(java.util.stream.Collectors.toSet());
+            rows.forEach(r -> r.setGlEntryExists(found.contains(r.getId())));
+        } catch (RuntimeException e) {
+            rows.forEach(r -> r.setGlEntryExists(Boolean.FALSE));
+        }
+    }
+
+    private void markPaymentGlEntryExists(java.util.List<com.ses.dto.invoice.InvoicePaymentResponse> rows) {
+        if (rows == null || rows.isEmpty()) return;
+        rows.forEach(r -> r.setGlEntryExists(Boolean.FALSE));
+        java.util.List<Long> entityIds = glLinkAllowedEntityIds();
+        if (entityIds == null) return;
+        try {
+            java.util.List<Long> paymentIds = rows.stream()
+                    .map(com.ses.dto.invoice.InvoicePaymentResponse::getId)
+                    .filter(java.util.Objects::nonNull).toList();
+            if (paymentIds.isEmpty()) return;
+            java.util.List<String> paymentEvents = paymentIds.stream()
+                    .map(id -> "PAYMENT:" + id).toList();
+            var wrapper = new com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper<com.ses.entity.gl.GlEntry>()
+                    .select(com.ses.entity.gl.GlEntry::getSourceType, com.ses.entity.gl.GlEntry::getSourceEvent)
+                    .eq(com.ses.entity.gl.GlEntry::getTenantId, glScopeService.requireTenantId())
+                    .in(com.ses.entity.gl.GlEntry::getLegalEntityId, entityIds)
+                    .and(w -> {
+                        w.and(a -> a.eq(com.ses.entity.gl.GlEntry::getSourceType,
+                                        com.ses.service.gl.GlAutoPostingService.SRC_INVOICE_PAYMENT)
+                                .in(com.ses.entity.gl.GlEntry::getSourceEvent, paymentEvents));
+                        for (Long paymentId : paymentIds) {
+                            w.or(b -> b.eq(com.ses.entity.gl.GlEntry::getSourceType,
+                                            com.ses.service.gl.GlAutoPostingService.SRC_INVOICE_PAYMENT_TRANSFER)
+                                    .likeRight(com.ses.entity.gl.GlEntry::getSourceEvent,
+                                            "XFER:" + paymentId + ":"));
+                        }
+                    });
+            java.util.Set<Long> found = new java.util.HashSet<>();
+            for (com.ses.entity.gl.GlEntry entry : glEntryMapper.selectList(wrapper)) {
+                String event = entry.getSourceEvent();
+                if (event == null) continue;
+                if (event.startsWith("PAYMENT:")) {
+                    parseIdSuffix(event, "PAYMENT:").ifPresent(found::add);
+                } else if (event.startsWith("XFER:")) {
+                    String[] parts = event.split(":");
+                    if (parts.length >= 3) parseId(parts[1]).ifPresent(found::add);
+                }
+            }
+            found.retainAll(new java.util.HashSet<>(paymentIds));
+            rows.forEach(r -> r.setGlEntryExists(found.contains(r.getId())));
+        } catch (RuntimeException e) {
+            rows.forEach(r -> r.setGlEntryExists(Boolean.FALSE));
+        }
+    }
+
+    /** source_event の末尾IDを安全に読む（壊れた値で一覧全体のリンクを落とさない）。 */
+    private static java.util.Optional<Long> parseIdSuffix(String event, String prefix) {
+        return parseId(event.substring(prefix.length()));
+    }
+
+    private static java.util.Optional<Long> parseId(String value) {
+        try {
+            return java.util.Optional.of(Long.valueOf(value));
+        } catch (NumberFormatException e) {
+            return java.util.Optional.empty();
+        }
+    }
+
     @GetMapping("/bp-payments")
     public ApiResult<?> bpPaymentsList(@RequestParam(required = false) String month,
                                     @RequestParam(required = false) String status) {
@@ -350,6 +520,7 @@ public class InvoiceApiController {
             list = bpPaymentMapper.selectListWithDetailsScoped(month, status, contractIds, organizationIds,
                     directUserIds, asOf);
         }
+        markBpPaymentGlEntryExists(list);
         return ApiResult.success(list);
     }
 

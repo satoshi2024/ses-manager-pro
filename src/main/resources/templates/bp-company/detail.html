@@ -139,7 +139,7 @@
                     <h6 class="mb-0 text-white"><i class="bi bi-file-earmark-text me-2"></i><span th:text="#{bpCompany.terms.title}">支払条件設定</span></h6>
                 </div>
                 <div class="card-body">
-                    <div class="row g-3">
+                    <div class="row g-3 mb-3">
                         <div class="col-md-3">
                             <label class="text-muted small" th:text="#{bpCompany.terms.closingDay}">締め日</label>
                             <p class="fw-bold text-white mb-0" id="termsClosingDay">-</p>
@@ -156,7 +156,54 @@
                             <label class="text-muted small" th:text="#{bpCompany.terms.feeBearer}">振込手数料負担</label>
                             <p class="fw-bold text-white mb-0" id="termsFeeBearer">-</p>
                         </div>
+                        <div class="col-md-12">
+                            <label class="text-muted small" th:text="#{bpCompany.terms.effectivePeriod}">有効期間</label>
+                            <p class="fw-bold text-white mb-0" id="termsEffectivePeriod">-</p>
+                        </div>
                     </div>
+                    <!-- 取引条件の登録・変更（#1658）。新しい条件は有効開始日から適用し、
+                         無期限の現行条件は開始日の前日で終わる。 -->
+                    <hr class="border-secondary">
+                    <h6 class="text-white mb-2" th:text="#{bpCompany.terms.formTitle}">取引条件を登録・変更</h6>
+                    <p class="text-muted small" th:text="#{bpCompany.terms.formHint}">新しい条件は有効開始日から適用されます。無期限の現行条件は開始日の前日で終わります。</p>
+                    <form id="termsForm">
+                        <div class="row g-3">
+                            <div class="col-md-3">
+                                <label class="form-label text-light small" for="termsEffectiveFrom"><span th:text="#{bpCompany.terms.effectiveFrom}">有効開始日</span> <span class="text-danger">*</span></label>
+                                <input type="date" class="form-control form-bg-dark text-light border-secondary" id="termsEffectiveFrom" required>
+                            </div>
+                            <div class="col-md-3">
+                                <label class="form-label text-light small" th:text="#{bpCompany.terms.effectiveTo}" for="termsEffectiveTo">有効終了日（空欄は無期限）</label>
+                                <input type="date" class="form-control form-bg-dark text-light border-secondary" id="termsEffectiveTo">
+                            </div>
+                            <div class="col-md-3">
+                                <label class="form-label text-light small" for="termsClosingDayInput"><span th:text="#{bpCompany.terms.closingDay}">締め日</span> <span class="text-danger">*</span></label>
+                                <select class="form-select form-bg-dark text-light border-secondary" id="termsClosingDayInput" required></select>
+                            </div>
+                            <div class="col-md-3">
+                                <label class="form-label text-light small" for="termsPaymentMonthInput"><span th:text="#{bpCompany.terms.paymentMonth}">支払月</span> <span class="text-danger">*</span></label>
+                                <select class="form-select form-bg-dark text-light border-secondary" id="termsPaymentMonthInput" required>
+                                    <option value="0" th:text="#{bpCompany.terms.sameMonth}">当月</option>
+                                    <option value="1" selected th:text="#{bpCompany.terms.nextMonth}">翌月</option>
+                                    <option value="2" th:text="#{bpCompany.terms.monthAfterNext}">翌々月</option>
+                                </select>
+                            </div>
+                            <div class="col-md-3">
+                                <label class="form-label text-light small" for="termsPaymentDayInput"><span th:text="#{bpCompany.terms.paymentDay}">支払日</span> <span class="text-danger">*</span></label>
+                                <select class="form-select form-bg-dark text-light border-secondary" id="termsPaymentDayInput" required></select>
+                            </div>
+                            <div class="col-md-3">
+                                <label class="form-label text-light small" for="termsFeeBearerInput"><span th:text="#{bpCompany.terms.feeBearer}">振込手数料負担</span> <span class="text-danger">*</span></label>
+                                <select class="form-select form-bg-dark text-light border-secondary" id="termsFeeBearerInput" required>
+                                    <option value="PAYER" th:text="#{bpCompany.terms.feeBearerPayer}">発注者負担</option>
+                                    <option value="PAYEE" th:text="#{bpCompany.terms.feeBearerPayee}">受注者(BP)負担</option>
+                                </select>
+                            </div>
+                            <div class="col-md-6 d-flex align-items-end">
+                                <button type="button" class="btn btn-primary btn-sm" id="termsSaveBtn" onclick="saveTerms()"><i class="bi bi-save me-1"></i><span th:text="#{common.save}">保存</span></button>
+                            </div>
+                        </div>
+                    </form>
                 </div>
             </div>
         </div>

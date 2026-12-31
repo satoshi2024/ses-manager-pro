@@ -863,8 +863,16 @@ public class WorkRecordServiceImpl extends ServiceImpl<WorkRecordMapper, WorkRec
             com.ses.entity.Engineer engineer = engineerMapper == null ? null
                     : engineerMapper.selectByIdForTenant(contract.getEngineerId(),
                             AccountingTenantContextHolder.requireTenantContext());
-            throw BusinessException.of(400, "error.bpPayment.noBpAffiliation",
-                    engineer == null ? "-" : engineer.getFullName());
+            String engineerName = engineer == null ? "-" : engineer.getFullName();
+            // 所属そのものはあるが対象月を覆っていない場合（開始日が対象月より後・
+            // 終了日が対象月より前）は、「未設定」ではなく対象月と期間確認を案内する（#1659）。
+            java.util.List<com.ses.entity.EngineerBpAffiliation> history =
+                    engineerBpAffiliationService.getAffiliationHistory(contract.getEngineerId());
+            if (history != null && !history.isEmpty()) {
+                throw BusinessException.of(400, "error.bpPayment.noBpAffiliationForMonth",
+                        engineerName, java.time.YearMonth.from(asOf).toString());
+            }
+            throw BusinessException.of(400, "error.bpPayment.noBpAffiliation", engineerName);
         }
         com.ses.entity.BpCompany company = bpCompanyMapper.selectById(affiliation.getBpCompanyId());
         if (company == null || !org.springframework.util.StringUtils.hasText(company.getLegalName())) {

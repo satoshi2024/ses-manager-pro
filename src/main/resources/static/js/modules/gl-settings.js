@@ -61,8 +61,8 @@ $(function () {
             }
             list.forEach(function (s) {
                 $b.append('<tr><td>' + GL.esc(s.effectiveFrom) + '</td><td>' + GL.esc(s.bookkeepingStartDate) + '</td>'
-                    + '<td>' + GL.esc(s.taxPayerType) + '</td><td>' + GL.esc(s.taxAccountingMethod) + '</td>'
-                    + '<td>' + GL.esc(s.taxRoundingMode) + '</td>'
+                    + '<td>' + GL.esc(GL.label('taxPayerType', s.taxPayerType)) + '</td><td>' + GL.esc(GL.label('taxAccountingMethod', s.taxAccountingMethod)) + '</td>'
+                    + '<td>' + GL.esc(GL.label('taxRoundingMode', s.taxRoundingMode)) + '</td>'
                     + '<td>' + GL.esc(s.normalBusinessCycleMonths) + 'か月'
                     + (s.normalBusinessCycleDays ? ' / ' + GL.esc(s.normalBusinessCycleDays) + '日' : '') + '</td></tr>');
             });
@@ -85,10 +85,10 @@ $(function () {
             }
             periods.forEach(function (p) {
                 const editBtn = p.status === 'FINALIZED' ? ''
-                    : '<button type="button" class="btn btn-sm btn-outline-primary btn-edit-period" data-id="' + p.id + '">編集</button>';
+                    : '<button type="button" data-gl-write class="btn btn-sm btn-outline-primary btn-edit-period" data-id="' + p.id + '">編集</button>';
                 $b.append('<tr><td>' + GL.esc(p.periodNumber) + '</td><td>' + GL.esc(p.name) + '</td>'
                     + '<td>' + GL.esc(p.startDate) + '</td><td>' + GL.esc(p.endDate) + '</td>'
-                    + '<td><span class="badge bg-secondary">' + GL.esc(p.status) + '</span></td>'
+                    + '<td><span class="badge bg-secondary">' + GL.esc(GL.label('periodStatus', p.status)) + '</span></td>'
                     + '<td>' + GL.esc(p.taxFiledDate || '—') + '</td><td>' + editBtn + '</td></tr>');
             });
         }).fail(GL.notifyError);
@@ -110,12 +110,12 @@ $(function () {
                     ? '<span class="badge bg-info text-dark">使用中</span>'
                     : '<span class="text-muted small">—</span>';
                 const delBtn = a.usedInPostedEntry ? ''
-                    : ' <button type="button" class="btn btn-sm btn-outline-danger btn-del-acct" data-id="' + a.id + '">削除</button>';
+                    : ' <button type="button" data-gl-write class="btn btn-sm btn-outline-danger btn-del-acct" data-id="' + a.id + '">削除</button>';
                 $b.append('<tr><td><code>' + GL.esc(a.code) + '</code></td><td>' + GL.esc(a.name) + '</td>'
-                    + '<td>' + GL.esc(a.category) + '</td><td>' + GL.esc(a.displaySection) + '</td>'
-                    + '<td>' + GL.esc(a.normalBalance) + '</td><td>' + GL.esc(a.subledgerType) + '</td>'
+                    + '<td>' + GL.esc(GL.label('accountCategory', a.category)) + '</td><td>' + GL.esc(GL.label('displaySection', a.displaySection)) + '</td>'
+                    + '<td>' + GL.esc(GL.label('normalBalance', a.normalBalance)) + '</td><td>' + GL.esc(GL.label('subledgerType', a.subledgerType)) + '</td>'
                     + '<td>' + etaxBadge + '</td><td>' + usedBadge + '</td>'
-                    + '<td><button type="button" class="btn btn-sm btn-outline-primary btn-edit-acct" data-id="' + a.id + '">編集</button>' + delBtn + '</td></tr>');
+                    + '<td><button type="button" data-gl-write class="btn btn-sm btn-outline-primary btn-edit-acct" data-id="' + a.id + '">編集</button>' + delBtn + '</td></tr>');
             });
         }).fail(GL.notifyError);
     }
@@ -440,7 +440,7 @@ $(function () {
                     + '<td><input type="text" class="form-control form-control-sm rule-debit" style="width:100px" value="' + GL.esc(r.debitAccountCode || '') + '" aria-label="' + GL.esc(r.ruleCode + ' debit') + '"></td>'
                     + '<td><input type="text" class="form-control form-control-sm rule-credit" style="width:100px" value="' + GL.esc(r.creditAccountCode || '') + '" aria-label="' + GL.esc(r.ruleCode + ' credit') + '"></td>'
                     + '<td class="small">' + GL.esc(r.taxCode || '—') + '</td>'
-                    + '<td><button type="button" class="btn btn-sm btn-outline-primary btn-save-rule" data-code="' + GL.esc(r.ruleCode) + '">' + GL.esc(SES.i18n.t('common.save', '保存')) + '</button></td></tr>');
+                    + '<td><button type="button" data-gl-write class="btn btn-sm btn-outline-primary btn-save-rule" data-code="' + GL.esc(r.ruleCode) + '">' + GL.esc(SES.i18n.t('common.save', '保存')) + '</button></td></tr>');
             });
         }).fail(GL.notifyError);
     }

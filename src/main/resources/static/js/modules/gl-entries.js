@@ -79,15 +79,15 @@ $(function () {
             }
             list.forEach(function (d) {
                 const balanced = Number(d.difference) === 0 && Number(d.totalDebit) > 0;
-                $b.append('<tr><td>' + GL.esc(d.transactionDate) + '</td><td>' + GL.esc(d.entryType) + '</td>'
+                $b.append('<tr><td>' + GL.esc(d.transactionDate) + '</td><td>' + GL.esc(GL.label('entryType', d.entryType)) + '</td>'
                     + '<td>' + GL.esc(d.summary) + '</td>'
                     + '<td class="text-end">' + GL.yen(d.totalDebit) + '</td>'
                     + '<td class="text-end">' + GL.yen(d.totalCredit) + '</td>'
                     + '<td class="text-end ' + (balanced ? 'text-success' : 'text-danger fw-bold') + '">' + GL.yen(d.difference) + '</td>'
                     + '<td class="text-nowrap">'
-                    + '<button type="button" class="btn btn-sm btn-outline-primary btn-edit-draft me-1" data-id="' + d.id + '">編集</button>'
-                    + '<button type="button" class="btn btn-sm btn-primary btn-post-draft me-1" data-id="' + d.id + '" data-version="' + (d.version == null ? '' : d.version) + '"' + (balanced ? '' : ' disabled') + '>確定</button>'
-                    + '<button type="button" class="btn btn-sm btn-outline-danger btn-del-draft" data-id="' + d.id + '">削除</button>'
+                    + '<button type="button" data-gl-write class="btn btn-sm btn-outline-primary btn-edit-draft me-1" data-id="' + d.id + '">編集</button>'
+                    + '<button type="button" data-gl-write class="btn btn-sm btn-primary btn-post-draft me-1" data-id="' + d.id + '" data-version="' + (d.version == null ? '' : d.version) + '"' + (balanced ? '' : ' disabled') + '>確定</button>'
+                    + '<button type="button" data-gl-write class="btn btn-sm btn-outline-danger btn-del-draft" data-id="' + d.id + '">削除</button>'
                     + '</td></tr>');
             });
         }).fail(GL.notifyError);
@@ -111,7 +111,7 @@ $(function () {
             }
             list.forEach(function (e) {
                 $b.append('<tr><td>' + GL.esc(e.entryNumber) + '</td><td>' + GL.esc(e.transactionDate) + '</td>'
-                    + '<td>' + GL.esc(e.entryType) + '</td><td>' + GL.esc(e.summary) + '</td>'
+                    + '<td>' + GL.esc(GL.label('entryType', e.entryType)) + '</td><td>' + GL.esc(e.summary) + '</td>'
                     + '<td class="text-end">' + GL.yen(e.totalDebit) + '</td>'
                     + '<td class="text-end">' + GL.yen(e.totalCredit) + '</td>'
                     + '<td>' + GL.entryBadges(e) + '</td>'
@@ -145,10 +145,10 @@ $(function () {
                 const badgeCls = p.status === 'PENDING' ? 'bg-warning text-dark'
                     : (p.status === 'RESOLVED' ? 'bg-success' : 'bg-secondary');
                 const retryBtn = (p.status === 'PENDING' && p.postingRequestId)
-                    ? '<button type="button" class="btn btn-sm btn-outline-primary me-1 btn-retry-pending" data-id="' + p.id + '">' + GL.esc(SES.i18n.t('gl.pending.retry', 'もう一度作る')) + '</button>'
+                    ? '<button type="button" data-gl-write class="btn btn-sm btn-outline-primary me-1 btn-retry-pending" data-id="' + p.id + '">' + GL.esc(SES.i18n.t('gl.pending.retry', 'もう一度作る')) + '</button>'
                     : '';
                 const actionHtml = p.status === 'PENDING'
-                    ? retryBtn + '<button type="button" class="btn btn-sm btn-outline-secondary btn-ignore-pending" data-id="' + p.id + '">' + GL.esc(SES.i18n.t('gl.pending.ignore', '無視する')) + '</button>'
+                    ? retryBtn + '<button type="button" data-gl-write class="btn btn-sm btn-outline-secondary btn-ignore-pending" data-id="' + p.id + '">' + GL.esc(SES.i18n.t('gl.pending.ignore', '無視する')) + '</button>'
                     : '';
                 $b.append('<tr><td>' + GL.esc(p.workMonth) + '</td>'
                     + '<td>' + GL.esc(p.sourceType) + ' #' + GL.esc(p.sourceId) + '</td>'
@@ -201,7 +201,7 @@ $(function () {
         $tr.append('<td><input type="number" step="0.01" class="form-control form-control-sm text-end ln-qty" value="' + GL.esc(d.quantity == null ? '' : d.quantity) + '"></td>');
         $tr.append('<td><input type="number" step="0.01" class="form-control form-control-sm text-end ln-unit-price" value="' + GL.esc(d.unitPrice == null ? '' : d.unitPrice) + '"></td>');
         $tr.append('<td><input type="text" class="form-control form-control-sm ln-desc" value="' + GL.esc(d.description || '') + '"></td>');
-        $tr.append('<td><button type="button" class="btn btn-sm btn-outline-danger ln-remove">&times;</button></td>');
+        $tr.append('<td><button type="button" data-gl-write class="btn btn-sm btn-outline-danger ln-remove">&times;</button></td>');
         $('#enLinesBody').append($tr);
 
         const inputEl = $tr.find('.ln-acct-input')[0];
@@ -312,8 +312,11 @@ $(function () {
             (e.linkedCorrectionEntryIds || []).forEach(function (cid) {
                 links.push('<a href="#" class="btn-jump-entry me-2" data-id="' + cid + '">訂正仕訳 #' + cid + '</a>');
             });
-            if (['INVOICE', 'INVOICE_PAYMENT', 'INVOICE_RETURN'].includes(e.sourceType) && e.sourceId && GL.canOpenMenu('invoice')) {
+            if (['INVOICE', 'INVOICE_PAYMENT', 'INVOICE_RETURN', 'INVOICE_PAYMENT_TRANSFER'].includes(e.sourceType) && e.sourceId && GL.canOpenMenu('invoice')) {
                 links.push('<a href="/invoice?highlight=' + e.sourceId + '" class="me-2">' + GL.esc(SES.i18n.t('gl.entry.sourceInvoice', '請求書')) + ' #' + e.sourceId + '</a>');
+            }
+            if (e.sourceType === 'BP_PAYMENT' && e.sourceId && GL.canOpenMenu('invoice')) {
+                links.push('<a href="/invoice?tab=bp-payment&bpPaymentId=' + e.sourceId + '" class="me-2">' + GL.esc(SES.i18n.t('gl.entry.sourceBpPayment', 'BP支払')) + ' #' + e.sourceId + '</a>');
             }
             if (e.sourceType === 'EXPENSE_REQUEST' && e.sourceId && GL.canOpenMenu('expenseManagement')) {
                 links.push('<a href="/expenses?openId=' + e.sourceId + '" class="me-2">' + GL.esc(SES.i18n.t('gl.entry.sourceExpense', '経費')) + ' #' + e.sourceId + '</a>');
@@ -322,7 +325,7 @@ $(function () {
             let html = '<div class="row g-2 mb-3 small">'
                 + '<div class="col-md-3"><strong>番号:</strong> ' + GL.esc(e.entryNumber) + '</div>'
                 + '<div class="col-md-3"><strong>取引日:</strong> ' + GL.esc(e.transactionDate) + '</div>'
-                + '<div class="col-md-3"><strong>種別:</strong> ' + GL.esc(e.entryType) + ' ' + GL.entryBadges(e) + '</div>'
+                + '<div class="col-md-3"><strong>種別:</strong> ' + GL.esc(GL.label('entryType', e.entryType)) + ' ' + GL.entryBadges(e) + '</div>'
                 + '<div class="col-md-3"><strong>入力日時:</strong> ' + GL.esc((e.enteredAt || '').replace('T', ' ').slice(0, 19)) + '</div>'
                 + '<div class="col-md-6"><strong>摘要:</strong> ' + GL.esc(e.summary) + '</div>'
                 + '<div class="col-md-3"><strong>入力者:</strong> ' + GL.esc(e.enteredByName || '') + '</div>'
@@ -639,7 +642,8 @@ $(function () {
     });
 
     $('#btnIntegrityCheck').on('click', function () {
-        const url = entityId ? '/api/general-ledger/integrity-check?legalEntityId=' + entityId : '/api/general-ledger/integrity-check';
+        if (!GL.requireEntityId(entityId)) return;
+        const url = '/api/general-ledger/integrity-check?legalEntityId=' + entityId;
         GL.api(url).then(function (r) {
             const $a = $('#glIntegrityAlert').removeClass('d-none alert-success alert-danger');
             if (r.ok) {
@@ -656,6 +660,8 @@ $(function () {
     $('#epReset').on('click', function () { postedPage = 1; $('#epFrom,#epTo,#epSummary,#epType').val(''); loadPosted(); });
 
     const openInvoiceId = new URLSearchParams(window.location.search).get('invoiceId');
+    const openBpPaymentId = new URLSearchParams(window.location.search).get('bpPaymentId');
+    const openInvoicePaymentId = new URLSearchParams(window.location.search).get('invoicePaymentId');
     GL.loadLegalEntities('#glLegalEntitySelect', function (id) {
         entityId = id;
         loadMasters().then(function () { loadDrafts(); loadPosted(); loadPending(); });
@@ -665,11 +671,20 @@ $(function () {
             loadDrafts();
             loadPosted();
             loadPending();
-            if (openInvoiceId && /^\d+$/.test(openInvoiceId)) {
-                GL.api('/api/general-ledger/entries/by-invoice/' + openInvoiceId + '?legalEntityId=' + entityId)
+            // 元データ（請求書・BP支払・入金）からの逆リンク（#1660）。
+            // 仕訳が複数ある場合は最新の1件を開く（取消・訂正は関連リンクで辿れる）。
+            const openSource = openBpPaymentId && /^\d+$/.test(openBpPaymentId)
+                ? '/api/general-ledger/entries/by-bp-payment/' + openBpPaymentId
+                : openInvoicePaymentId && /^\d+$/.test(openInvoicePaymentId)
+                    ? '/api/general-ledger/entries/by-invoice-payment/' + openInvoicePaymentId
+                    : openInvoiceId && /^\d+$/.test(openInvoiceId)
+                        ? '/api/general-ledger/entries/by-invoice/' + openInvoiceId
+                        : null;
+            if (openSource) {
+                GL.api(openSource + '?legalEntityId=' + entityId)
                     .then(function (list) {
                         if (list && list.length > 0) {
-                            openEntryDetail(list[0].id);
+                            openEntryDetail(list[list.length - 1].id);
                         }
                     });
             }

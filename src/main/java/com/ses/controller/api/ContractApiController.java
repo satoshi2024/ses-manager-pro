@@ -294,10 +294,19 @@ public class ContractApiController {
         result.setNegativeProfit(negativeProfit);
         // 所属BPの無いBP要員は発注コンプライアンスを検査できない。保存は止めず、その場で知らせる
         // （稼働開始は ContractServiceImpl の検査が止める。#984）。
-        if (contractService.isBpAffiliationMissing(contract)) {
+        // 所属はあるが判定日を覆っていない場合はその旨の code で知らせる（#1659 横掃）。
+        var affiliationFindings = contractService.bpCompliancePrecheck(contract);
+        String affiliationCode = (affiliationFindings == null
+                ? java.util.List.<com.ses.dto.compliance.ProcurementComplianceFinding>of()
+                : affiliationFindings).stream()
+                .map(com.ses.dto.compliance.ProcurementComplianceFinding::getCode)
+                .filter(code -> "MISSING_BP_AFFILIATION".equals(code)
+                        || "BP_AFFILIATION_NOT_EFFECTIVE".equals(code))
+                .findFirst().orElse(null);
+        if (affiliationCode != null) {
             findings = new java.util.ArrayList<>(findings);
-            findings.add(new com.ses.dto.compliance.ComplianceFinding("MISSING_BP_AFFILIATION", "ERROR",
-                    messageSource.getMessage("error.contract.bpCompliance.finding.MISSING_BP_AFFILIATION", null,
+            findings.add(new com.ses.dto.compliance.ComplianceFinding(affiliationCode, "ERROR",
+                    messageSource.getMessage("error.contract.bpCompliance.finding." + affiliationCode, null,
                             org.springframework.context.i18n.LocaleContextHolder.getLocale()),
                     contract.getId()));
         }

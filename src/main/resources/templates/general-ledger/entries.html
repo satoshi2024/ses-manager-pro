@@ -16,7 +16,7 @@
             <label for="glLegalEntitySelect" class="form-label mb-0 small fw-bold" th:text="#{gl.common.legalEntity}">法人</label>
             <select id="glLegalEntitySelect" class="form-select form-select-sm" style="width: auto; min-width: 200px;"></select>
             <button type="button" class="btn btn-sm btn-outline-secondary" id="btnIntegrityCheck" th:text="#{gl.entries.integrityCheck}">整合点検</button>
-            <button type="button" class="btn btn-sm btn-primary" id="btnNewEntry" th:text="#{gl.entries.new}">新規仕訳</button>
+            <button type="button" class="btn btn-sm btn-primary" data-gl-write id="btnNewEntry" th:text="#{gl.entries.new}">新規仕訳</button>
         </div>
     </div>
 
@@ -58,12 +58,12 @@
                         <div class="col-md-2"><label for="epType" class="form-label small" th:text="#{gl.entry.type}">種別</label>
                             <select id="epType" class="form-select form-select-sm">
                                 <option value="" th:text="#{common.all}">すべて</option>
-                                <option value="NORMAL">NORMAL</option>
-                                <option value="OPENING">OPENING</option>
-                                <option value="CLOSING_ADJ">CLOSING_ADJ</option>
-                                <option value="CARRY_FORWARD">CARRY_FORWARD</option>
-                                <option value="REVERSAL">REVERSAL</option>
-                                <option value="CORRECTION">CORRECTION</option>
+                                <option value="NORMAL" th:text="#{gl.label.entryType.NORMAL}">通常</option>
+                                <option value="OPENING" th:text="#{gl.label.entryType.OPENING}">開始残高</option>
+                                <option value="CLOSING_ADJ" th:text="#{gl.label.entryType.CLOSING_ADJ}">決算整理</option>
+                                <option value="CARRY_FORWARD" th:text="#{gl.label.entryType.CARRY_FORWARD}">損益振替</option>
+                                <option value="REVERSAL" th:text="#{gl.label.entryType.REVERSAL}">取消</option>
+                                <option value="CORRECTION" th:text="#{gl.label.entryType.CORRECTION}">訂正</option>
                             </select>
                         </div>
                         <div class="col-md-3 d-flex gap-2">
@@ -127,10 +127,10 @@
                         <div class="col-md-2"><label for="enDate" class="form-label small" th:text="#{gl.entry.txDate}">取引日</label><input type="date" id="enDate" class="form-control form-control-sm" required></div>
                         <div class="col-md-2"><label for="enType" class="form-label small" th:text="#{gl.entry.type}">種別</label>
                             <select id="enType" class="form-select form-select-sm">
-                                <option value="NORMAL">NORMAL</option>
-                                <option value="OPENING">OPENING</option>
-                                <option value="CLOSING_ADJ">CLOSING_ADJ</option>
-                                <option value="CARRY_FORWARD">CARRY_FORWARD</option>
+                                <option value="NORMAL" th:text="#{gl.label.entryType.NORMAL}">通常</option>
+                                <option value="OPENING" th:text="#{gl.label.entryType.OPENING}">開始残高</option>
+                                <option value="CLOSING_ADJ" th:text="#{gl.label.entryType.CLOSING_ADJ}">決算整理</option>
+                                <option value="CARRY_FORWARD" th:text="#{gl.label.entryType.CARRY_FORWARD}">損益振替</option>
                             </select>
                         </div>
                         <div class="col-md-3"><label for="enTemplateSelect" class="form-label small" th:text="#{gl.settings.tab.template}">ひな形から反映</label>
@@ -164,7 +164,7 @@
                         </table>
                     </div>
                     <div class="d-flex flex-wrap justify-content-between align-items-center mb-2 gap-2">
-                        <button type="button" class="btn btn-sm btn-outline-secondary" id="btnAddLine" th:text="#{gl.entry.addLine}">行を追加</button>
+                        <button type="button" class="btn btn-sm btn-outline-secondary" data-gl-write id="btnAddLine" th:text="#{gl.entry.addLine}">行を追加</button>
                         <div class="d-flex gap-3 fw-bold small">
                             <span><span th:text="#{gl.entry.debit}">借方合計</span>: <span id="enDebitTotal">0</span></span>
                             <span><span th:text="#{gl.entry.credit}">貸方合計</span>: <span id="enCreditTotal">0</span></span>
@@ -174,8 +174,8 @@
                 </div>
                 <div class="modal-footer">
                     <button type="button" class="btn btn-secondary" data-bs-dismiss="modal" th:text="#{common.cancel}">キャンセル</button>
-                    <button type="button" class="btn btn-outline-primary" id="btnSaveDraft" th:text="#{gl.entry.saveDraft}">下書き保存</button>
-                    <button type="button" class="btn btn-primary" id="btnPostEntry" disabled th:text="#{gl.entry.post}">確定する</button>
+                    <button type="button" class="btn btn-outline-primary" data-gl-write id="btnSaveDraft" th:text="#{gl.entry.saveDraft}">下書き保存</button>
+                    <button type="button" class="btn btn-primary" data-gl-write id="btnPostEntry" disabled th:text="#{gl.entry.post}">確定する</button>
                 </div>
             </div>
         </div>
@@ -192,11 +192,11 @@
                 <div class="modal-body" id="glEntryDetailBody"></div>
                 <div class="modal-footer flex-wrap gap-2">
                     <div class="me-auto d-flex align-items-center gap-2">
-                        <input type="file" id="enAttachmentFile" class="form-control form-control-sm" style="max-width:260px;" th:aria-label="#{gl.entry.attachmentFile}">
-                        <button type="button" class="btn btn-sm btn-outline-secondary" id="btnUploadEntryAtt" th:text="#{gl.entry.uploadAttachment}">証憑添付</button>
+                        <input type="file" data-gl-write id="enAttachmentFile" class="form-control form-control-sm" style="max-width:260px;" th:aria-label="#{gl.entry.attachmentFile}">
+                        <button type="button" class="btn btn-sm btn-outline-secondary" data-gl-write id="btnUploadEntryAtt" th:text="#{gl.entry.uploadAttachment}">証憑添付</button>
                     </div>
-                    <button type="button" class="btn btn-outline-danger" id="btnOpenReverse" th:text="#{gl.entry.reverse}">取消（反対仕訳）</button>
-                    <button type="button" class="btn btn-outline-warning" id="btnOpenCorrect" th:text="#{gl.entry.correct}">訂正（取消＋新規）</button>
+                    <button type="button" class="btn btn-outline-danger" data-gl-write id="btnOpenReverse" th:text="#{gl.entry.reverse}">取消（反対仕訳）</button>
+                    <button type="button" class="btn btn-outline-warning" data-gl-write id="btnOpenCorrect" th:text="#{gl.entry.correct}">訂正（取消＋新規）</button>
                     <button type="button" class="btn btn-secondary" data-bs-dismiss="modal" th:text="#{common.close}">閉じる</button>
                 </div>
             </div>

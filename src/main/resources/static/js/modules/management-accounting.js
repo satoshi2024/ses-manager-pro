@@ -256,6 +256,13 @@
     function importBudgetCsv() {
         var input = document.getElementById('budgetCsvFile');
         if (!input.files || !input.files.length) { return; }
+        // 上限（10MB）超過は送る前に理由と分け方を示す（#1664）
+        if (input.files[0].size > 10 * 1024 * 1024) {
+            showError(t('error.import.csvTooLarge',
+                'CSVファイルが大きすぎます（10MBまで）。期間や対象を分けて、10MB以内のCSVで取り込んでください。'));
+            input.value = '';
+            return;
+        }
         var form = new FormData();
         form.append('file', input.files[0]);
         $('#btnBudgetCsvImport').prop('disabled', true);

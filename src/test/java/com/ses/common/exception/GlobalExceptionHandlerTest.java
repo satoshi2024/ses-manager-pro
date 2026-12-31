@@ -60,6 +60,48 @@ class GlobalExceptionHandlerTest {
     }
 
     /**
+     * #1664: CSV取込で上限（10MB）を超えたら、汎用の413文言ではなく上限と分け方の案内を返す。
+     * CSV以外の添付は従来の汎用文言のまま。
+     */
+    @Test
+    void CSV取込の上限超過413は上限と分け方を案内し他の添付は汎用文言のまま() {
+        GlobalExceptionHandler handler = new GlobalExceptionHandler();
+        StaticMessageSource source = new StaticMessageSource();
+        source.addMessage("error.import.csvTooLarge", java.util.Locale.getDefault(),
+                "CSVファイルが大きすぎます（10MBまで）。期間や対象を分けて取り込んでください。");
+        source.addMessage("error.http.413", java.util.Locale.getDefault(), "送信データのサイズが上限を超えています。");
+        org.springframework.test.util.ReflectionTestUtils.setField(handler, "messageSource", source);
+        var ex = new org.springframework.web.multipart.MaxUploadSizeExceededException(10L * 1024 * 1024);
+        try {
+            for (String path : new String[]{
+                    "/api/general-ledger/bank-statements/preview",
+                    "/api/general-ledger/bank-statements/import",
+                    "/api/engineers/import-csv",
+                    "/api/general-ledger/comparison/import-trial-csv",
+                    "/api/management-accounting/budgets/csv",
+                    "/api/health-checks/import-csv/preview",
+                    "/api/stress-checks/7/import-csv"}) {
+                var request = new org.springframework.mock.web.MockHttpServletRequest("POST", path);
+                org.springframework.web.context.request.RequestContextHolder.setRequestAttributes(
+                        new org.springframework.web.context.request.ServletRequestAttributes(request));
+                var response = handler.handleMaxUploadSizeExceeded(ex);
+                assertEquals(413, response.getStatusCode().value(), path);
+                assertEquals("CSVファイルが大きすぎます（10MBまで）。期間や対象を分けて取り込んでください。",
+                        response.getBody().getMessage(), path);
+            }
+            var other = new org.springframework.mock.web.MockHttpServletRequest("POST", "/api/files/upload");
+            org.springframework.web.context.request.RequestContextHolder.setRequestAttributes(
+                    new org.springframework.web.context.request.ServletRequestAttributes(other));
+            var response = handler.handleMaxUploadSizeExceeded(ex);
+            assertEquals(413, response.getStatusCode().value());
+            assertEquals("送信データのサイズが上限を超えています。", response.getBody().getMessage());
+        } finally {
+            org.springframework.web.context.request.RequestContextHolder.resetRequestAttributes();
+            CorrelationContext.clear();
+        }
+    }
+
+    /**
      * NF-02 P3-N2-1: 添付できないファイル形式（415）は500（SYSTEM）へ丸めず、status行・本文とも415と
      * 設定済みkeyの文言で返す。keyを解決できない場合は業務エラーの固定文言（400と同じ）にする。
      */
