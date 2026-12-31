@@ -323,6 +323,65 @@ public class MessageBundleConsistencyTest {
         }
     }
 
+    /**
+     * PR #1701 レビュー中1: 請求書の税区分「対象外（不課税）」と「非課税」は
+     * 別の税区分なので、どの言語でも同じ文言になってはならない。
+     * zh/ko の PDF ラベル（invoice.pdf.exempt / invoice.pdf.nonTaxable）が
+     * ともに免税/면세 になっていたため、編集・印刷・PDF の3面すべてで
+     * 対象外と非課税の文言を固定し、同義の税区分キー（経費・消費税集計）でも
+     * 両者が食い違わないことを実バンドルから読んで確かめる。
+     * 「免税/면세/Exempt」は免税事業者・輸出免税の語であり、対象外にも非課税にも使わない。
+     */
+    @Test
+    public void testOutOfScopeAndNonTaxableLabelsDifferInAllBundles() throws Exception {
+        // bundle -> {対象外の文言, 非課税の文言}
+        Map<String, String[]> expected = Map.of(
+                "messages.properties", new String[]{"対象外", "非課税"},
+                "messages_en.properties", new String[]{"Out of scope", "Non-taxable"},
+                "messages_zh_CN.properties", new String[]{"不征税", "非课税"},
+                "messages_ko.properties", new String[]{"대상 외", "비과세"});
+        List<String> outOfScopeKeys = List.of(
+                "invoice.edit.taxExempt", "invoice.print.exemptAmount", "invoice.pdf.exempt");
+        List<String> nonTaxableKeys = List.of(
+                "invoice.edit.taxNonTaxable", "invoice.print.nonTaxableAmount", "invoice.pdf.nonTaxable");
+        // 同義の税区分キー対（対象外側, 非課税側）。文言の完全一致までは求めず、区別できることだけを見る
+        List<String[]> synonymousPairs = List.of(
+                new String[]{"expense.taxCode.outOfScope", "expense.taxCode.nonTaxable"},
+                new String[]{"gl.ye.js.cat.OUT_OF_SCOPE", "gl.ye.js.cat.NON_TAXABLE"});
+
+        for (String bundle : EXPECTED_BUNDLES) {
+            Properties properties = new Properties();
+            try (java.io.Reader reader = new InputStreamReader(
+                    new ClassPathResource(bundle).getInputStream(), StandardCharsets.UTF_8)) {
+                properties.load(reader);
+            }
+            String[] labels = expected.get(bundle);
+            assertNotEquals(labels[0], labels[1], bundle + " の期待文言自体が同じです");
+            for (String key : outOfScopeKeys) {
+                assertEquals(labels[0], properties.getProperty(key),
+                        bundle + " の " + key + "（対象外）の文言が想定と違います");
+            }
+            for (String key : nonTaxableKeys) {
+                assertEquals(labels[1], properties.getProperty(key),
+                        bundle + " の " + key + "（非課税）の文言が想定と違います");
+            }
+            for (int i = 0; i < outOfScopeKeys.size(); i++) {
+                assertNotEquals(properties.getProperty(outOfScopeKeys.get(i)),
+                        properties.getProperty(nonTaxableKeys.get(i)),
+                        bundle + " で対象外と非課税が同じ文言です: "
+                                + outOfScopeKeys.get(i) + " / " + nonTaxableKeys.get(i));
+            }
+            for (String[] pair : synonymousPairs) {
+                String outOfScope = properties.getProperty(pair[0]);
+                String nonTaxable = properties.getProperty(pair[1]);
+                assertNotNull(outOfScope, bundle + " に " + pair[0] + " がありません");
+                assertNotNull(nonTaxable, bundle + " に " + pair[1] + " がありません");
+                assertNotEquals(outOfScope, nonTaxable,
+                        bundle + " で対象外と非課税が同じ文言です: " + pair[0] + " / " + pair[1]);
+            }
+        }
+    }
+
     private Set<String> extractArgs(Pattern p, String val) {
         Set<String> args = new HashSet<>();
         Matcher m = p.matcher(val);

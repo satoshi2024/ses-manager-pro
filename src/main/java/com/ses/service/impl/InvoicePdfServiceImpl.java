@@ -95,7 +95,7 @@ public class InvoicePdfServiceImpl implements InvoicePdfService {
                             "No", "Item / Description", "Qty", "Unit", "Unit Price", "Amount", "Tax",
                             "Description", "Total (incl. tax)",
                             "Original Invoice No.: ", "Original Transaction Date: ",
-                            "Settlement range", "Actual", "taxable", "Tax", "Exempt", "Non-taxable", "reduced",
+                            "Settlement range", "Actual", "taxable", "Tax", "Out of scope", "Non-taxable", "reduced",
                             "Project", "Period", "Upper limit", "Lower limit", "lot")
                     : new Labels("請求書", "返還請求書", "ご請求金額（税込）", "返還金額（税込）", "お支払期限:",
                             "下記のとおりご請求申し上げます。", "下記のとおり返還いたします。",

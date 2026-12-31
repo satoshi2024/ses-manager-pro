@@ -45,7 +45,7 @@ class PdfZhKoLabelSeparatorTest {
                 "特此向贵方请款如下。", "特此返还如下金额。", "汇款账户： ", "备注： ",
                 "No", "品目、内容", "数量", "单位", "单价", "金额", "税率",
                 "摘要", "合计（含税）", "原发票号码： ", "原交易日期： ",
-                "结算范围", "实际", "应税小计", "消费税", "免税", "非应税", "优惠税率",
+                "结算范围", "实际", "应税小计", "消费税", "不征税", "非课税", "优惠税率",
                 "项目", "期间", "上限", "下限", "项");
     }
 
@@ -90,7 +90,7 @@ class PdfZhKoLabelSeparatorTest {
         String totals = String.join("\n", model.totalLines());
         assertTrue(totals.contains("10% 应税小计：JPY 900,000"), totals);
         assertTrue(totals.contains("消费税（消費税）：JPY 90,000"), totals);
-        assertTrue(totals.contains("免税（対象外）：JPY 20,000"), totals);
+        assertTrue(totals.contains("不征税（対象外）：JPY 20,000"), totals);
         assertTrue(totals.contains("合计（含税）：JPY 1,100,000"), totals);
         assertFalse(totals.contains(": "), totals);
         assertFalse(totals.contains(";"), totals);
@@ -108,7 +108,7 @@ class PdfZhKoLabelSeparatorTest {
                 "아래와 같이 청구합니다.", "아래와 같이 반환합니다.", "송금처： ", "비고： ",
                 "No", "품목/내용", "수량", "단위", "단가", "금액", "세율",
                 "적요", "합계(세금 포함)", "원본 청구서 번호： ", "원거래일： ",
-                "정산 범위", "실적", "과세 소계", "소비세", "면세", "비과세", "경감",
+                "정산 범위", "실적", "과세 소계", "소비세", "대상 외", "비과세", "경감",
                 "프로젝트", "기간", "상한", "하한", "건");
         var model = InvoicePdfServiceImpl.buildModel(detail, null, null, null, labels, KO);
 

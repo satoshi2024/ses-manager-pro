@@ -912,17 +912,17 @@ class GlAutoPostingH2IntegrationTest {
         jdbcTemplate.update("UPDATE m_gl_account SET enabled = 0 WHERE legal_entity_id = ? AND code = '1130'", ENTITY_ID);
         jdbcTemplate.update("INSERT INTO t_invoice (id, legal_entity_id, customer_id, invoice_no, billing_month, status, "
                 + "subtotal, tax, total, issued_date, invoice_type, deleted_flag) "
-                + "VALUES (168201, ?, 9301, 'INV-H3', '2026-10', '送付済', 100000, 10000, 110000, '2026-11-05', 'NORMAL', 0)", ENTITY_ID);
+                + "VALUES (9320, ?, 9301, 'INV-H3', '2026-10', '送付済', 100000, 10000, 110000, '2026-11-05', 'NORMAL', 0)", ENTITY_ID);
 
         Long req1 = autoPostingService.enqueue("default", ENTITY_ID,
-                GlAutoPostingService.SRC_INVOICE, 168201L, GlAutoPostingService.EVT_INVOICE_SENT,
+                GlAutoPostingService.SRC_INVOICE, 9320L, GlAutoPostingService.EVT_INVOICE_SENT,
                 LocalDate.of(2026, 10, 31), null, 9000L);
         assertThat(autoPostingService.dispatchRequest(req1).getStatus()).isEqualTo("STOPPED");
 
         // 未送付に戻す → 古い停止依頼・pending行が無効化される
-        jdbcTemplate.update("UPDATE t_invoice SET status = '未送付' WHERE id = 168201");
+        jdbcTemplate.update("UPDATE t_invoice SET status = '未送付' WHERE id = 9320");
         autoPostingService.dispatchRequest(autoPostingService.enqueue("default", ENTITY_ID,
-                GlAutoPostingService.SRC_INVOICE, 168201L, GlAutoPostingService.EVT_INVOICE_UNSENT,
+                GlAutoPostingService.SRC_INVOICE, 9320L, GlAutoPostingService.EVT_INVOICE_UNSENT,
                 LocalDate.of(2026, 10, 31), null, 9000L));
         assertThat(jdbcTemplate.queryForObject("SELECT status FROM t_gl_posting_request WHERE id = ?", String.class, req1))
                 .isEqualTo("SKIPPED");
@@ -931,9 +931,9 @@ class GlAutoPostingH2IntegrationTest {
 
         // 科目復旧後に再送付
         jdbcTemplate.update("UPDATE m_gl_account SET enabled = 1 WHERE legal_entity_id = ? AND code = '1130'", ENTITY_ID);
-        jdbcTemplate.update("UPDATE t_invoice SET status = '送付済' WHERE id = 168201");
+        jdbcTemplate.update("UPDATE t_invoice SET status = '送付済' WHERE id = 9320");
         Long req2 = autoPostingService.enqueue("default", ENTITY_ID,
-                GlAutoPostingService.SRC_INVOICE, 168201L, GlAutoPostingService.EVT_INVOICE_SENT,
+                GlAutoPostingService.SRC_INVOICE, 9320L, GlAutoPostingService.EVT_INVOICE_SENT,
                 LocalDate.of(2026, 10, 31), null, 9000L);
         assertThat(autoPostingService.dispatchRequest(req2).getStatus()).isEqualTo("POSTED");
 
@@ -944,14 +944,14 @@ class GlAutoPostingH2IntegrationTest {
 
         // 仮に別の STOPPED 依頼が直接残っていても ALREADY_POSTED で防がれる
         Long req3 = autoPostingService.enqueue("default", ENTITY_ID,
-                GlAutoPostingService.SRC_INVOICE, 168201L, GlAutoPostingService.EVT_INVOICE_SENT,
+                GlAutoPostingService.SRC_INVOICE, 9320L, GlAutoPostingService.EVT_INVOICE_SENT,
                 LocalDate.of(2026, 10, 31), null, 9000L);
         jdbcTemplate.update("UPDATE t_gl_posting_request SET status = 'STOPPED' WHERE id = ?", req3);
         GlPostingRequest retriedStopped = autoPostingService.dispatchRequest(req3);
         assertThat(retriedStopped.getStatus()).isEqualTo("SKIPPED");
         assertThat(retriedStopped.getReasonCode()).isEqualTo("ALREADY_POSTED");
         assertThat(entryService.findActiveEntryIdsBySource("default", ENTITY_ID,
-                GlAutoPostingService.SRC_INVOICE, 168201L, List.of(GlAutoPostingService.EVT_INVOICE_SENT))).hasSize(1);
+                GlAutoPostingService.SRC_INVOICE, 9320L, List.of(GlAutoPostingService.EVT_INVOICE_SENT))).hasSize(1);
     }
 
     @Test
