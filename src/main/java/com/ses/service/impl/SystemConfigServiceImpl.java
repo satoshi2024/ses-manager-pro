@@ -476,8 +476,10 @@ public class SystemConfigServiceImpl implements SystemConfigService {
 
     /**
      * #1688: expectedValue付きの行について、現在のDB値（locking read）と画面を開いた時の値を比べる。
-     * 伏せ字のまま送られてきた秘密の項目は書かないので比べない。伏せ字を新しい値へ変えた行も、
-     * 画面が元の秘密の値を知らないため比べようがなく対象外とする（従来どおり書く）。
+     * 伏せ字のまま送られてきた秘密の項目は書かないので比べない。伏せ字を新しい値へ変えた行は、
+     * 画面が元の秘密の値を知らないため値では比べず、開いた時のfingerprint
+     * （expectedValueFingerprint）と現在のDB値のfingerprintを比べる（PR #1702 review 低2）。
+     * fingerprint未送信の旧画面・内部呼出しは従来どおり書く（expectedValueと同じ方針）。
      * 行が無いキーは、expectedValueが空（未設定として開いた）場合だけ通す。
      * DB値NULLと画面の空欄は同じ「未設定」として扱う。
      */
@@ -486,12 +488,19 @@ public class SystemConfigServiceImpl implements SystemConfigService {
             return Map.of();
         }
         Map<String, String> expectedByKey = new TreeMap<>();
+        Map<String, String> expectedFingerprintByKey = new TreeMap<>();
         // expectedValueの無い行も含め、送信された全keyをkey順にlockしてから書く。
         // 書込み順（payload順）でlockを取ると、逆順の同時保存とdeadlockし得るため。
         Set<String> keysToLock = new TreeSet<>();
         for (SystemConfig c : configs) {
             if (c.getConfigKey() != null) {
                 keysToLock.add(c.getConfigKey());
+            }
+            if (MASKED_KEYS.contains(c.getConfigKey())
+                    && !MASK_PLACEHOLDER.equals(c.getConfigValue())
+                    && c.isExpectedValueFingerprintProvided()) {
+                // 伏せ字を新しい値（空へのクリアを含む）へ変える行だけが対象。
+                expectedFingerprintByKey.put(c.getConfigKey(), c.getExpectedValueFingerprint());
             }
             if (!c.isExpectedValueProvided()) {
                 continue;
@@ -511,6 +520,16 @@ public class SystemConfigServiceImpl implements SystemConfigService {
         for (Map.Entry<String, String> e : expectedByKey.entrySet()) {
             if (!Objects.equals(normalizeConfigValue(currentByKey.get(e.getKey())),
                     normalizeConfigValue(e.getValue()))) {
+                throw BusinessException.of(409, "error.common.optimisticLock");
+            }
+        }
+        for (Map.Entry<String, String> e : expectedFingerprintByKey.entrySet()) {
+            String currentFingerprint = com.ses.service.SystemConfigService.maskedValueFingerprint(
+                    currentByKey.get(e.getKey()));
+            String expectedFingerprint = e.getValue() == null ? "" : e.getValue();
+            if (!java.security.MessageDigest.isEqual(
+                    currentFingerprint.getBytes(java.nio.charset.StandardCharsets.UTF_8),
+                    expectedFingerprint.getBytes(java.nio.charset.StandardCharsets.UTF_8))) {
                 throw BusinessException.of(409, "error.common.optimisticLock");
             }
         }

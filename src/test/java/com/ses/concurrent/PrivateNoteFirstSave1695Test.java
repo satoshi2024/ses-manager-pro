@@ -49,6 +49,8 @@ class PrivateNoteFirstSave1695Test {
     @Autowired private JdbcTemplate jdbc;
 
     private long hrUserId;
+    private final List<Long> engineerIds = new java.util.ArrayList<>();
+    private final List<Long> oneOnOneIds = new java.util.ArrayList<>();
 
     @BeforeEach
     void setUp() {
@@ -60,10 +62,38 @@ class PrivateNoteFirstSave1695Test {
         authenticate();
     }
 
+    /**
+     * 並行保存の検証はクラスTXではできない（別threadのcommitが見えない）ため、
+     * 作った行をここで物理削除する。専用H2 DBと合わせ、共有DBへ残骸を残さない。
+     */
     @AfterEach
     void tearDown() {
-        SecurityContextHolder.clearContext();
-        AccountingTenantContextHolder.clear();
+        try {
+            for (Long oneOnOneId : oneOnOneIds) {
+                String businessKey = "ONE_ON_ONE_PRIVATE:" + oneOnOneId;
+                List<Long> documentIds = jdbc.queryForList(
+                        "SELECT DISTINCT document_id FROM t_document_version WHERE business_key = ?",
+                        Long.class, businessKey);
+                jdbc.update("DELETE FROM t_document_version WHERE business_key = ?", businessKey);
+                for (Long documentId : documentIds) {
+                    jdbc.update("DELETE FROM t_document_link WHERE document_id = ?", documentId);
+                    jdbc.update("DELETE FROM t_document_access_log WHERE document_id = ?", documentId);
+                    jdbc.update("DELETE FROM t_document_hash_claim WHERE document_id = ?", documentId);
+                    jdbc.update("DELETE FROM t_document WHERE id = ?", documentId);
+                }
+                jdbc.update("DELETE FROM t_one_on_one_request WHERE id = ?", oneOnOneId);
+            }
+            for (Long engineerId : engineerIds) {
+                jdbc.update("DELETE FROM t_engineer_accounting_history WHERE engineer_id = ?", engineerId);
+                jdbc.update("DELETE FROM t_engineer WHERE id = ?", engineerId);
+            }
+            jdbc.update("DELETE FROM sys_user WHERE id = ?", hrUserId);
+        } finally {
+            oneOnOneIds.clear();
+            engineerIds.clear();
+            SecurityContextHolder.clearContext();
+            AccountingTenantContextHolder.clear();
+        }
     }
 
     private void authenticate() {
@@ -76,13 +106,16 @@ class PrivateNoteFirstSave1695Test {
         Engineer engineer = Engineer.builder().fullName("1695要員-" + System.nanoTime())
                 .employmentType("正社員").status("Bench").tenantId("default").build();
         engineerMapper.insert(engineer);
+        engineerIds.add(engineer.getId());
         jdbc.update("DELETE FROM t_engineer_accounting_history WHERE engineer_id = ?", engineer.getId());
         jdbc.update("INSERT INTO t_one_on_one_request (engineer_id, counterpart_user_id,"
                         + " candidate_dates_json, status) VALUES (?, ?, '[\"2026-08-10\"]', '申請')",
                 engineer.getId(), hrUserId);
-        return jdbc.queryForObject(
+        Long oneOnOneId = jdbc.queryForObject(
                 "SELECT MAX(id) FROM t_one_on_one_request WHERE engineer_id = ?",
                 Long.class, engineer.getId());
+        oneOnOneIds.add(oneOnOneId);
+        return oneOnOneId;
     }
 
     private List<String> versionHashes(long oneOnOneId) {

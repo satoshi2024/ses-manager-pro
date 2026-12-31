@@ -1,7 +1,6 @@
 package com.ses.service.attendance;
 
 import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
-import com.baomidou.mybatisplus.core.conditions.update.LambdaUpdateWrapper;
 import com.ses.common.exception.BusinessException;
 import com.ses.common.util.SecurityUtils;
 import com.ses.dto.attendance.discrepancy.AttendanceDiscrepancyDto;
@@ -195,28 +194,10 @@ public class AttendanceDiscrepancyServiceImpl implements AttendanceDiscrepancySe
                 .createdAt(now)
                 .updatedAt(now)
                 .build();
-        if (updateConfirmation(confirmation) == 0) {
-            try {
-                confirmationMapper.insert(confirmation);
-            } catch (org.springframework.dao.DuplicateKeyException e) {
-                // 同じ要員・月を同時に初回保存した競合。先行行がcommit済みなので更新で上書きする
-                // （再確認と同じ意味。別要員の行には触れない）。
-                if (updateConfirmation(confirmation) == 0) {
-                    throw BusinessException.of(500, "error.attendance.discrepancy.saveFailed");
-                }
-            }
-        }
-    }
-
-    private int updateConfirmation(AttendanceDiscrepancyConfirmation c) {
-        return confirmationMapper.update(null, new LambdaUpdateWrapper<AttendanceDiscrepancyConfirmation>()
-                .eq(AttendanceDiscrepancyConfirmation::getTenantId, c.getTenantId())
-                .eq(AttendanceDiscrepancyConfirmation::getEngineerId, c.getEngineerId())
-                .eq(AttendanceDiscrepancyConfirmation::getWorkMonth, c.getWorkMonth())
-                .set(AttendanceDiscrepancyConfirmation::getReason, c.getReason())
-                .set(AttendanceDiscrepancyConfirmation::getConfirmedBy, c.getConfirmedBy())
-                .set(AttendanceDiscrepancyConfirmation::getConfirmedAt, c.getConfirmedAt())
-                .set(AttendanceDiscrepancyConfirmation::getUpdatedAt, c.getUpdatedAt()));
+        // INSERT ... ON DUPLICATE KEY UPDATE の1文で保存する。UPDATE 0件→INSERT に
+        // 分けると行が無い時のUPDATEが一意索引のgap lockを取り、同時の初回保存が
+        // 実MySQLでデッドロックする（別要員でも。PR #1702 review 高2）。
+        confirmationMapper.upsertConfirmation(confirmation);
     }
 
     private void assertScope(AttendanceMonth monthRow, YearMonth target) {

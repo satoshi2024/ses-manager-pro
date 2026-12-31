@@ -26,6 +26,8 @@ public class PortalBpAvailabilityDto {
     private String status;
     private String remarks;
     private LocalDateTime createdAt;
+    /** 編集画面を開いた時の版（#1690）。更新時にそのまま送り返し、古い版は409になる。 */
+    private Integer version;
     /** 却下コメント等のreview結果（内部側で設定） */
     private String reviewComment;
 }

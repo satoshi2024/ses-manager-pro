@@ -34,9 +34,13 @@ SELECT
         WHEN jt.confirmed_by REGEXP '^[0-9]+$' THEN CAST(jt.confirmed_by AS UNSIGNED)
         ELSE NULL
     END AS confirmed_by,
+    -- 旧コードは LocalDateTime.now().toString() を保存しており、小数は最大9桁
+    -- （例 2026-12-31T07:32:08.856656113）。9桁まで受け付け、DATETIME(6) に
+    -- 合わせて小数6桁で切ってからCASTする（'YYYY-MM-DD HH:MM:SS.ffffff' は26文字。
+    -- それより短い形はLEFTで変わらない）。6桁までしか通さないと9桁の行がNULLになる。
     CASE
-        WHEN REPLACE(jt.confirmed_at, 'T', ' ') REGEXP '^[0-9]{4}-[0-9]{2}-[0-9]{2} [0-9]{2}:[0-9]{2}(:[0-9]{2}(\\.[0-9]{1,6})?)?$'
-        THEN CAST(REPLACE(jt.confirmed_at, 'T', ' ') AS DATETIME(6))
+        WHEN REPLACE(jt.confirmed_at, 'T', ' ') REGEXP '^[0-9]{4}-[0-9]{2}-[0-9]{2} [0-9]{2}:[0-9]{2}(:[0-9]{2}(\\.[0-9]{1,9})?)?$'
+        THEN CAST(LEFT(REPLACE(jt.confirmed_at, 'T', ' '), 26) AS DATETIME(6))
         ELSE NULL
     END AS confirmed_at
 FROM m_system_config c

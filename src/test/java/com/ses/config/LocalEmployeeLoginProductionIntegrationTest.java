@@ -353,9 +353,14 @@ class LocalEmployeeLoginProductionIntegrationTest {
         Cookie device = verify(own, nextCode(secret), true).getCookie("SES_DEVICE");
         login(SALES, "/", device);
         String path = "/api/users/" + userId(SALES);
+        // 利用者の更新は画面を開いた時の版が必須（#1696）。読み取った今の版を送る。
+        Integer salesVersion = jdbc.queryForObject(
+                "SELECT version FROM sys_user WHERE username = ?", Integer.class, SALES);
+        assertThat(salesVersion).as("利用者の版が読めること").isNotNull();
         List<MockHttpServletRequestBuilder> steps = switch (change) {
             case "ロールを管理者へ", "ロールをHRへ" -> List.of(json(put(path), "{\"username\":\"" + SALES + "\",\"realName\":\"" + SALES
-                    + "\",\"role\":\"" + (change.contains("HR") ? "HR" : "管理者") + "\",\"status\":1,\"operationReason\":\"異動\"}"));
+                    + "\",\"role\":\"" + (change.contains("HR") ? "HR" : "管理者") + "\",\"status\":1,\"version\":" + salesVersion
+                    + ",\"operationReason\":\"異動\"}"));
             case "無効にして有効へ戻す" -> List.of(json(put(path + "/status?status=0"), "{}"), json(put(path + "/status?status=1"), "{}"));
             case "登録の解除" -> List.of(json(post("/api/security/mfa/" + userId(SALES) + "/reset"), "{\"reason\":\"紛失\"}"));
             default -> List.of();

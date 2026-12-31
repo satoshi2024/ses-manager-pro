@@ -48,4 +48,29 @@ public class SystemConfig {
         this.expectedValue = expectedValue;
         this.expectedValueProvided = true;
     }
+
+    /**
+     * 伏せ字項目（Webhook URL）の現在値のfingerprint。一覧では値の代わりにこれを返し、
+     * 画面は保存時に {@link #expectedValueFingerprint} として送り返す。値を出さずに
+     * 「画面を開いた後に別の管理者が変えたか」だけを比べるため（PR #1702 review 低2）。
+     * DB列ではない。
+     */
+    @TableField(exist = false)
+    @com.fasterxml.jackson.annotation.JsonProperty(access = com.fasterxml.jackson.annotation.JsonProperty.Access.READ_ONLY)
+    private String valueFingerprint;
+
+    /** 一括保存で画面を開いた時の伏せ字項目のfingerprint。DB列ではない。 */
+    @TableField(exist = false)
+    @com.fasterxml.jackson.annotation.JsonProperty(access = com.fasterxml.jackson.annotation.JsonProperty.Access.WRITE_ONLY)
+    private String expectedValueFingerprint;
+
+    /** expectedValueFingerprint が送られてきたか（null送信と未送信を区別する）。 */
+    @TableField(exist = false)
+    @com.fasterxml.jackson.annotation.JsonIgnore
+    private boolean expectedValueFingerprintProvided;
+
+    public void setExpectedValueFingerprint(String expectedValueFingerprint) {
+        this.expectedValueFingerprint = expectedValueFingerprint;
+        this.expectedValueFingerprintProvided = true;
+    }
 }

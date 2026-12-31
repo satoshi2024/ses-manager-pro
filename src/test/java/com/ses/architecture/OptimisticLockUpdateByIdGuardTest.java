@@ -52,21 +52,21 @@ class OptimisticLockUpdateByIdGuardTest {
         // 健康・資産・勤怠の既存箇所（資産の編集は #1693 の範囲）
         limits.put("com/ses/service/health/HealthServiceImpl.java|itemResultMapper|HealthCheckupItemResult", 1);
         limits.put("com/ses/service/impl/AssetInventoryServiceImpl.java|(bare)|AssetInventoryRun", 1);
-        limits.put("com/ses/service/impl/AssetLostIncidentServiceImpl.java|assetLostIncidentMapper|AssetLostIncident", 1);
-        limits.put("com/ses/service/impl/AssetServiceImpl.java|assetMapper|Asset", 1);
+        limits.put("com/ses/service/impl/AssetLostIncidentServiceImpl.java|assetLostIncidentMapper|AssetLostIncident", 0);
+        limits.put("com/ses/service/impl/AssetServiceImpl.java|assetMapper|Asset", 0);
         limits.put("com/ses/service/impl/AttendanceServiceImpl.java|employeeAttendanceMapper|EmployeeAttendance", 1);
         // BP・要員・注文まわりの既存箇所（注文の編集は #1691 の範囲）
         limits.put("com/ses/service/impl/BpAvailabilityServiceImpl.java|engineerService|Engineer", 2);
         limits.put("com/ses/service/impl/BpMigrationServiceImpl.java|paymentMapper|BpPayment", 2);
         limits.put("com/ses/service/impl/BpOrderServiceImpl.java|bpOrderMapper|BpOrder", 1);
         limits.put("com/ses/service/impl/EngineerStatusServiceImpl.java|engineerMapper|Engineer", 4);
-        limits.put("com/ses/service/impl/SalesOrderServiceImpl.java|this.baseMapper|SalesOrder", 3);
+        limits.put("com/ses/service/impl/SalesOrderServiceImpl.java|this.baseMapper|SalesOrder", 2);
         // その他の既存箇所
         limits.put("com/ses/service/impl/ComplianceGateAdminServiceImpl.java|versionMapper|ComplianceMappingVersion", 1);
         limits.put("com/ses/service/impl/ComplianceMappingServiceImpl.java|versionMapper|ComplianceMappingVersion", 1);
         limits.put("com/ses/service/impl/DispatchMarginServiceImpl.java|wageMapper|DispatchWageMonthly", 1);
-        limits.put("com/ses/service/impl/LicenseServiceImpl.java|(bare)|LicensePlan", 1);
-        limits.put("com/ses/service/impl/QuotationServiceImpl.java|this|Quotation", 3);
+        limits.put("com/ses/service/impl/LicenseServiceImpl.java|(bare)|LicensePlan", 0);
+        limits.put("com/ses/service/impl/QuotationServiceImpl.java|this|Quotation", 2);
         limits.put("com/ses/service/integration/impl/ExternalMappingServiceImpl.java|(bare)|ExternalMapping", 3);
         limits.put("com/ses/service/integration/impl/IntegrationConnectionServiceImpl.java|(bare)|IntegrationConnection", 3);
         limits.put("com/ses/service/lifecycle/impl/LifecycleCaseServiceImpl.java|taskMapper|LifecycleTask", 1);

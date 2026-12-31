@@ -50,6 +50,12 @@ class SystemConfigUpdateAllExpectedValueTest {
         return c;
     }
 
+    private SystemConfig maskedRow(String value, String openedValue) {
+        SystemConfig c = row("notification.webhook-url", value, "********");
+        c.setExpectedValueFingerprint(SystemConfigService.maskedValueFingerprint(openedValue));
+        return c;
+    }
+
     private String dbValue(String key) {
         List<String> values = jdbcTemplate.queryForList(
                 "SELECT config_value FROM m_system_config WHERE config_key = ?", String.class, key);
@@ -115,5 +121,41 @@ class SystemConfigUpdateAllExpectedValueTest {
     void expectedValue未送信の内部呼出しは従来どおり書ける() {
         systemConfigService.updateAll(List.of(new SystemConfig("company.name", "内部更新", "会社名")));
         assertEquals("内部更新", dbValue("company.name"));
+    }
+
+    @Test
+    void 伏せ字項目は開いた時のfingerprintが合えば変更できる() {
+        // 空へのクリアはWebhook URL検証を通らないため、DNSに依存せず確かめられる。
+        systemConfigService.updateAll(List.of(
+                maskedRow("", "https://hooks.example.com/secret")));
+
+        assertEquals("", dbValue("notification.webhook-url"));
+    }
+
+    @Test
+    void 伏せ字項目を先に変えた人がいれば古いfingerprintは409で他項目も保存されない() {
+        // A が先にクリアする。
+        systemConfigService.updateAll(List.of(
+                maskedRow("", "https://hooks.example.com/secret")));
+
+        // B は開いたままの画面（変更前のfingerprint）で新しいURLへ変えようとする。
+        BusinessException ex = assertThrows(BusinessException.class, () ->
+                systemConfigService.updateAll(List.of(
+                        row("company.name", "B社名", "旧社名"),
+                        maskedRow("https://hooks.example.com/b-secret",
+                                "https://hooks.example.com/secret"))));
+        assertEquals(409, ex.getCode());
+        assertEquals("error.common.optimisticLock", ex.getMessageKey());
+        assertEquals("", dbValue("notification.webhook-url"), "Aの変更が古い画面で上書きされない");
+        assertEquals("旧社名", dbValue("company.name"), "競合した送信の他の項目も書かれない");
+    }
+
+    @Test
+    void 未設定として開いた画面は先に設定された伏せ字項目を上書きできない() {
+        // 開いた時は未設定（空）のfingerprintだが、現在は値が入っている。
+        BusinessException ex = assertThrows(BusinessException.class, () ->
+                systemConfigService.updateAll(List.of(maskedRow("", ""))));
+        assertEquals(409, ex.getCode());
+        assertEquals("https://hooks.example.com/secret", dbValue("notification.webhook-url"));
     }
 }

@@ -1,5 +1,6 @@
 package com.ses.service.impl;
 
+import com.baomidou.mybatisplus.core.conditions.update.LambdaUpdateWrapper;
 import com.ses.entity.Asset;
 import com.ses.entity.AssetAssignment;
 import com.ses.entity.AssetLostIncident;
@@ -30,7 +31,9 @@ import java.util.Locale;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.eq;
+import static org.mockito.ArgumentMatchers.isNull;
 import static org.mockito.Mockito.atLeastOnce;
+import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
@@ -48,6 +51,12 @@ class AssetAlertNotificationTextTest {
 
     @BeforeEach
     void bindTenant() {
+        // 条件付きupdateのLambdaUpdateWrapperは列名解決にTableInfoが要る。
+        // Spring contextが先に起動した実行順に依存しないよう、ここで初期化する。
+        com.baomidou.mybatisplus.core.metadata.TableInfoHelper.initTableInfo(
+                new org.apache.ibatis.builder.MapperBuilderAssistant(
+                        new com.baomidou.mybatisplus.core.MybatisConfiguration(), ""),
+                AssetAssignment.class);
         AccountingTenantContextHolder.setTenantId("default");
     }
 
@@ -162,8 +171,25 @@ class AssetAlertNotificationTextTest {
         when(userOrganizationMapper.selectList(any())).thenReturn(List.of());
         when(sysUserMapper.selectByIdAndTenant(5L, "default")).thenReturn(assignee);
         when(sysUserMapper.selectByIdAndTenant(eq(9L), eq("default"))).thenReturn(admin);
+        // #1697: 期限超過への遷移は、まだACTIVEで期限を過ぎた行に限った条件付きupdateで
+        // 1件書けた時だけ通知する。全列の書き戻し（updateById）は使わない。
+        when(assetAssignmentMapper.update(isNull(), any())).thenReturn(1);
 
-        service.checkOverdueAssignments();
+        assertThat(service.checkOverdueAssignments()).isEqualTo(1);
+
+        @SuppressWarnings("unchecked")
+        ArgumentCaptor<LambdaUpdateWrapper<AssetAssignment>> transition =
+                ArgumentCaptor.forClass(LambdaUpdateWrapper.class);
+        verify(assetAssignmentMapper).update(isNull(), transition.capture());
+        assertThat(transition.getValue().getSqlSet())
+                .contains("status=", "updated_at=", "version = COALESCE(version, 0) + 1")
+                .doesNotContain("expected_return_date=", "assignee_id=");
+        assertThat(transition.getValue().getSqlSegment())
+                .contains("id =", "status =", "expected_return_date IS NOT NULL",
+                        "expected_return_date <");
+        assertThat(transition.getValue().getParamNameValuePairs().values())
+                .contains(11L, "ACTIVE", "OVERDUE", LocalDate.now());
+        verify(assetAssignmentMapper, never()).updateById(any(AssetAssignment.class));
 
         ArgumentCaptor<String> message = ArgumentCaptor.forClass(String.class);
         verify(notificationService, atLeastOnce()).publishToUser(any(), eq("ASSET_OVERDUE"),

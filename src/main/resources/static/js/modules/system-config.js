@@ -44,11 +44,18 @@ function configDescription(key, rawDesc) {
 // #1688: 画面を開いた時の値。保存時は変わった行だけを expectedValue 付きで送り、
 // 別の管理者の変更を古い画面の値で戻さない（サーバーは競合したら409で全体を断る）。
 let originalConfigValues = {};
+// 伏せ字項目（Webhook URL）は値を知らないため、開いた時のfingerprintを保持し、
+// 保存時に送り返して別の管理者の先行変更を409で検知させる（PR #1702 review 低2）。
+let originalConfigFingerprints = {};
 
 function renderConfigs(configs) {
     originalConfigValues = {};
+    originalConfigFingerprints = {};
     configs.forEach(function(c) {
         originalConfigValues[c.configKey] = c.configValue != null ? String(c.configValue) : '';
+        if (c.valueFingerprint != null) {
+            originalConfigFingerprints[c.configKey] = String(c.valueFingerprint);
+        }
     });
     const $body = $('#configTableBody');
     if (!configs.length) {
@@ -89,14 +96,19 @@ function saveConfigs() {
             return; // #1688: 変えていない行は送らない（他人の変更を古い値で戻さない）
         }
         const $descEl = $(this).find('.cfg-desc');
-        configs.push({
+        const row = {
             configKey: key,
             configValue: value,
             // 画面を開いた時の値。サーバーは現在の値と違えば409で全体を断る
             expectedValue: original,
             // 画面側注記・表示整形を除いた元の説明のみを送る
             description: $descEl.attr('data-raw-desc') != null ? $descEl.attr('data-raw-desc') : $descEl.text()
-        });
+        };
+        if (Object.prototype.hasOwnProperty.call(originalConfigFingerprints, key)) {
+            // 伏せ字項目は値の代わりに、開いた時のfingerprintを送る
+            row.expectedValueFingerprint = originalConfigFingerprints[key];
+        }
+        configs.push(row);
     });
 
     $.ajax({

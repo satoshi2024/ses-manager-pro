@@ -66,8 +66,15 @@ public class SystemConfigApiController {
         configs.removeIf(c -> isSystemManagedKey(c.getConfigKey()) || LEGACY_UNUSED_KEYS.contains(c.getConfigKey()));
 
         for (SystemConfig c : configs) {
-            if (MASKED_KEYS.contains(c.getConfigKey()) && StringUtils.hasText(c.getConfigValue())) {
-                c.setConfigValue(MASK_PLACEHOLDER);
+            if (MASKED_KEYS.contains(c.getConfigKey())) {
+                // 値は伏せたまま、開いた時の値を表すfingerprintだけを渡す。画面は保存時に
+                // 送り返し、別の管理者が先に変えていればサーバーが409で断る（低2）。
+                // 未設定（空）でもfingerprintを渡し、未設定として開いた画面からの
+                // 保存が先行設定を上書きしないようにする。
+                c.setValueFingerprint(SystemConfigService.maskedValueFingerprint(c.getConfigValue()));
+                if (StringUtils.hasText(c.getConfigValue())) {
+                    c.setConfigValue(MASK_PLACEHOLDER);
+                }
             }
         }
         return ApiResult.success(configs);

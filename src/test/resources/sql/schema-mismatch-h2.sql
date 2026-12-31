@@ -4,6 +4,7 @@
 --   t_ai_log          : updated_at / deleted_flag 列を持たない
 --   m_skill_tag       : updated_at / deleted_flag 列を持たない
 --   m_email_template  : deleted_flag 列を持たない
+-- version 列は V307 で追加された実列のため、3表とも持つ（楽観ロック）。
 -- H2(MySQLモード)が解釈できない ENUM / ENGINE / インライン INDEX は使用しない。
 SET REFERENTIAL_INTEGRITY FALSE;
 DROP TABLE IF EXISTS t_mail_delivery CASCADE;
@@ -41,6 +42,7 @@ CREATE TABLE t_proposal (
   closed_at           DATETIME,
   ai_trace_id         VARCHAR(36),
   ai_item_id          BIGINT,
+  version             INT NOT NULL DEFAULT 0,
   updated_at          DATETIME DEFAULT CURRENT_TIMESTAMP,
   deleted_flag        TINYINT DEFAULT 0
 );
@@ -62,6 +64,7 @@ CREATE TABLE m_skill_tag (
   id         BIGINT AUTO_INCREMENT PRIMARY KEY,
   skill_name VARCHAR(100),
   category   VARCHAR(20),
+  version    INT NOT NULL DEFAULT 0,
   created_at DATETIME DEFAULT CURRENT_TIMESTAMP
 );
 
@@ -72,6 +75,7 @@ CREATE TABLE m_email_template (
   subject_template VARCHAR(500),
   body_template    TEXT,
   template_type    VARCHAR(20),
+  version          INT NOT NULL DEFAULT 0,
   created_at       DATETIME DEFAULT CURRENT_TIMESTAMP,
   updated_at       DATETIME DEFAULT CURRENT_TIMESTAMP
 );

@@ -91,7 +91,11 @@ class FlywayV305AttendanceDiscrepancyConfirmationMySqlTest {
                     + "{\"engineerId\":168902,\"workMonth\":\"2026-08\",\"reason\":\"理由2\","
                     + "\"confirmedAt\":\"2026-08-11T09:00\",\"confirmedBy\":\"43\"},"
                     + "{\"engineerId\":168901,\"workMonth\":\"2026-07\",\"reason\":\"先月の理由\","
-                    + "\"confirmedAt\":\"2026-07-10T12:00:00\",\"confirmedBy\":\"42\"}"
+                    + "\"confirmedAt\":\"2026-07-10T12:00:00\",\"confirmedBy\":\"42\"},"
+                    // 旧コードの LocalDateTime.now().toString() は小数9桁になる。
+                    // 6桁に切って移り、NULLにならないこと（PR #1702 review 中1）。
+                    + "{\"engineerId\":168901,\"workMonth\":\"2026-06\",\"reason\":\"小数9桁の理由\","
+                    + "\"confirmedAt\":\"2026-06-10T07:32:08.856656113\",\"confirmedBy\":\"44\"}"
                     + "]";
             statement.execute("INSERT INTO m_system_config (config_key, config_value, description) VALUES "
                     + "('attendance.discrepancy.confirmed', '" + json + "', '旧JSON') "
@@ -101,7 +105,7 @@ class FlywayV305AttendanceDiscrepancyConfirmationMySqlTest {
         flywayAt("305").migrate();
 
         try (Connection connection = MYSQL.createConnection(""); Statement statement = connection.createStatement()) {
-            assertEquals(3, queryInt(statement,
+            assertEquals(4, queryInt(statement,
                     "SELECT COUNT(*) FROM t_attendance_discrepancy_confirmation"),
                     "移行前後で件数が一致する");
             assertEquals("default", queryString(statement,
@@ -124,6 +128,14 @@ class FlywayV305AttendanceDiscrepancyConfirmationMySqlTest {
             assertEquals("先月の理由", queryString(statement,
                     "SELECT reason FROM t_attendance_discrepancy_confirmation "
                             + "WHERE engineer_id = 168901 AND work_month = '2026-07'"));
+            assertEquals("2026-06-10 07:32:08.856656", queryString(statement,
+                    "SELECT DATE_FORMAT(confirmed_at, '%Y-%m-%d %H:%i:%s.%f') "
+                            + "FROM t_attendance_discrepancy_confirmation "
+                            + "WHERE engineer_id = 168901 AND work_month = '2026-06'"),
+                    "小数9桁は6桁に切って移り、NULLにならない");
+            assertEquals("44", queryString(statement,
+                    "SELECT confirmed_by FROM t_attendance_discrepancy_confirmation "
+                            + "WHERE engineer_id = 168901 AND work_month = '2026-06'"));
         }
     }
 
