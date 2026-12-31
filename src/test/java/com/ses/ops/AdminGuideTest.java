@@ -177,6 +177,28 @@ class AdminGuideTest {
                 .contains("`LOGIN_SUCCESS_REMEMBERED_DEVICE`").contains("`RememberedDeviceEnabled` を `false`");
     }
 
+    /**
+     * 8.1.4（対象外の明細を含む請求書の既存仕訳の直し方。#1682）: 振替額は対象外の額の全額とは限らない。返還の仕訳が修正前で
+     * 非課税計上なら、その対象外の分は既に非課税の行から引かれているため、振替額 = 対象外の額 − 非課税で返還計上された対象外の額
+     * になる（返還が修正後で対象外計上・返還が無い場合は差し引く分は無い）。「返還の有無を問わず全額を振り替える」と書くと
+     * 非課税の残りが過少になるため、返還の税区分の確認と差引の式を書き、誤った全額振替の文言を書かないことを守る。
+     */
+    @Test
+    void 対象外の既存仕訳の直し方は返還の税区分の確認と差引の振替額を書く() throws Exception {
+        String section = section(Files.readString(GUIDE), "### 8.1.4 ", "## 8.2 ");
+        assertThat(section).doesNotContain("返還が済んでいるかどうかは問いません")
+                .doesNotContain("対象外の額の全額です");
+        String compact = section.replaceAll("\\s+", "");
+        // 返還の仕訳の税区分を確かめる手順があること
+        assertThat(compact).containsPattern("返還[^。]{0,40}税区分[^。]{0,40}(確かめ|確認)");
+        // 振替額の差引の式（非課税で返還計上された対象外の分を引く）があること
+        assertThat(compact).containsPattern(
+                "(非課税で[^。]{0,20}返還|非課税として[^。]{0,20}返還|非課税の行[^。]{0,20}返還"
+                        + "|返還[^。]{0,30}非課税で計上|返還[^。]{0,30}非課税として計上)"
+                        + "[^。]{0,80}(差し引|引いた|−|－)"
+                        + "|対象外の額[^。]{0,10}(−|－)[^。]{0,20}非課税[^。]{0,20}返還");
+    }
+
     @Test
     void システムの設定の表のキーは実在する() throws Exception {
         String seeds;
@@ -324,6 +346,20 @@ class AdminGuideTest {
         Matcher awsDefaults = Pattern.compile("\\| `OidcAcceptedMfaAmr` \\| 空 \\| [^|]*空なら既定（`([a-z0-9,]+)`）").matcher(Files.readString(AWS_README));
         assertThat(awsDefaults.find()).as("AWS の手順書の amr の既定").isTrue();
         assertThat(new TreeSet<>(List.of(awsDefaults.group(1).split(",")))).isEqualTo(defaults);
+    }
+
+    /** 8.1.4: 修正前に計上された返還は対象外の分も非課税の行に入るため、直す額からその分を引く（PR #1701 低1）。 */
+    @Test
+    void 対象外の既存仕訳の直す額は非課税行で計上済みの返還分を引く() throws Exception {
+        String section = section(Files.readString(GUIDE), "### 8.1.4 ", "## 8.2 ");
+        assertThat(section)
+                .contains("直す額 ＝ 元の請求書の対象外の額 − 非課税の行として計上済みの返還の対象外の額")
+                .contains("返還が修正前に計上された場合: 振替の前は非課税の残りが 15,000 円、対象外の残りが 0 円です。"
+                        + "直す額は 20,000 円 − 5,000 円 ＝ 15,000 円です")
+                .contains("返還が修正後に計上された場合: 振替の前は非課税の残りが 20,000 円、対象外の残りが −5,000 円です。"
+                        + "直す額は 20,000 円です")
+                .contains("非課税の残りが 0 円、対象外の残りが 15,000 円になります")
+                .doesNotContain("返還が済んでいるかどうかは問いません");
     }
 
     private static int constant(String name) throws ReflectiveOperationException {

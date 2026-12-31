@@ -167,6 +167,9 @@ public class CustomErrorController implements ErrorController {
             String currentRoleName = advice.currentRoleName(authentication);
             String originalUri = requestUri == null || requestUri.isBlank() ? "/" : requestUri;
             model.addAttribute("allowedMenus", allowedMenus);
+            // 左ナビの会計帳簿の節はこの値で出す（#1683: 供給が無いと、会計閲覧だけの利用者は
+            // 403画面で左メニューが空になり、開ける会計画面への入口が無くなる）。
+            model.addAttribute("generalLedgerEnabled", advice.generalLedgerEnabled());
             model.addAttribute("disabledFeatures", disabledFeatures);
             model.addAttribute("privacyHoldMenuAllowed", privacyHoldMenuAllowed);
             model.addAttribute("administratorReadiness", administratorReadiness);

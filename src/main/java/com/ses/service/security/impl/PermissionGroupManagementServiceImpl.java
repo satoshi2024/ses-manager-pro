@@ -68,6 +68,9 @@ public class PermissionGroupManagementServiceImpl implements PermissionGroupMana
     /** 健康管理の指名group（#1260）。標準groupに足して割り当てる。 */
     static final Set<String> HEALTH_GROUP_KEYS = Set.of("health-officer", "stress-check-operator");
     static final String STRESS_OPERATOR_GROUP_KEY = "stress-check-operator";
+    /** 会計帳簿の閲覧専用group（V283、#1566）。メニューは管理者・マネージャーだけに付く（GL-06）。 */
+    static final String GL_VIEWER_GROUP_KEY = "gl-viewer";
+    private static final String MANAGER_ROLE = "マネージャー";
     /** t_audit_log.before_state / after_state の列長（V136）。 */
     private static final int AUDIT_STATE_MAX_LENGTH = 255;
     /** 割当の一覧の1頁の上限。 */
@@ -172,6 +175,7 @@ public class PermissionGroupManagementServiceImpl implements PermissionGroupMana
         guardAdministratorGrants(target, requested, beforeGroupIds);
         Set<String> beforeKeys = groupKeysOf(beforeGroupIds);
         guardHealthAssignment(target, actorId, userId, beforeKeys, requestedKeys, confirmation);
+        guardGlViewerAssignment(target, beforeKeys, requestedKeys);
         boolean privacyAdminChanged = beforeKeys.contains(PRIVACY_ADMIN_GROUP_KEY)
                 != requestedKeys.contains(PRIVACY_ADMIN_GROUP_KEY);
         List<Long> existingPrivacyAdmins = privacyAdminChanged
@@ -265,6 +269,21 @@ public class PermissionGroupManagementServiceImpl implements PermissionGroupMana
                 || !confirmation.noPersonnelAuthorityConfirmed()
                 || !StringUtils.hasText(confirmation.reason()))) {
             throw BusinessException.of(400, "error.permission.stressOperatorConfirmationRequired");
+        }
+    }
+
+    /**
+     * 会計閲覧（gl-viewer）の guard（#1683）。会計帳簿のメニューは管理者・マネージャーだけに付くため
+     * （.kiro/specs/general-ledger GL-06「営業・HR・要員は画面・API とも 403」）、他の役割へ新しく
+     * 割り当てても効かず、開けない権限だけが残る。効かない組合せを作らないよう新規割当を拒む。
+     * 既に割り当てられているものは、外す変更も含め拒まない（割当画面が警告を出す）。
+     */
+    private void guardGlViewerAssignment(SysUser target, Set<String> beforeKeys, Set<String> requestedKeys) {
+        if (!requestedKeys.contains(GL_VIEWER_GROUP_KEY) || beforeKeys.contains(GL_VIEWER_GROUP_KEY)) {
+            return;
+        }
+        if (!ADMIN_ROLE.equals(target.getRole()) && !MANAGER_ROLE.equals(target.getRole())) {
+            throw BusinessException.of(400, "error.permission.glViewerRoleRestriction");
         }
     }
 

@@ -670,6 +670,7 @@ public class GlPeriodClosingServiceImpl implements GlPeriodClosingService {
         v.setSourceType(p.getSourceType());
         v.setSourceId(p.getSourceId());
         v.setSourceEvent(p.getSourceEvent());
+        v.setPostingRequestId(p.getPostingRequestId());
         v.setReasonCode(p.getReasonCode());
         v.setReasonMessage(p.getReasonMessage());
         v.setStatus(p.getStatus());

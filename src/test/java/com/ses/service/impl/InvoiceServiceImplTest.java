@@ -1617,6 +1617,22 @@ public class InvoiceServiceImplTest {
     }
 
     @Test
+    void recalcTaxSummary_対象外と非課税を分けて集計する() {
+        // #1682: EXEMPT=対象外（不課税）と NONTAX=非課税は exempt_amount では
+        // 合算されるが、内訳は分かれていなければならない（課税売上割合の分母は非課税だけ）。
+        var summary = InvoiceServiceImpl.recalcTaxSummary(
+                List.of(taxItem("100000", "10"), taxItem("3000", "EXEMPT"),
+                        taxItem("2000", "NONTAX"), taxItem("-500", "NONTAX")),
+                new BigDecimal("0.10"), java.math.RoundingMode.DOWN);
+
+        assertEquals(0, new BigDecimal("3000").compareTo(summary.outOfScopeAmount()));
+        assertEquals(0, new BigDecimal("1500").compareTo(summary.nonTaxableAmount()));
+        assertEquals(0, new BigDecimal("4500").compareTo(summary.exemptAmount()));
+        assertEquals(0, new BigDecimal("104500").compareTo(summary.subtotal()));
+        assertEquals(0, new BigDecimal("114500").compareTo(summary.total()));
+    }
+
+    @Test
     void recalcTaxSummary_端数処理モードを設定どおり適用する() {
         InvoiceItem item = taxItem("100005", "10");
         assertEquals(0, new BigDecimal("10000").compareTo(InvoiceServiceImpl.recalcTaxSummary(
@@ -1678,6 +1694,32 @@ public class InvoiceServiceImplTest {
         assertEquals(0, new BigDecimal("1002000").compareTo(invoice.getTotal()));
         verify(auditLogService).record(any(), eq("POST"), any(), eq(200),
                 eq("INVOICE_ITEM_ADD"), eq(true));
+    }
+
+    @Test
+    void addManualItem_非課税を対象外と分けて選べる() {
+        // #1682: 非課税売上は NONTAX として保存され、対象外（EXEMPT）と混ざらない。
+        Invoice invoice = editableInvoice();
+        when(invoiceMapper.selectOne(any())).thenReturn(invoice);
+        when(invoicePaymentMapper.selectList(any())).thenReturn(List.of());
+        InvoiceItem base = taxItem("900000", "10");
+        base.setLineNo(1);
+        InvoiceItem nonTax = taxItem("2000", "NONTAX");
+        nonTax.setLineNo(2);
+        when(invoiceItemMapper.selectList(any())).thenReturn(List.of(base), List.of(base, nonTax));
+        when(invoiceItemMapper.insert(any(InvoiceItem.class))).thenReturn(1);
+
+        com.ses.dto.invoice.InvoiceItemCreateRequest request =
+                new com.ses.dto.invoice.InvoiceItemCreateRequest();
+        request.setItemName("非課税売上");
+        request.setQuantity(BigDecimal.ONE);
+        request.setUnitPrice(new BigDecimal("2000"));
+        request.setTaxCategory("NONTAX");
+        InvoiceItem added = invoiceService.addManualItem(1L, request);
+
+        assertEquals("NONTAX", added.getTaxCategory());
+        assertEquals(0, new BigDecimal("2000").compareTo(invoice.getExemptAmount()));
+        assertEquals(0, new BigDecimal("992000").compareTo(invoice.getTotal()));
     }
 
     @Test

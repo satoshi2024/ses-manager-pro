@@ -100,6 +100,33 @@ class Issue935ErrorPageLayoutTest {
     }
 
     @Test
+    void 会計閲覧だけの利用者の403画面にも会計メニューの入口が出る() throws Exception {
+        // #1683: 左ナビの会計帳簿の節は generalLedgerEnabled で出すため、エラー画面でも供給する。
+        // 供給が無いと allowedMenus に general-ledger があっても左メニューが空になる。
+        loginAs("マネージャー");
+        GlobalControllerAdvice advice = new GlobalControllerAdvice(null, null, null) {
+            @Override
+            public List<String> allowedMenus(Authentication authentication, jakarta.servlet.http.HttpServletRequest request) {
+                return List.of("general-ledger");
+            }
+
+            @Override
+            public boolean generalLedgerEnabled() {
+                return true;
+            }
+        };
+        mockMvc(advice)
+                .perform(get("/error")
+                        .requestAttr(RequestDispatcher.ERROR_STATUS_CODE, 403)
+                        .requestAttr(RequestDispatcher.ERROR_REQUEST_URI, "/dashboard")
+                        .requestAttr("_csrf", new Object())
+                        .header("Accept", "text/html"))
+                .andExpect(view().name("error-layout"))
+                .andExpect(model().attribute("allowedMenus", List.of("general-ledger")))
+                .andExpect(model().attribute("generalLedgerEnabled", true));
+    }
+
+    @Test
     void CsrfFilter前のフィルタ段エラーは単独カードへ落とす() throws Exception {
         // 機能スイッチOFFの404等、CsrfFilter より前で止まった要求は _csrf 属性が無く、
         // レイアウトのヘッダーが描画途中で落ちて応答が途中で切れていた。
