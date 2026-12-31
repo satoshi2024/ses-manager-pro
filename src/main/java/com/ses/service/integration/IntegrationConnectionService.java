@@ -76,4 +76,38 @@ public interface IntegrationConnectionService extends IService<IntegrationConnec
      * allowedLegalEntityIds が null の場合は tenant のみで判定 (管理者)。空集合は 0 件。
      */
     IntegrationConnection getByIdScoped(Long connectionId, String tenantId, java.util.Set<Long> allowedLegalEntityIds);
+
+    /**
+     * freeeが403を返したことを記録し、利用制限の可能性か権限誤りの確定かを返す（#1711）。
+     * 初めての403は利用制限の可能性として接続の送信を約10分止め
+     * {@link #FORBIDDEN_SUSPECTED} を返す。待った後の試行で再び403なら権限・プラン誤りと
+     * 確定して {@link #FORBIDDEN_CONFIRMED} を返す。
+     */
+    String registerForbidden(Long connectionId);
+
+    /** 応答の理由から権限誤りとはっきり分かる403を、待たずに確定として記録する（#1711）。 */
+    void registerForbiddenConfirmed(Long connectionId);
+
+    /** 送信抑制を解除する（送信成功・接続し直しのとき。#1711）。 */
+    void clearSendSuspension(Long connectionId);
+
+    /** 送信抑制中なら解除予定時刻、そうでなければ null（#1711）。 */
+    java.time.LocalDateTime sendSuspendedUntil(Long connectionId);
+
+    /**
+     * 429（レート制限）を受けたことを記録し、Retry-After の間この接続の送信を止める（#1716）。
+     * 既により長い抑制がかかっていればそちらを優先する。
+     */
+    void registerRateLimited(Long connectionId, int retryAfterSeconds);
+
+    /**
+     * 会計APIの呼び出しを1回数える（#1716）。当日の回数が設定した日次上限の
+     * 設定割合を超えたら、管理者へ1日1回だけ通知する。
+     */
+    void recordApiCall(Long connectionId);
+
+    String FORBIDDEN_SUSPECTED = "SUSPECTED";
+    String FORBIDDEN_CONFIRMED = "CONFIRMED";
+    /** 利用制限の403を受けたときに送信を止める秒数（公式仕様: 約10分で再び使える）。 */
+    int FORBIDDEN_SUSPEND_SECONDS = 600;
 }

@@ -1,6 +1,10 @@
 package com.ses.service.attendance;
 
+import com.ses.dto.attendance.sync.AttendanceSyncPersonDto;
 import com.ses.dto.attendance.sync.AttendanceSyncResultDto;
+import com.ses.dto.attendance.sync.AttendanceSyncRunDto;
+
+import java.util.List;
 
 import java.io.OutputStream;
 
@@ -24,6 +28,32 @@ public interface AttendanceSyncService {
 
     /** push＋pullの両方を実行する。 */
     AttendanceSyncResultDto syncAll(String month);
+
+    /**
+     * 人ごとの同期結果（#1714）。画面を開き直しても見え、送信後に勤怠が変わった人は
+     * {@code resendRequired} で分かる。directionはpush / pull。
+     */
+    List<AttendanceSyncPersonDto> persons(String month, String direction);
+
+    /**
+     * 失敗・確認できていない・未完了（と送り直しが必要な）人だけを送り直す（#1714）。
+     * directionはpush / pull / all。成功した人には送らない。
+     */
+    AttendanceSyncResultDto retryFailed(String month, String direction);
+
+    /**
+     * 同期を受け付けて裏のジョブとして登録する（#1715）。画面のリクエストの中で
+     * 全員分を送らず、受付だけをしてすぐ返る。進み具合は {@link #latestRuns} と
+     * {@link #persons} で見える。retryFailed=trueなら失敗・未完了の人だけを登録する。
+     * 対象者がいなければ空を返す。
+     */
+    List<AttendanceSyncRunDto> enqueue(String month, String direction, boolean retryFailed);
+
+    /** 期限が来た裏ジョブを実行する（Worker用。#1715）。処理した実行数を返す。 */
+    int processDueRuns(int limit);
+
+    /** 対象月の直近の実行（法人×方向ごと）と進み具合（#1714）。 */
+    List<AttendanceSyncRunDto> latestRuns(String month);
 
     /** 最後の実行結果（error UI / status API用）。未実行なら空の結果を返す。 */
     AttendanceSyncResultDto lastResult();

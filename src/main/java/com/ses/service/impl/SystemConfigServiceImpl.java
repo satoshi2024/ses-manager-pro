@@ -247,6 +247,8 @@ public class SystemConfigServiceImpl implements SystemConfigService {
         // #1434の横扫: V265 seedのAI単価も未登録で同じく一括保存を止めていた。単価は0以上（0=未設定）。
         SCHEMAS.put("ai.price.input-yen-per-million-tokens", ConfigSchema.decimal("0", null));
         SCHEMAS.put("ai.price.output-yen-per-million-tokens", ConfigSchema.decimal("0", null));
+        // #1709: 入金消込で手数料候補として提示する差額の上限（円。V310 seed、既定1000円）
+        SCHEMAS.put("reconciliation.fee-limit-yen", ConfigSchema.integer(0, 1000000));
     }
 
     private void ensureLoaded() {

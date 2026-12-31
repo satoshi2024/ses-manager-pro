@@ -47,4 +47,10 @@ public class CanonicalDealResult {
      * 送信ジョブに ADOPTED_EXISTING_DEAL イベントを残し、新規作成と区別できるようにする。
      */
     private boolean adoptedExisting;
+
+    /**
+     * 入金消込の反映で差額取引（手数料）が作られた場合の、その取引ID（freee の {@code new_deal_id}。#1709）。
+     * 月次照合でSESが作った取引として扱い、EXTERNAL_ONLY に出さないために保存する。
+     */
+    private String adjustmentDealId;
 }

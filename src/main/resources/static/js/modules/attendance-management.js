@@ -238,13 +238,18 @@
         const syncRunPush = document.getElementById('syncRunPush');
         const syncRunPull = document.getElementById('syncRunPull');
         const syncExportCsv = document.getElementById('syncExportCsv');
+        const syncRetryFailed = document.getElementById('syncRetryFailed');
         if (!syncMonth) return;
         syncMonth.value = month.value;
-        month.addEventListener('change', () => { syncMonth.value = month.value; });
+        month.addEventListener('change', () => { syncMonth.value = month.value; loadSyncPersons(); loadSyncProgress(); });
+        syncMonth.addEventListener('change', () => { loadSyncPersons(); loadSyncProgress(); });
         loadSyncStatus();
+        loadSyncPersons();
+        loadSyncProgress();
 
         if (syncRunPush) syncRunPush.addEventListener('click', () => runSync('push'));
         if (syncRunPull) syncRunPull.addEventListener('click', () => runSync('pull'));
+        if (syncRetryFailed) syncRetryFailed.addEventListener('click', retryFailed);
         syncExportCsv.addEventListener('click', (e) => {
             e.preventDefault();
             const target = document.getElementById('attendanceSyncError');
@@ -263,10 +268,124 @@
                 .then(r => r.json())
                 .then(data => {
                     if (data.code !== 200) { target.textContent = data.message || SES.i18n.t('attendance.sync.failed', '同期に失敗しました'); target.classList.remove('d-none'); return; }
-                    renderResult(data.data);
-                    loadSyncStatus();
+                    // 受付だけをしてすぐ返る（#1715）。進み具合をポーリングで表示する
+                    renderProgress(data.data);
+                    if (!data.data || !data.data.length) {
+                        target.textContent = SES.i18n.t('attendance.sync.noTargets', '対象者がいません');
+                        target.classList.remove('d-none');
+                    }
+                    pollSyncProgress();
                 })
                 .catch(() => { target.textContent = SES.i18n.t('attendance.sync.failed', '同期に失敗しました'); target.classList.remove('d-none'); });
+        }
+
+        function retryFailed() {
+            const target = document.getElementById('attendanceSyncError');
+            target.classList.add('d-none');
+            const monthValue = encodeURIComponent(syncMonth.value);
+            if (!monthValue) { target.textContent = SES.i18n.t('attendance.sync.monthRequired', '対象月を指定してください'); target.classList.remove('d-none'); return; }
+            const headers = Object.assign({'Content-Type': 'application/json'}, SES.csrf.header());
+            fetch(`/api/work-records/attendance/sync/retry-failed?month=${monthValue}&direction=push`, { method: 'POST', headers })
+                .then(r => r.json())
+                .then(data => {
+                    if (data.code !== 200) { target.textContent = data.message || SES.i18n.t('attendance.sync.failed', '同期に失敗しました'); target.classList.remove('d-none'); return; }
+                    renderProgress(data.data);
+                    if (!data.data || !data.data.length) {
+                        target.textContent = SES.i18n.t('attendance.sync.noTargets', '対象者がいません');
+                        target.classList.remove('d-none');
+                    }
+                    pollSyncProgress();
+                })
+                .catch(() => { target.textContent = SES.i18n.t('attendance.sync.failed', '同期に失敗しました'); target.classList.remove('d-none'); });
+        }
+
+        let syncPollTimer = null;
+        function loadSyncProgress() {
+            if (!syncMonth.value) return Promise.resolve([]);
+            const monthValue = encodeURIComponent(syncMonth.value);
+            return fetch(`/api/work-records/attendance/sync/runs?month=${monthValue}`)
+                .then(r => r.json())
+                .then(data => {
+                    const runs = (data.code === 200 && data.data) || [];
+                    renderProgress(runs);
+                    if (runs.some(run => ['PENDING', 'RUNNING', 'WAITING'].includes(run.status))) {
+                        pollSyncProgress();
+                    }
+                    return runs;
+                }).catch(() => []);
+        }
+
+        // 進み具合（何人中何人、失敗が何人）を表示し、終わるまでポーリングする（#1715）。
+        // 途中で画面を閉じても裏で進み、開き直すと loadSyncProgress が続きを表示する。
+        function pollSyncProgress() {
+            if (syncPollTimer) return;
+            syncPollTimer = setInterval(() => {
+                loadSyncPersons();
+                loadSyncProgress().then(runs => {
+                    if (!runs.some(run => ['PENDING', 'RUNNING', 'WAITING'].includes(run.status))) {
+                        clearInterval(syncPollTimer);
+                        syncPollTimer = null;
+                        loadSyncStatus();
+                        loadSyncPersons();
+                    }
+                });
+            }, 2000);
+        }
+
+        function renderProgress(runs) {
+            const el = document.getElementById('attendanceSyncProgress');
+            if (!el) return;
+            const t = SES.i18n.t;
+            if (!runs || !runs.length) { el.innerHTML = ''; return; }
+            el.innerHTML = runs.map(run => {
+                const directionLabel = run.direction === 'pull'
+                    ? t('attendance.sync.pull', '照合取得') : t('attendance.sync.push', '送信');
+                const statusLabel = t('attendance.sync.runStatus.' + run.status, run.status || '-');
+                const badge = run.status === 'SUCCEEDED' ? 'text-bg-success'
+                    : (run.status === 'FAILED' ? 'text-bg-danger'
+                    : (run.status === 'PARTIAL' || run.status === 'WAITING' ? 'text-bg-warning' : 'text-bg-secondary'));
+                let html = `<div><span class="badge ${badge}">${esc(statusLabel)}</span> ${esc(directionLabel)}: `
+                    + esc(t('attendance.sync.progress', [run.totalCount || 0, run.doneCount || 0, run.failedCount || 0]));
+                if (run.status === 'WAITING' && run.nextAttemptAt) {
+                    html += ` <span class="text-muted">${esc(t('attendance.sync.waiting',
+                        [String(run.nextAttemptAt).replace('T', ' ').slice(0, 16)]))}</span>`;
+                }
+                return html + '</div>';
+            }).join('');
+        }
+
+        // 人ごとの結果（#1714）。画面を開き直しても残り、送り直しが必要な人が分かる。
+        function loadSyncPersons() {
+            const body = document.getElementById('attendanceSyncPersonsBody');
+            if (!body || !syncMonth.value) return;
+            const monthValue = encodeURIComponent(syncMonth.value);
+            Promise.all(['push', 'pull'].map(direction =>
+                fetch(`/api/work-records/attendance/sync/persons?month=${monthValue}&direction=${direction}`)
+                    .then(r => r.json()).then(data => (data.code === 200 && data.data) || []).catch(() => [])))
+                .then(([pushPeople, pullPeople]) => {
+                    const t = SES.i18n.t;
+                    const rows = []
+                        .concat(pushPeople.map(person => ({...person, directionLabel: t('attendance.sync.push', '送信')})))
+                        .concat(pullPeople.map(person => ({...person, directionLabel: t('attendance.sync.pull', '照合取得')})));
+                    if (!rows.length) {
+                        body.innerHTML = `<tr><td colspan="4" class="text-muted">${esc(t('attendance.sync.persons.empty', '人ごとの結果はまだありません'))}</td></tr>`;
+                        return;
+                    }
+                    body.innerHTML = rows.map(person => {
+                        const statusLabel = t('attendance.sync.status.' + person.status, person.status || '-');
+                        const badge = person.status === 'SUCCEEDED' ? 'text-bg-success'
+                            : (person.status === 'FAILED' ? 'text-bg-danger'
+                            : (person.status === 'UNKNOWN' || person.resendRequired ? 'text-bg-warning' : 'text-bg-secondary'));
+                        const resend = person.resendRequired
+                            ? ` <span class="badge text-bg-warning">${esc(t('attendance.sync.resendRequired', '送り直しが必要'))}</span>` : '';
+                        const sentAt = String(person.sentAt || person.finishedAt || '').replace('T', ' ').slice(0, 16);
+                        const reason = person.errorMessage
+                            ? esc(String(person.errorMessage).replace(/(error\.[A-Za-z0-9_.]+)/g, k => t(k, k))) : '';
+                        return `<tr><td class="text-nowrap">${esc(person.engineerName || person.engineerId)} <span class="text-muted small">${esc(person.directionLabel)}</span></td>`
+                            + `<td class="text-nowrap"><span class="badge ${badge}">${esc(statusLabel)}</span>${resend}</td>`
+                            + `<td class="text-nowrap">${esc(sentAt || '-')}</td><td>${reason}</td></tr>`;
+                    }).join('');
+                }).catch(() => {});
         }
 
         function loadSyncStatus() {

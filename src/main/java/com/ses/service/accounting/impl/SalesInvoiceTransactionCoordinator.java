@@ -52,6 +52,13 @@ public class SalesInvoiceTransactionCoordinator {
         IntegrationJob currentJob = jobService.getById(jobId);
         if (currentJob == null) return;
 
+        // #1713: freeeが返した取引IDは成否・取消状態にかかわらず先に保存する
+        // （AMOUNT_MISMATCH・通信中取消でも、freeeに残った取引を画面から辿れるようにする）。
+        if (result.getExternalId() != null && !result.getExternalId().isBlank()) {
+            jobService.recordProviderMetadata(jobId, result.getExternalId(),
+                    result.getProviderRequestId(), null);
+        }
+
         if (result.isSuccess()) {
             if ("CANCELLED".equals(currentJob.getStatus())) {
                 log.warn("Sales invoice job {} was cancelled in-flight but deal {} was created externally. Enqueueing compensation cancel job.",
@@ -78,10 +85,9 @@ public class SalesInvoiceTransactionCoordinator {
                     // 切り替え済み法人では補償取消（freee取引の削除）も送信停止で登録できない。
                     // freeeに取引が残ったことを元ジョブの記録（取引ID・要対応の印・イベント）に残して確定する。
                     // ログだけにすると、freeeの画面でどの取引（取引ID）を消すべきか画面から辿れない。
+                    // 取引IDは冒頭で保存済み（#1713）。
                     log.warn("補償取消ジョブを登録できませんでした（切り替え済み法人の送信停止）。freeeに取引が残っています（要対応）: jobId={} dealId={} error_code={}",
                             jobId, result.getExternalId(), COMPENSATION_CANCEL_NOT_QUEUED);
-                    jobService.recordProviderMetadata(jobId, result.getExternalId(),
-                            result.getProviderRequestId(), null);
                     jobService.markCancelledActionRequired(jobId, COMPENSATION_CANCEL_NOT_QUEUED,
                             COMPENSATION_CANCEL_NOT_QUEUED_MESSAGE);
                 }

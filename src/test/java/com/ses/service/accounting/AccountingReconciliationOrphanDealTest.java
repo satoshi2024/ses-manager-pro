@@ -160,9 +160,10 @@ class AccountingReconciliationOrphanDealTest {
         @SuppressWarnings("unchecked")
         ArgumentCaptor<LambdaQueryWrapper<IntegrationJob>> captor =
                 ArgumentCaptor.forClass(LambdaQueryWrapper.class);
-        verify(jobService).list(captor.capture());
-        captor.getValue().getSqlSegment();
-        assertThat(captor.getValue().getParamNameValuePairs().values().toString())
+        // 送信ジョブの照会と差額取引ジョブの照会（#1709）の2回。1回目が送信種別の条件を持つ
+        verify(jobService, org.mockito.Mockito.times(2)).list(captor.capture());
+        captor.getAllValues().get(0).getSqlSegment();
+        assertThat(captor.getAllValues().get(0).getParamNameValuePairs().values().toString())
                 .contains("PURCHASE_DEAL_SYNC").contains("BP_PURCHASE_SYNC")
                 .contains("SALES_INVOICE_SYNC").contains("EXPENSE_DEAL_SYNC")
                 .contains("SALES_INVOICE_CANCEL");
@@ -328,6 +329,20 @@ class AccountingReconciliationOrphanDealTest {
                     org.assertj.core.api.Assertions.assertThat(i.getDiscrepancyReasonArgs())
                             .containsExactly("550000", "500000", "50000");
                 });
+    }
+
+    @Test
+    void 入金消込の差額取引は外部のみにしない() {
+        // #1709: 手数料の差額取引（adjustment_deal）はSESが作った取引として抑制する
+        deals("65009");
+        IntegrationJob adjustmentJob = job("DEPOSIT_RECONCILE_SYNC", 9L, "65010");
+        adjustmentJob.setAdjustmentExternalId("65009");
+        when(jobService.list(any(LambdaQueryWrapper.class))).thenReturn(List.of(adjustmentJob));
+
+        AccountingReconciliationSummaryDto summary = service.reconcileMonth("2026-12");
+
+        assertThat(summary.getExternalOnlyCount()).isZero();
+        assertThat(summary.isReadyForClosing()).isTrue();
     }
 
     private void deals(String... dealIds) {

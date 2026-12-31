@@ -24,6 +24,7 @@ import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.ArgumentMatchers.anyInt;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.times;
@@ -55,6 +56,7 @@ class FreeeIntegrationServiceApiTest {
     private RestTemplate restTemplate;
     private MockRestServiceServer server;
     private FreeeIntegrationServiceImpl service;
+    private FreeeConnection connection;
 
     @BeforeEach
     void setUp() throws Exception {
@@ -72,13 +74,17 @@ class FreeeIntegrationServiceApiTest {
         ReflectionTestUtils.setField(service, "activeProfile", "test");
         when(applicationContext.getBean(FreeeIntegrationService.class)).thenReturn(service);
 
-        FreeeConnection connection = new FreeeConnection();
+        connection = new FreeeConnection();
         connection.setId(1L);
         connection.setAccessTokenEncrypted(encrypt(service, "access-token-1"));
         connection.setRefreshTokenEncrypted(encrypt(service, "refresh-token-1"));
         connection.setTokenExpiresAt(LocalDateTime.now().plusHours(1));
         when(connectionMapper.selectOne(any())).thenReturn(connection);
         when(connectionMapper.selectLatestForUpdate()).thenReturn(connection);
+        // #1717: リース獲得・確定CASは成功させる
+        when(connectionMapper.claimRefreshLeaseCas(any(), anyInt(), any(), any(), any())).thenReturn(1);
+        when(connectionMapper.commitRefreshTokenCas(any(), anyInt(), any(), any(), any(), any(), any()))
+                .thenReturn(1);
     }
 
     private String encrypt(FreeeIntegrationServiceImpl svc, String plain) throws Exception {
@@ -196,6 +202,46 @@ class FreeeIntegrationServiceApiTest {
         assertEquals("error.payroll.freeeDisabled", ex.getMessage());
         assertThrows(BusinessException.class,
                 () -> service.hrApiPut("/hr/api/v1/work_record_summaries/1", java.util.Map.of(), "corr-1183"));
+        server.verify(); // freeeへのリクエストは1件も無い
+    }
+
+    @Test
+    void apiGetの403は初めてなら利用制限の可能性として送信を止め_待った後も403なら権限誤り_1711() {
+        // 初めての403: 権限誤りと決めつけず、利用制限の可能性として送信を止める
+        server.expect(once(), requestTo("https://api.freee.co.jp/hr/api/v1/attendance/updated"))
+                .andRespond(withStatus(org.springframework.http.HttpStatus.FORBIDDEN)
+                        .body("{\"error\":\"access_denied\"}")
+                        .contentType(MediaType.APPLICATION_JSON));
+        BusinessException first = assertThrows(BusinessException.class,
+                () -> service.apiGet("/hr/api/v1/attendance/updated"));
+        assertEquals(429, first.getCode());
+        assertEquals("error.payroll.rateLimitSuspected", first.getMessage());
+        verify(connectionMapper).suspendSending(any(), org.mockito.ArgumentMatchers.eq("FORBIDDEN_SUSPECT"),
+                any(), any());
+
+        // 約10分待った後の試行でも403: 権限誤りとして失敗する
+        server.verify();
+        server.reset();
+        connection.setSendSuspensionKind("FORBIDDEN_SUSPECT");
+        connection.setSendSuspendedUntil(LocalDateTime.now().minusMinutes(1));
+        server.expect(once(), requestTo("https://api.freee.co.jp/hr/api/v1/attendance/updated"))
+                .andRespond(withStatus(org.springframework.http.HttpStatus.FORBIDDEN)
+                        .body("{\"error\":\"access_denied\"}")
+                        .contentType(MediaType.APPLICATION_JSON));
+        BusinessException second = assertThrows(BusinessException.class,
+                () -> service.apiGet("/hr/api/v1/attendance/updated"));
+        assertEquals(403, second.getCode());
+        assertEquals("error.payroll.permissionDenied", second.getMessage());
+        server.verify();
+    }
+
+    @Test
+    void 送信抑制中はfreeeへ送らない_1711() {
+        connection.setSendSuspensionKind("FORBIDDEN_SUSPECT");
+        connection.setSendSuspendedUntil(LocalDateTime.now().plusMinutes(5));
+        BusinessException ex = assertThrows(BusinessException.class,
+                () -> service.apiGet("/hr/api/v1/attendance/updated"));
+        assertEquals("error.payroll.rateLimitSuspected", ex.getMessage());
         server.verify(); // freeeへのリクエストは1件も無い
     }
 }

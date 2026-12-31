@@ -145,6 +145,12 @@ class IntegrationConnectionAndJobTest {
         assertThat(tokens).isNotNull();
         assertThat(tokens.getAccessToken()).isEqualTo("legacy-access-token-val");
         assertThat(tokens.getRefreshToken()).isEqualTo("legacy-refresh-token-val");
+        // #1717: 一度読まれた後は平文のまま残らず、新形式で暗号化されている
+        String stored = connectionService.getById(conn.getId()).getEncryptedTokens();
+        assertThat(stored).doesNotContain("legacy-access-token-val");
+        assertThat(stored).doesNotStartWith("{");
+        assertThat(connectionService.getDecryptedTokens(conn.getId()).getAccessToken())
+                .isEqualTo("legacy-access-token-val");
     }
 
     @Test
@@ -416,5 +422,176 @@ class IntegrationConnectionAndJobTest {
         // 3. 既に CANCELLED のジョブの再キャンセルは 400 で拒否されること
         assertThatThrownBy(() -> jobService.cancelJob(normalJob.getId(), "再キャンセル"))
                 .isInstanceOf(BusinessException.class);
+    }
+
+    @Test
+    @DisplayName("#1710: 更新の途中に別事業所へ接続し直しても、接続し直した事業所とトークンの組が残ること")
+    void reconnectDuringRefresh_keepsReconnectedCompanyAndTokens() {
+        IntegrationConnection conn = connectionService.getOrCreateConnection("tenant-1710", null, "freee", "accounting");
+        connectionService.saveTokens(conn.getId(), IntegrationTokensDto.builder()
+                .accessToken("access-before").refreshToken("refresh-before").expiresIn(3600L).build(),
+                60001L, "事業所A", 1L);
+        int versionBefore = connectionService.getById(conn.getId()).getTokenVersion();
+
+        // 更新（リース保有中）の応答が届く前に、管理者が別事業所へ接続し直す
+        IntegrationTokensDto result = connectionService.forceRefreshToken(conn.getId(), current -> {
+            connectionService.saveTokens(conn.getId(), IntegrationTokensDto.builder()
+                    .accessToken("access-reconnected").refreshToken("refresh-reconnected").expiresIn(3600L).build(),
+                    60002L, "事業所B", 2L);
+            return IntegrationTokensDto.builder()
+                    .accessToken("access-stale-refresh").refreshToken("refresh-stale-refresh").expiresIn(3600L).build();
+        });
+
+        // 途中だった更新の結果は捨てられ、接続し直したトークンが返る（次のジョブもこれを使う）
+        assertThat(result.getAccessToken()).isEqualTo("access-reconnected");
+        IntegrationConnection saved = connectionService.getById(conn.getId());
+        assertThat(saved.getStatus()).isEqualTo("CONNECTED");
+        assertThat(saved.getExternalCompanyId()).isEqualTo(60002L);
+        assertThat(saved.getCompanyName()).isEqualTo("事業所B");
+        assertThat(saved.getRefreshLeaseToken()).isNull();
+        assertThat(saved.getRefreshLeaseExpiresAt()).isNull();
+        assertThat(saved.getTokenVersion()).isGreaterThan(versionBefore);
+        assertThat(connectionService.getDecryptedTokens(conn.getId()).getRefreshToken())
+                .isEqualTo("refresh-reconnected");
+    }
+
+    @Test
+    @DisplayName("#1710: 更新の途中に接続し直した後に古い更新がinvalid_grantでも、再認証必要にならないこと")
+    void reconnectDuringRefresh_invalidGrantDoesNotMarkReauth() {
+        IntegrationConnection conn = connectionService.getOrCreateConnection("tenant-1710b", null, "freee", "accounting");
+        connectionService.saveTokens(conn.getId(), IntegrationTokensDto.builder()
+                .accessToken("access-before").refreshToken("refresh-before").expiresIn(3600L).build(),
+                60003L, "事業所C", 1L);
+
+        IntegrationTokensDto result = connectionService.forceRefreshToken(conn.getId(), current -> {
+            connectionService.saveTokens(conn.getId(), IntegrationTokensDto.builder()
+                    .accessToken("access-reconnected").refreshToken("refresh-reconnected").expiresIn(3600L).build(),
+                    60003L, "事業所C", 2L);
+            throw new RuntimeException("invalid_grant");
+        });
+
+        assertThat(result.getAccessToken()).isEqualTo("access-reconnected");
+        assertThat(connectionService.getById(conn.getId()).getStatus()).isEqualTo("CONNECTED");
+    }
+
+    @Test
+    @DisplayName("#1710: 接続し直しの保存が0件の時は成功とせず409になること")
+    void saveTokens_zeroRowsUpdated_throws409() {
+        com.ses.mapper.IntegrationConnectionMapper mapper =
+                org.mockito.Mockito.mock(com.ses.mapper.IntegrationConnectionMapper.class);
+        IntegrationConnection conn = IntegrationConnection.builder()
+                .id(42L).version(3).tokenVersion(5).status("CONNECTED").deletedFlag(0).build();
+        org.mockito.Mockito.when(mapper.selectById(42L)).thenReturn(conn);
+        org.mockito.Mockito.when(mapper.update(org.mockito.ArgumentMatchers.isNull(),
+                org.mockito.ArgumentMatchers.any())).thenReturn(0);
+        com.ses.service.integration.impl.IntegrationConnectionServiceImpl service =
+                new com.ses.service.integration.impl.IntegrationConnectionServiceImpl(
+                        new com.fasterxml.jackson.databind.ObjectMapper());
+        org.springframework.test.util.ReflectionTestUtils.setField(service, "baseMapper", mapper);
+        org.springframework.test.util.ReflectionTestUtils.setField(service, "encryptionKey",
+                "test-encryption-key-0123456789abcdef");
+
+        assertThatThrownBy(() -> service.saveTokens(42L, IntegrationTokensDto.builder()
+                .accessToken("a").refreshToken("r").expiresIn(3600L).build(), 1L, "事業所", 1L))
+                .isInstanceOf(BusinessException.class)
+                .extracting(e -> ((BusinessException) e).getCode()).isEqualTo(409);
+    }
+
+    @Test
+    @DisplayName("#1711: 送信抑制中の接続のジョブは取らず、ほかの接続は進み、待機は試行回数に数えないこと")
+    void sendSuspension_skipsSuspendedConnection_andWaitDoesNotCountAsAttempt() {
+        IntegrationConnection suspended = connectionService.getOrCreateConnection("tenant-1711", 111L, "freee", "accounting");
+        IntegrationConnection other = connectionService.getOrCreateConnection("tenant-1711", 112L, "freee", "accounting");
+        IntegrationJob suspendedJob = jobService.createJob(suspended.getId(), "SALES_INVOICE_SYNC", "INVOICE", 1711L,
+                "INV-1711-SUSPENDED", "hash-1711-a");
+        IntegrationJob otherJob = jobService.createJob(other.getId(), "SALES_INVOICE_SYNC", "INVOICE", 1712L,
+                "INV-1711-OTHER", "hash-1711-b");
+
+        // 403（利用制限の可能性）で接続の送信を止める
+        assertThat(connectionService.registerForbidden(suspended.getId()))
+                .isEqualTo(com.ses.service.integration.IntegrationConnectionService.FORBIDDEN_SUSPECTED);
+
+        // due一覧・claimとも抑制中の接続のジョブを取らない。ほかの接続は進む
+        assertThat(jobService.listDueJobs(10)).extracting(IntegrationJob::getId)
+                .contains(otherJob.getId()).doesNotContain(suspendedJob.getId());
+        assertThat(jobService.claimJob(suspendedJob.getId())).isNull();
+        assertThat(jobService.getById(suspendedJob.getId()).getAttemptCount()).isEqualTo(0);
+
+        // 抑制が解けた後の試行で再び403（待機）になっても試行回数は増えない
+        jdbcTemplate.update("UPDATE m_integration_connection SET send_suspended_until = ? WHERE id = ?",
+                java.sql.Timestamp.valueOf(java.time.LocalDateTime.now().minusMinutes(1)), suspended.getId());
+        IntegrationJob claimed = jobService.claimJob(suspendedJob.getId());
+        assertThat(claimed).isNotNull();
+        assertThat(claimed.getAttemptCount()).isEqualTo(1);
+        jobService.markRetryable(suspendedJob.getId(), "RATE_LIMIT_SUSPECTED",
+                "error.accounting.freeeRateLimitSuspected", 600);
+        IntegrationJob waiting = jobService.getById(suspendedJob.getId());
+        assertThat(waiting.getStatus()).isEqualTo("RETRYABLE");
+        assertThat(waiting.getAttemptCount()).isEqualTo(0);
+        assertThat(waiting.getSendWaitStartedAt()).isNotNull();
+        assertThat(waiting.getNextRetryAt()).isAfter(java.time.LocalDateTime.now().plusMinutes(9));
+    }
+
+    @Test
+    @DisplayName("#1716: 429の待機は試行回数に数えず、5xxの待機は試行ごとに延びること")
+    void rateLimitedWaitDoesNotCountAttempt_andServerErrorBackoffGrows() {
+        IntegrationConnection conn = connectionService.getOrCreateConnection("tenant-1716", 121L, "freee", "accounting");
+        IntegrationJob job = jobService.createJob(conn.getId(), "SALES_INVOICE_SYNC", "INVOICE", 1716L,
+                "INV-1716-BACKOFF", "hash-1716");
+
+        // 429: claimで増えた試行回数が戻る
+        assertThat(jobService.claimJob(job.getId())).isNotNull();
+        jobService.markRetryable(job.getId(), "RATE_LIMITED", "error.accounting.freeeRateLimited", 120);
+        IntegrationJob waiting = jobService.getById(job.getId());
+        assertThat(waiting.getStatus()).isEqualTo("RETRYABLE");
+        assertThat(waiting.getAttemptCount()).isEqualTo(0);
+
+        // 5xx: 1回目は約30秒、2回目は約60秒待つ
+        jdbcTemplate.update("UPDATE t_integration_job SET next_retry_at = ? WHERE id = ?",
+                java.sql.Timestamp.valueOf(java.time.LocalDateTime.now().minusMinutes(1)), job.getId());
+        assertThat(jobService.claimJob(job.getId()).getAttemptCount()).isEqualTo(1);
+        jobService.markRetryable(job.getId(), "SERVER_ERROR", "error.accounting.freeeServerError", 30);
+        java.time.LocalDateTime firstRetry = jobService.getById(job.getId()).getNextRetryAt();
+        assertThat(firstRetry).isBefore(java.time.LocalDateTime.now().plusSeconds(45));
+
+        jdbcTemplate.update("UPDATE t_integration_job SET next_retry_at = ? WHERE id = ?",
+                java.sql.Timestamp.valueOf(java.time.LocalDateTime.now().minusMinutes(1)), job.getId());
+        assertThat(jobService.claimJob(job.getId()).getAttemptCount()).isEqualTo(2);
+        jobService.markRetryable(job.getId(), "SERVER_ERROR", "error.accounting.freeeServerError", 30);
+        java.time.LocalDateTime secondRetry = jobService.getById(job.getId()).getNextRetryAt();
+        assertThat(secondRetry).isAfter(java.time.LocalDateTime.now().plusSeconds(50));
+    }
+
+    @Test
+    @DisplayName("#1716: 1日の呼び出し回数が設定割合を超えたら通知済み印が付き、1日1回に抑えられること")
+    void dailyApiCount_alertsOncePerDay() {
+        IntegrationConnection conn = connectionService.getOrCreateConnection("tenant-1716b", 122L, "freee", "accounting");
+        Object target = org.springframework.test.util.AopTestUtils.getTargetObject(connectionService);
+        Object prevLimit = org.springframework.test.util.ReflectionTestUtils.getField(target, "dailyApiLimit");
+        Object prevRatio = org.springframework.test.util.ReflectionTestUtils.getField(target, "dailyApiLimitAlertRatio");
+        Object prevPublisher = org.springframework.test.util.ReflectionTestUtils.getField(target, "notificationPublisher");
+        try {
+            org.springframework.test.util.ReflectionTestUtils.setField(target, "dailyApiLimit", 10);
+            org.springframework.test.util.ReflectionTestUtils.setField(target, "dailyApiLimitAlertRatio", 0.8);
+            org.springframework.test.util.ReflectionTestUtils.setField(target, "notificationPublisher", null);
+            for (int i = 0; i < 7; i++) {
+                connectionService.recordApiCall(conn.getId());
+            }
+            IntegrationConnection before = connectionService.getById(conn.getId());
+            assertThat(before.getApiCallCount()).isEqualTo(7);
+            assertThat(before.getApiDailyLimitAlertedDate()).isNull();
+
+            connectionService.recordApiCall(conn.getId()); // 8回目 = 上限10回の8割
+            IntegrationConnection alerted = connectionService.getById(conn.getId());
+            assertThat(alerted.getApiCallCount()).isEqualTo(8);
+            assertThat(alerted.getApiDailyLimitAlertedDate()).isEqualTo(java.time.LocalDate.now());
+
+            connectionService.recordApiCall(conn.getId());
+            assertThat(connectionService.getById(conn.getId()).getApiCallCount()).isEqualTo(9);
+        } finally {
+            org.springframework.test.util.ReflectionTestUtils.setField(target, "dailyApiLimit", prevLimit);
+            org.springframework.test.util.ReflectionTestUtils.setField(target, "dailyApiLimitAlertRatio", prevRatio);
+            org.springframework.test.util.ReflectionTestUtils.setField(target, "notificationPublisher", prevPublisher);
+        }
     }
 }

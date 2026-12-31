@@ -34,4 +34,14 @@ public class FreeeReauthMarker {
     public void markReauthRequired(FreeeConnection connection) {
         connectionMapper.updateConnectionStatus(connection.getId(), STATUS_REAUTH_REQUIRED);
     }
+
+    /**
+     * 版・リース照合付きのREAUTH_REQUIRED遷移（#1717）。更新開始時の版とリースが
+     * そのままのときだけ遷移し、遷移したら1、接続し直し等で変わっていたら0を返す。
+     */
+    @Transactional(propagation = Propagation.REQUIRES_NEW, rollbackFor = Exception.class)
+    public int markReauthRequiredCas(Long connectionId, int observedTokenVersion, String leaseToken) {
+        return connectionMapper.markReauthRequiredCas(connectionId, observedTokenVersion, leaseToken,
+                java.time.LocalDateTime.now());
+    }
 }

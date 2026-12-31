@@ -60,6 +60,10 @@ public class SalesInvoiceIntegrationServiceImpl implements SalesInvoiceIntegrati
     /** 入金消込の反映: freeeへ送る直前・登録時に、SESの入金明細の消込状態を確かめる。 */
     private final com.ses.mapper.BankDepositMapper bankDepositMapper;
 
+    /** 入金消込の反映: 請求書送信後に登録するジョブの手数料を入金記録から取る（#1709）。テストslice互換のため任意注入。 */
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    private com.ses.mapper.InvoicePaymentMapper invoicePaymentMapper;
+
     /** 自動仕訳スイッチON時の売上計上日（役務提供基準）解決（#1570）。OFF時は未使用で従来通り issuedDate を送る。 */
     @org.springframework.beans.factory.annotation.Autowired(required = false)
     private com.ses.service.gl.GlAutoPostingService glAutoPostingService;
@@ -423,6 +427,14 @@ public class SalesInvoiceIntegrationServiceImpl implements SalesInvoiceIntegrati
                 CanonicalDealResult result = provider.upsertSalesInvoice(conn, canonical,
                         AccountingProvider.DealCreateGuard.of(canonical.getVerifyNoExistingDeal(), job.getAttemptCount()));
 
+                // #1713: freeeが取引IDを返したら、コーディネーターのトランザクションより先に
+                // 別トランザクションで保存する。AMOUNT_MISMATCH等の失敗や、反映時の例外で
+                // ロールバックしても、freeeに残った取引IDがジョブに残る。
+                if (result.getExternalId() != null && !result.getExternalId().isBlank()) {
+                    jobService.recordProviderMetadata(jobId, result.getExternalId(),
+                            result.getProviderRequestId(), null);
+                }
+
                 // P1-02: トランザクションコーディネーター (Spring プロキシ経由) で原子反映
                 transactionCoordinator.handleSalesInvoiceResult(jobId, job, conn, result);
 
@@ -476,6 +488,8 @@ public class SalesInvoiceIntegrationServiceImpl implements SalesInvoiceIntegrati
                     jobService.markFailed(jobId, "DEAL_ID_MISSING_IN_SNAPSHOT", "Snapshotに対象の外部取引IDが含まれていません");
                     return;
                 }
+                // #1713: 取消対象のfreee取引IDは既知。取消に失敗してもジョブ詳細で辿れるよう先に保存する。
+                jobService.recordProviderMetadata(jobId, externalDealId, null, null);
 
                 AccountingProvider provider = providerFactory.getProvider(conn);
                 CanonicalDealResult result = provider.cancelSalesInvoice(conn, externalDealId, reason);
@@ -520,13 +534,27 @@ public class SalesInvoiceIntegrationServiceImpl implements SalesInvoiceIntegrati
     private static final Set<String> NOT_REFLECTED_ERROR_CODES = Set.of(
             "DEPOSIT_ALREADY_RECONCILED", "PLAN_LIMITATION", "VALIDATION_ERROR", "HTTP_CLIENT_ERROR", "RATE_LIMITED",
             "INVALID_SNAPSHOT", "TOKEN_REFRESH_IN_PROGRESS", "CONNECTION_NOT_FOUND", "LEGACY_SNAPSHOT_MISSING",
-            "PAYLOAD_HASH_MISMATCH", "SCOPE_MISSING", DEPOSIT_RECONCILE_STALE);
+            "PAYLOAD_HASH_MISMATCH", "SCOPE_MISSING", "MAPPING_MISSING", "MAPPING_UNVERIFIED",
+            DEPOSIT_RECONCILE_STALE);
+
+    /** 手数料の差額取引の勘定科目マッピング（種別, 内部キー。#1709）。 */
+    static final String[] BANK_FEE_ACCOUNT_MAPPING = {"ACCOUNT_BANK_FEE", "BANK_FEE_DEFAULT"};
+    /** 手数料の差額取引の税区分マッピング（種別, 内部キー。#1709）。 */
+    static final String[] BANK_FEE_TAX_MAPPING = {"TAX_BANK_FEE", "TAX_BANK_FEE"};
 
     @Override
     @Transactional(propagation = org.springframework.transaction.annotation.Propagation.NESTED, rollbackFor = Exception.class)
     public IntegrationJob enqueueDepositReconcile(Long depositId, String walletTxnId, Long invoiceId, Long paymentId,
                                                   java.math.BigDecimal amount) {
-        return enqueueDepositReconcileInternal(depositId, walletTxnId, invoiceId, paymentId, amount);
+        return enqueueDepositReconcileInternal(depositId, walletTxnId, invoiceId, paymentId, amount,
+                java.math.BigDecimal.ZERO);
+    }
+
+    @Override
+    @Transactional(propagation = org.springframework.transaction.annotation.Propagation.NESTED, rollbackFor = Exception.class)
+    public IntegrationJob enqueueDepositReconcile(Long depositId, String walletTxnId, Long invoiceId, Long paymentId,
+                                                  java.math.BigDecimal amount, java.math.BigDecimal fee) {
+        return enqueueDepositReconcileInternal(depositId, walletTxnId, invoiceId, paymentId, amount, fee);
     }
 
     @Override
@@ -542,8 +570,18 @@ public class SalesInvoiceIntegrationServiceImpl implements SalesInvoiceIntegrati
                         .orderByAsc(com.ses.entity.BankDeposit::getId));
         int queued = 0;
         for (com.ses.entity.BankDeposit deposit : deposits) {
+            // 手数料は入金明細ではなく入金記録（payment）から取る（#1709）。
+            // 先に手数料つきで消し込んでから請求書を送った場合も、同じ手数料で反映する。
+            java.math.BigDecimal fee = java.math.BigDecimal.ZERO;
+            if (invoicePaymentMapper != null && deposit.getMatchedPaymentId() != null) {
+                com.ses.entity.InvoicePayment payment =
+                        invoicePaymentMapper.selectById(deposit.getMatchedPaymentId());
+                if (payment != null && payment.getFee() != null) {
+                    fee = payment.getFee();
+                }
+            }
             if (enqueueDepositReconcileInternal(deposit.getId(), deposit.getFreeeDepositId(), invoiceId,
-                    deposit.getMatchedPaymentId(), deposit.getAmount()) != null) {
+                    deposit.getMatchedPaymentId(), deposit.getAmount(), fee) != null) {
                 queued++;
             }
         }
@@ -554,9 +592,12 @@ public class SalesInvoiceIntegrationServiceImpl implements SalesInvoiceIntegrati
     }
 
     private IntegrationJob enqueueDepositReconcileInternal(Long depositId, String walletTxnId, Long invoiceId,
-                                                           Long paymentId, java.math.BigDecimal amount) {
+                                                           Long paymentId, java.math.BigDecimal amount,
+                                                           java.math.BigDecimal fee) {
+        java.math.BigDecimal feeAmount = fee == null ? java.math.BigDecimal.ZERO : fee;
         if (depositId == null || invoiceId == null || paymentId == null || walletTxnId == null
-                || !walletTxnId.matches("\\d{1,19}") || amount == null || amount.signum() <= 0) {
+                || !walletTxnId.matches("\\d{1,19}") || amount == null || amount.signum() <= 0
+                || feeAmount.signum() < 0 || feeAmount.stripTrailingZeros().scale() > 0) {
             return null;
         }
         String tenantId = AccountingTenantContextHolder.requireTenantContext();
@@ -606,6 +647,7 @@ public class SalesInvoiceIntegrationServiceImpl implements SalesInvoiceIntegrati
         payload.put("paymentId", paymentId);
         payload.put("externalDealId", dealId);
         payload.put("amount", amount);
+        payload.put("fee", feeAmount);
         String payloadJson;
         try {
             payloadJson = objectMapper.writeValueAsString(payload);
@@ -780,6 +822,37 @@ public class SalesInvoiceIntegrationServiceImpl implements SalesInvoiceIntegrati
     }
 
     /**
+     * 手数料の差額取引の科目・税区分マッピング（外部IDの組）を解決する（#1709）。
+     * どちらかが未登録・未検証・数値でない場合は null（推測で送らない）。
+     */
+    private String[] resolveBankFeeMapping(Long connectionId) {
+        if (mappingService == null || connectionId == null) {
+            return null;
+        }
+        MappingCheck account = mappingService.inspect(connectionId,
+                BANK_FEE_ACCOUNT_MAPPING[0], BANK_FEE_ACCOUNT_MAPPING[1]);
+        MappingCheck tax = mappingService.inspect(connectionId,
+                BANK_FEE_TAX_MAPPING[0], BANK_FEE_TAX_MAPPING[1]);
+        if (!account.ok() || !tax.ok()
+                || account.externalId() == null || !account.externalId().matches("\\d{1,19}")
+                || tax.externalId() == null || !tax.externalId().matches("\\d{1,19}")) {
+            return null;
+        }
+        return new String[]{account.externalId(), tax.externalId()};
+    }
+
+    /** 手数料マッピングのどちらかが未登録か（未検証・不正な外部IDと区別してエラーコードを分ける）。 */
+    private boolean bankFeeMappingMissing(Long connectionId) {
+        if (mappingService == null || connectionId == null) {
+            return true;
+        }
+        return "MISSING".equals(mappingService.inspect(connectionId,
+                        BANK_FEE_ACCOUNT_MAPPING[0], BANK_FEE_ACCOUNT_MAPPING[1]).status())
+                || "MISSING".equals(mappingService.inspect(connectionId,
+                        BANK_FEE_TAX_MAPPING[0], BANK_FEE_TAX_MAPPING[1]).status());
+    }
+
+    /**
      * 入金明細がまだこのジョブの請求書・入金行・口座明細で消込済みか。行ロック付きで読むため、同じ行を更新している
      * SESの消込取消（入金の削除）があれば、その確定を待ってから判定する。
      */
@@ -823,10 +896,15 @@ public class SalesInvoiceIntegrationServiceImpl implements SalesInvoiceIntegrati
                 String walletTxnId = node.path("walletTxnId").asText(null);
                 String dealId = node.path("externalDealId").asText(null);
                 java.math.BigDecimal amount = node.hasNonNull("amount") ? node.get("amount").decimalValue() : null;
+                // 手数料の項目が無い古いジョブは0円として扱う（#1709）
+                java.math.BigDecimal fee = node.hasNonNull("fee") ? node.get("fee").decimalValue()
+                        : java.math.BigDecimal.ZERO;
                 if (walletTxnId == null || dealId == null || amount == null) {
                     jobService.markFailed(jobId, "INVALID_SNAPSHOT", "Snapshotに口座明細ID・取引ID・金額が含まれていません");
                     return;
                 }
+                // #1713: 消込対象のfreee取引IDは既知。反映に失敗してもジョブ詳細で辿れるよう先に保存する。
+                jobService.recordProviderMetadata(jobId, dealId, null, null);
                 Long depositId = longOrNull(node, "depositId");
                 Long invoiceId = longOrNull(node, "invoiceId");
                 Long paymentId = longOrNull(node, "paymentId");
@@ -837,11 +915,38 @@ public class SalesInvoiceIntegrationServiceImpl implements SalesInvoiceIntegrati
                     cancelStaleDepositReconcileJob(job);
                     return;
                 }
+                // 手数料がある場合は差額取引の科目・税区分マッピングが必須（#1709）。
+                // 未設定・未検証のまま推測で送らず、設定を促すエラーで失敗させる
+                // （設定後に手動再試行すれば送れる）。
+                String feeAccountItemId = null;
+                String feeTaxCode = null;
+                if (fee.signum() > 0) {
+                    String[] resolved = resolveBankFeeMapping(conn.getId());
+                    if (resolved == null) {
+                        boolean missing = bankFeeMappingMissing(conn.getId());
+                        log.warn("手数料の科目・税区分マッピングが未設定・未検証のため、freeeへの入金消込の反映を行いません: jobId={} error_code={}",
+                                jobId, missing ? "MAPPING_MISSING" : "MAPPING_UNVERIFIED");
+                        jobService.markFailed(jobId, missing ? "MAPPING_MISSING" : "MAPPING_UNVERIFIED",
+                                "error.accounting.bankFeeMappingRequired");
+                        return;
+                    }
+                    feeAccountItemId = resolved[0];
+                    feeTaxCode = resolved[1];
+                }
                 AccountingProvider provider = providerFactory.getProvider(conn);
-                CanonicalDealResult result = provider.reconcileDeposit(conn, walletTxnId, dealId, amount);
+                CanonicalDealResult result = provider.reconcileDeposit(conn, walletTxnId, dealId, amount, fee,
+                        feeAccountItemId, feeTaxCode);
                 if (result.isSuccess()) {
                     jobService.markSucceeded(jobId, dealId, result.getProviderRequestId(),
-                            "freeeの口座明細で取引を消込: dealId=" + dealId);
+                            "freeeの口座明細で取引を消込: dealId=" + dealId
+                                    + (result.getAdjustmentDealId() != null
+                                            ? " adjustmentDealId=" + result.getAdjustmentDealId() : ""));
+                    if (result.getAdjustmentDealId() != null) {
+                        // 差額取引のIDを保存する（月次照合でEXTERNAL_ONLYに出さない。#1709）
+                        jobService.update(new com.baomidou.mybatisplus.core.conditions.update.UpdateWrapper<IntegrationJob>()
+                                .eq("id", jobId)
+                                .set("adjustment_external_id", result.getAdjustmentDealId()));
+                    }
                     // freeeへ送っている間にSESで消込が取り消されていたら、freee側の消込だけが残る。要対応の印を付ける
                     if (!depositStillReconciled(depositId, invoiceId, paymentId, walletTxnId)) {
                         log.warn("freeeへの消込の反映中にSESで消込が取り消されました（要対応）: jobId={} depositId={} error_code={}",

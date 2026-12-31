@@ -9,6 +9,11 @@ CREATE TABLE IF NOT EXISTS t_freee_connection (
   token_expires_at TIMESTAMP,
   connected_by BIGINT,
   connection_status VARCHAR(32) NOT NULL DEFAULT 'CONNECTED',
+  token_version INT NOT NULL DEFAULT 1,
+  refresh_lease_token VARCHAR(64),
+  refresh_lease_expires_at TIMESTAMP,
+  send_suspended_until TIMESTAMP,
+  send_suspension_kind VARCHAR(32),
   created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
   updated_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
   deleted_flag TINYINT NOT NULL DEFAULT 0

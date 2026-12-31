@@ -77,6 +77,10 @@ public class AccountingReconciliationServiceImpl implements AccountingReconcilia
     @org.springframework.beans.factory.annotation.Autowired(required = false)
     private com.ses.mapper.MonthlyClosingMapper monthlyClosingMapper;
 
+    /** 入金消込の差額取引の帰属確認（#1709）。テストslice互換のため任意注入。 */
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    private com.ses.mapper.BankDepositMapper bankDepositMapper;
+
     /** BP支払の税抜・税・税込の解決（#1565）。送信金額と同じ税込で照合する。 */
     @org.springframework.beans.factory.annotation.Autowired(required = false)
     private com.ses.service.accounting.BpPurchaseAmountResolver bpAmountResolver;
@@ -888,7 +892,29 @@ public class AccountingReconciliationServiceImpl implements AccountingReconcilia
             }
         }
         sent.removeAll(cancelled);
+        // 入金消込の反映でSESが作った差額取引（手数料。#1709）も外部のみにしない。
+        // 消込が取り消された入金の差額取引は、freee側の後始末を促すため抑制しない。
+        List<IntegrationJob> adjustmentJobs = jobService.list(new LambdaQueryWrapper<IntegrationJob>()
+                .eq(IntegrationJob::getTenantId, tenantId)
+                .eq(conn != null, IntegrationJob::getConnectionId, conn == null ? null : conn.getId())
+                .eq(IntegrationJob::getStatus, "SUCCEEDED")
+                .eq(IntegrationJob::getJobType, "DEPOSIT_RECONCILE_SYNC")
+                .in(IntegrationJob::getAdjustmentExternalId, unmatched));
+        for (IntegrationJob job : adjustmentJobs == null ? List.<IntegrationJob>of() : adjustmentJobs) {
+            if (adjustmentTargetStillReconciled(job)) {
+                sent.add(job.getAdjustmentExternalId());
+            }
+        }
         return sent;
+    }
+
+    /** 差額取引を作った入金消込がまだ有効か（入金明細が消込済みのままか。#1709）。 */
+    private boolean adjustmentTargetStillReconciled(IntegrationJob job) {
+        if (bankDepositMapper == null || job.getTargetId() == null) {
+            return bankDepositMapper == null;
+        }
+        com.ses.entity.BankDeposit deposit = bankDepositMapper.selectById(job.getTargetId());
+        return deposit != null && "消込済".equals(deposit.getStatus());
     }
 
     /**

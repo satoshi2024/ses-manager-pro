@@ -305,6 +305,22 @@ class SalesInvoiceIntegrationTest {
         IntegrationJob updated = jobService.getById(job.getId());
         assertThat(updated.getStatus()).isEqualTo("FAILED");
         assertThat(updated.getErrorCode()).isEqualTo("AMOUNT_MISMATCH");
+        // #1713: 金額不一致でもfreeeに作成された取引IDがジョブに残る
+        assertThat(updated.getExternalId()).isEqualTo("77778");
+
+        // #1713: 再試行しても既存取引を見つけて作成しない（取引は1件のまま、POSTは呼ばない）
+        mockServer.reset();
+        jobService.resetForManualRetry(job.getId());
+        mockServer.expect(requestTo(DEALS_LIST_URL))
+                .andExpect(method(HttpMethod.GET))
+                .andRespond(withSuccess("{\"deals\": [{\"id\": 77778, \"company_id\": 99001, \"amount\": 1000000, "
+                        + "\"ref_number\": \"" + invoice.getInvoiceNo() + "\"}]}", MediaType.APPLICATION_JSON));
+        salesIntegrationService.processSalesInvoiceJob(job.getId());
+        mockServer.verify();
+        IntegrationJob retried = jobService.getById(job.getId());
+        assertThat(retried.getStatus()).isEqualTo("FAILED");
+        assertThat(retried.getErrorCode()).isEqualTo("EXISTING_DEAL_FOUND");
+        assertThat(retried.getExternalId()).isEqualTo("77778");
     }
 
     @Test
@@ -684,6 +700,8 @@ class SalesInvoiceIntegrationTest {
         IntegrationJob refused = jobService.getById(second.getId());
         assertThat(refused.getStatus()).isEqualTo("FAILED");
         assertThat(refused.getErrorCode()).isEqualTo("EXISTING_DEAL_FOUND");
+        // #1713: 既存取引が1件なら、そのIDが失敗ジョブに残り画面から辿れる
+        assertThat(refused.getExternalId()).isEqualTo("667801");
 
         // freeeで不要な取引を削除してから再試行すれば作成できる
         mockServer.reset();

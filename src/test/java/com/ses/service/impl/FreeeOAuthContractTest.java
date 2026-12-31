@@ -29,6 +29,7 @@ import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.ArgumentMatchers.anyInt;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.verify;
@@ -119,6 +120,13 @@ class FreeeOAuthContractTest {
     private void stubLatestRow(FreeeConnection row) {
         when(connectionMapper.selectOne(any())).thenReturn(row);
         when(connectionMapper.selectLatestForUpdate()).thenReturn(row);
+        // #1717: リース獲得・確定・再認証遷移・接続し直し保存のCASは既定で成功させる
+        when(connectionMapper.claimRefreshLeaseCas(any(), anyInt(), any(), any(), any())).thenReturn(1);
+        when(connectionMapper.commitRefreshTokenCas(any(), anyInt(), any(), any(), any(), any(), any()))
+                .thenReturn(1);
+        when(connectionMapper.markReauthRequiredCas(any(), anyInt(), any(), any())).thenReturn(1);
+        when(connectionMapper.saveReconnectCas(any(), anyInt(), any(), any(), any(), any(), any(), any(), any()))
+                .thenReturn(1);
     }
 
     private void stubSuccessCallback() throws Exception {
@@ -426,14 +434,15 @@ class FreeeOAuthContractTest {
         service.refresh();
         server.verify();
 
-        ArgumentCaptor<FreeeConnection> captor = ArgumentCaptor.forClass(FreeeConnection.class);
-        verify(connectionMapper).updateById(captor.capture());
-        // 新refresh tokenが暗号化保存されている（復号して確認）
+        // #1717: 確定Fencing CASで新トークンが暗号化保存される（復号して確認）
+        ArgumentCaptor<String> accessCaptor = ArgumentCaptor.forClass(String.class);
+        ArgumentCaptor<String> refreshCaptor = ArgumentCaptor.forClass(String.class);
+        verify(connectionMapper).commitRefreshTokenCas(any(), anyInt(), any(),
+                accessCaptor.capture(), refreshCaptor.capture(), any(), any());
         Method decrypt = FreeeIntegrationServiceImpl.class.getDeclaredMethod("decrypt", String.class);
         decrypt.setAccessible(true);
-        assertEquals("fixture-access-token-2", decrypt.invoke(service, captor.getValue().getAccessTokenEncrypted()));
-        assertEquals("fixture-refresh-token-2", decrypt.invoke(service, captor.getValue().getRefreshTokenEncrypted()));
-        assertEquals("CONNECTED", captor.getValue().getConnectionStatus());
+        assertEquals("fixture-access-token-2", decrypt.invoke(service, accessCaptor.getValue()));
+        assertEquals("fixture-refresh-token-2", decrypt.invoke(service, refreshCaptor.getValue()));
     }
 
     @Test
@@ -451,9 +460,8 @@ class FreeeOAuthContractTest {
         BusinessException ex = assertThrows(BusinessException.class, () -> service.refresh());
         assertEquals("error.payroll.reauthRequired", ex.getMessage());
 
-        ArgumentCaptor<FreeeConnection> captor = ArgumentCaptor.forClass(FreeeConnection.class);
-        verify(connectionMapper).updateById(captor.capture());
-        assertEquals("REAUTH_REQUIRED", captor.getValue().getConnectionStatus());
+        // #1717: 版・リース照合付きCASでREAUTH_REQUIREDへ遷移する
+        verify(connectionMapper).markReauthRequiredCas(any(), anyInt(), any(), any());
     }
 
     @Test
@@ -471,13 +479,9 @@ class FreeeOAuthContractTest {
         BusinessException ex = assertThrows(BusinessException.class, () -> service.refresh());
         assertEquals("error.payroll.reauthRequired", ex.getMessage());
 
-        ArgumentCaptor<FreeeConnection> captor = ArgumentCaptor.forClass(FreeeConnection.class);
-        verify(connectionMapper).updateById(captor.capture());
-        assertEquals("REAUTH_REQUIRED", captor.getValue().getConnectionStatus());
+        verify(connectionMapper).markReauthRequiredCas(any(), anyInt(), any(), any());
         // access/refresh の token 書戻しは行われない（欠落時 fail-closed）
-        assertTrue(captor.getValue().getAccessTokenEncrypted() == null
-                || captor.getValue().getAccessTokenEncrypted().isBlank()
-                || "REAUTH_REQUIRED".equals(captor.getValue().getConnectionStatus()));
+        verify(connectionMapper, never()).commitRefreshTokenCas(any(), anyInt(), any(), any(), any(), any(), any());
     }
 
     // ============ revoke / disconnect ============
@@ -565,5 +569,72 @@ class FreeeOAuthContractTest {
                 .anyMatch(w -> w.contains("fixture-access-token") || w.contains("fixture-refresh-token")
                         || w.contains("fixture-client-secret"));
         assertFalse(leaked, "秘密がログへ出力されました: " + appender.list);
+    }
+
+    // ============ #1717 複数台トークン更新 ============
+
+    @Test
+    @DisplayName("#1717: 401の観測版よりDBが新しければ強制refreshで外部呼出ししない")
+    void refreshForcedは観測版より新しければ外部呼出ししない() throws Exception {
+        FreeeConnection row = connectedRow();
+        row.setTokenVersion(5);
+        stubLatestRow(row);
+        service.refreshForced(4);
+        server.verify(); // token endpointへの要求なし
+        verify(connectionMapper, never()).claimRefreshLeaseCas(any(), anyInt(), any(), any(), any());
+    }
+
+    @Test
+    @DisplayName("#1717: 遅れた台がinvalid_grantを受けてもDBが新しければREAUTHにせず続ける")
+    void invalidGrantでもDBが新しければ再認証必要にしない() throws Exception {
+        FreeeConnection expired = connectedRow();
+        expired.setTokenExpiresAt(LocalDateTime.now().minusMinutes(1));
+        stubLatestRow(expired);
+        // 版・リースが変わっていた（他台の更新／接続し直しが先に確定）ためCASは0件
+        when(connectionMapper.markReauthRequiredCas(any(), anyInt(), any(), any())).thenReturn(0);
+        server.expect(once(), requestTo(OAUTH_BASE + "/token"))
+                .andExpect(method(HttpMethod.POST))
+                .andRespond(withStatus(org.springframework.http.HttpStatus.BAD_REQUEST)
+                        .body(fixture("token-invalid-grant.json")).contentType(MediaType.APPLICATION_JSON));
+        service.refresh(); // 例外なしで処理が続く
+        server.verify();
+    }
+
+    @Test
+    @DisplayName("#1717: リース敗者は勝者の完了（版の進行）を見て外部refreshしない")
+    void リース敗者は版の進行を見て外部呼出ししない() throws Exception {
+        FreeeConnection expired = connectedRow();
+        expired.setTokenExpiresAt(LocalDateTime.now().minusMinutes(1));
+        expired.setTokenVersion(3);
+        FreeeConnection updated = connectedRow();
+        updated.setTokenVersion(4);
+        when(connectionMapper.selectOne(any())).thenReturn(expired, updated);
+        when(connectionMapper.claimRefreshLeaseCas(any(), anyInt(), any(), any(), any())).thenReturn(0);
+        ReflectionTestUtils.setField(service, "sleeper",
+                (FreeeIntegrationServiceImpl.Sleeper) millis -> { });
+        service.refresh();
+        server.verify(); // token endpointは勝者だけが呼ぶ（この台は呼ばない）
+    }
+
+    @Test
+    @DisplayName("#1717: 会計専用の鍵が短い・開発用値だとprodで起動しない")
+    void 会計専用鍵が弱いとprodで起動しない() throws Exception {
+        Method m = FreeeIntegrationServiceImpl.class.getDeclaredMethod("validateConfig");
+        m.setAccessible(true);
+        ReflectionTestUtils.setField(service, "activeProfile", "prod");
+        ReflectionTestUtils.setField(service, "oauthBase", "https://accounts.secure.freee.co.jp/public_api");
+        ReflectionTestUtils.setField(service, "hrApiBase", "https://api.freee.co.jp/hr");
+        ReflectionTestUtils.setField(service, "apiBase", "https://api.freee.co.jp");
+        ReflectionTestUtils.setField(service, "redirectUri", "https://ses.example.com/integrations/freee/callback");
+        ReflectionTestUtils.setField(service, "encryptionKey", "prod-key-not-change-me-1234567890");
+        ReflectionTestUtils.setField(service, "accountingEncryptionKey", "short-key");
+        java.lang.reflect.InvocationTargetException ex =
+                assertThrows(java.lang.reflect.InvocationTargetException.class, () -> m.invoke(service));
+        assertTrue(ex.getCause() instanceof IllegalStateException
+                        && ex.getCause().getMessage().contains("freee.token.encryption-key"),
+                "専用鍵検証メッセージ: " + ex.getCause().getMessage());
+        // 十分な長さの非開発用値なら起動可能
+        ReflectionTestUtils.setField(service, "accountingEncryptionKey", "accounting-prod-key-0123456789abcdef");
+        m.invoke(service);
     }
 }

@@ -47,6 +47,8 @@ window.AccountingIntegration = (function () {
         ACCOUNT_SALES: '売上勘定科目',
         ACCOUNT_PURCHASE: '仕入勘定科目',
         ACCOUNT_EXPENSE: '経費勘定科目',
+        ACCOUNT_BANK_FEE: '振込手数料の勘定科目（入金消込の差額）',
+        TAX_BANK_FEE: '振込手数料の税区分（入金消込の差額）',
         TAX_SALES_10: '売上税区分 (10%)',
         TAX_SALES_8: '売上税区分 (8%)',
         TAX_SALES_0: '売上税区分 (0%)',
@@ -172,6 +174,7 @@ window.AccountingIntegration = (function () {
     const FIXED_INTERNAL_CODES = {
         CUSTOMER_PARTNER: 'CUST-', BP_PARTNER: 'BP-',
         ACCOUNT_SALES: 'SALES_DEFAULT', ACCOUNT_PURCHASE: 'PURCHASE_DEFAULT', ACCOUNT_EXPENSE: 'EXPENSE_DEFAULT',
+        ACCOUNT_BANK_FEE: 'BANK_FEE_DEFAULT', TAX_BANK_FEE: 'TAX_BANK_FEE',
         TAX_SALES_10: 'TAX_10', TAX_SALES_8: 'TAX_8', TAX_SALES_0: 'TAX_0', TAX_PURCHASE_10: 'TAX_PURCHASE_10',
         TAX_PURCHASE_8: 'TAX_PURCHASE_8',
         TAX_PURCHASE_0: 'TAX_PURCHASE_0',
@@ -755,6 +758,12 @@ window.AccountingIntegration = (function () {
                     <div class="col-md-12"><strong>${escapeHtml(t('safeMessage'))}:</strong> <span class="text-danger">${escapeHtml(localizeJobMessage(j.errorMessageSafe))}</span></div>
                 </div>
             `;
+            // #1713: 失敗・再試行待ち・取消でも外部IDがある場合は、freeeに取引が残っていることを示す。
+            // 入金消込の反映は外部IDが消込対象の取引そのもので、取引が残ること自体は異常ではないため除く。
+            if (j.externalId && j.jobType !== 'DEPOSIT_RECONCILE_SYNC'
+                    && (j.status === 'FAILED' || j.status === 'RETRYABLE' || j.status === 'CANCELLED')) {
+                html += `<div class="alert alert-warning py-2 small" role="alert">${escapeHtml(t('dealRemainsInFreee'))}</div>`;
+            }
             $('#jobDetailInfo').html(html);
 
             let eventTbody = $('#jobEventsTbody').empty();

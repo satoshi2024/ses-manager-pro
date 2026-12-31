@@ -57,6 +57,19 @@ public class MockAttendanceProvider implements AttendanceProvider {
         return result;
     }
 
+    @Override
+    public List<Long> pullTargetEngineerIds() {
+        // 要員に解決できていないレコードがある場合は一括取得へ落とし、外部IDから解決させる
+        if (externalRecords.stream().anyMatch(r -> r.getEngineerId() == null)) {
+            return null;
+        }
+        return externalRecords.stream()
+                .map(ExternalAttendanceRecord::getEngineerId)
+                .filter(java.util.Objects::nonNull)
+                .distinct()
+                .toList();
+    }
+
     /** Demo/test用に外部レコードを投入する（mock特有の操作）。 */
     public void seedExternalRecord(ExternalAttendanceRecord record) {
         externalRecords.add(record);

@@ -130,6 +130,11 @@ class FreeeHrContractTest {
         c.setConnectionStatus("CONNECTED");
         when(connectionMapper.selectOne(any())).thenReturn(c);
         when(connectionMapper.selectLatestForUpdate()).thenReturn(c);
+        // #1717: リース獲得・確定CASは成功させる
+        when(connectionMapper.claimRefreshLeaseCas(any(), org.mockito.ArgumentMatchers.anyInt(),
+                any(), any(), any())).thenReturn(1);
+        when(connectionMapper.commitRefreshTokenCas(any(), org.mockito.ArgumentMatchers.anyInt(),
+                any(), any(), any(), any(), any())).thenReturn(1);
     }
 
     private String encrypt(String plain) throws Exception {
@@ -586,15 +591,15 @@ class FreeeHrContractTest {
     }
 
     @Test
-    @DisplayName("403/404はretryせず分類message（AC10）")
+    @DisplayName("#1711: 初めての403は利用制限の可能性として429で待たせ、retryしない")
     void フォビドゥン403はretryしない() throws Exception {
         seedConnection();
         server.expect(once(), statementQuery(SALARY, 0))
                 .andRespond(withStatus(org.springframework.http.HttpStatus.FORBIDDEN));
         BusinessException ex = assertThrows(BusinessException.class,
                 () -> service.statements(2026, 7, "salary"));
-        assertEquals(403, ex.getCode());
-        assertEquals("error.payroll.permissionDenied", ex.getMessage());
+        assertEquals(429, ex.getCode());
+        assertEquals("error.payroll.rateLimitSuspected", ex.getMessage());
         server.verify();
     }
 
@@ -768,10 +773,11 @@ class FreeeHrContractTest {
         when(connectionMapper.selectLatestForUpdate()).thenReturn(c);
         // REV-009: REAUTH_REQUIREDはconnection_statusのみのtargeted UPDATEで永続化される
         org.mockito.Mockito.doAnswer(invocation -> {
-            c.setConnectionStatus(invocation.getArgument(1, String.class));
+            c.setConnectionStatus(invocation.getArgument(2, String.class));
             return 1;
-        }).when(connectionMapper).updateConnectionStatus(
+        }).when(connectionMapper).updateConnectionStatusCas(
                 org.mockito.ArgumentMatchers.eq(1L),
+                org.mockito.ArgumentMatchers.anyInt(),
                 org.mockito.ArgumentMatchers.anyString());
         return c;
     }

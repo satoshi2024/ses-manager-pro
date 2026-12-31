@@ -51,7 +51,7 @@ public class ReconciliationApiController {
 
     @PostMapping("/{depositId}/apply")
     public ApiResult<?> apply(@PathVariable Long depositId, @RequestBody @Valid ReconciliationApplyRequest request) {
-        paymentReconciliationService.apply(depositId, request.getInvoiceId());
+        paymentReconciliationService.apply(depositId, request.getInvoiceId(), request.getFee());
         return ApiResult.success(null);
     }
 }

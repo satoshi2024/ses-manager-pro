@@ -54,4 +54,25 @@ public interface AttendanceProvider {
     default List<ExternalAttendanceRecord> fetchForMonth(java.time.YearMonth month, String cursor) {
         return fetchUpdatedSince(cursor);
     }
+
+    /**
+     * pull対象の要員ID一覧（#1714）。人ごとに取得して結果を保存するため、取得前に
+     * 対象者を列挙できるproviderはここで返す。nullの場合は {@link #fetchForMonth} の
+     * 一括取得へ落とし、取得後に要員ごとに分けて保存する。
+     */
+    default List<Long> pullTargetEngineerIds() {
+        return null;
+    }
+
+    /**
+     * 要員1人分の外部レコードを取得する（#1714）。1人の失敗（500等）でほかの人の分を
+     * 捨てないよう、同期serviceはこの単位で呼び、結果を人ごとに保存する。
+     * 既定は一括取得からその要員の分だけを抜き出す。
+     */
+    default List<ExternalAttendanceRecord> fetchForMonthEngineer(java.time.YearMonth month, String cursor,
+                                                                 Long engineerId) {
+        return fetchForMonth(month, cursor).stream()
+                .filter(r -> engineerId != null && engineerId.equals(r.getEngineerId()))
+                .toList();
+    }
 }

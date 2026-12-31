@@ -178,7 +178,9 @@ class AttendanceSyncServiceTest {
 
         AttendanceSyncResultDto result = attendanceSyncService.syncPull("2026-08");
         assertTrue(result.isSuccess());
-        assertEquals(2, result.getPulledCount(), "取得件数はproviderの返却どおり");
+        // #1714: scope外の人は取得自体をしない（他法人要員の外部データを取らない）ため、
+        // 取得件数は担当法人の1件だけになる。
+        assertEquals(1, result.getPulledCount(), "scope外の人は取得しない");
         assertEquals(1, result.getRejectedCount(), "A要員（担当法人）の締め済み更新だけ拒否");
 
         // A要員（自社）のfindingは書かれる
@@ -607,5 +609,64 @@ class AttendanceSyncServiceTest {
                         + "ORDER BY recipient_user_id",
                 Long.class, com.ses.common.constant.NotificationLinks.attendance("2026-08", engineerId));
         assertEquals(List.of(93401L, 93402L), recipients);
+    }
+
+    @Test
+    void pushは403で残りの人を送らずに止め_送れていない人を結果に出す_1711() {
+        authenticate(93001L, "管理者");
+        insertMonth("承認済", "2026-08");
+        // 2人目の承認済み月
+        String name2 = "T072C-" + System.nanoTime();
+        jdbcTemplate.update("INSERT INTO t_engineer (tenant_id, full_name, employment_type, status, organization_id) VALUES ('default', ?, '正社員', 'Bench', ?)",
+                name2, organizationId);
+        long engineerId2 = jdbcTemplate.queryForObject(
+                "SELECT id FROM t_engineer WHERE full_name = ?", Long.class, name2);
+        AttendanceMonth second = new AttendanceMonth();
+        second.setEngineerId(engineerId2);
+        second.setLegalEntityId(72001L);
+        second.setOrganizationId(organizationId);
+        second.setWorkMonth(LocalDate.parse("2026-08-01"));
+        second.setScheduledMinutes(14400);
+        second.setWorkedMinutes(9600);
+        second.setRegularMinutes(8640);
+        second.setOvertimeMinutes(960);
+        second.setHolidayMinutes(0);
+        second.setLateNightMinutes(120);
+        second.setLeaveMinutes(0);
+        second.setStatus("承認済");
+        second.setVersion(0);
+        attendanceMonthMapper.insert(second);
+
+        // 1人目で403（利用制限の可能性）になるproviderへ差し替える
+        java.util.concurrent.atomic.AtomicInteger pushCalls = new java.util.concurrent.atomic.AtomicInteger();
+        com.ses.service.attendance.AttendanceProvider failing =
+                new com.ses.service.attendance.AttendanceProvider() {
+                    @Override public String source() { return "mock"; }
+                    @Override public boolean available() { return true; }
+                    @Override public boolean pushMonthly(
+                            com.ses.dto.attendance.sync.AttendanceMonthlyPayload payload,
+                            String idempotencyKey, String correlationId) {
+                        pushCalls.incrementAndGet();
+                        throw BusinessException.of(429, "error.payroll.rateLimitSuspected");
+                    }
+                    @Override public java.util.List<ExternalAttendanceRecord> fetchUpdatedSince(String cursor) {
+                        return java.util.List.of();
+                    }
+                };
+        Object originalProviders = ReflectionTestUtils.getField(attendanceSyncService, "providers");
+        ReflectionTestUtils.setField(attendanceSyncService, "providers", java.util.List.of(failing));
+        try {
+            AttendanceSyncResultDto result = attendanceSyncService.syncPush("2026-08");
+            assertEquals(1, pushCalls.get(), "403の後は残りの人を送らない");
+            assertEquals(0, result.getPushedCount());
+            assertTrue(result.getErrors().stream()
+                            .anyMatch(e -> e.contains("engineer=" + engineerId)),
+                    "1人目が結果に出る: " + result.getErrors());
+            assertTrue(result.getErrors().stream()
+                            .anyMatch(e -> e.contains("engineer=" + engineerId2)),
+                    "送れていない2人目も結果に出る: " + result.getErrors());
+        } finally {
+            ReflectionTestUtils.setField(attendanceSyncService, "providers", originalProviders);
+        }
     }
 }

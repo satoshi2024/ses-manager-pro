@@ -269,7 +269,7 @@ class FreeeAccountingProviderTest {
     }
 
     @Test
-    @DisplayName("403 Forbidden / Plan制限: リトライ不可(CSVフォールバック案内)として分類されること")
+    @DisplayName("#1711: 初めての403は利用制限の可能性として待ち、待った後も403なら権限・プラン誤りで失敗すること")
     void planLimitation403_notRetryable() {
         CanonicalSalesInvoice invoice = CanonicalSalesInvoice.builder()
                 .invoiceId(105L)
@@ -285,12 +285,30 @@ class FreeeAccountingProviderTest {
                         .body("{\"message\": \"Deal API requires Professional plan\"}")
                         .contentType(MediaType.APPLICATION_JSON));
 
+        // 初めての403: 利用制限の可能性として約10分待って自動再試行する。接続の送信も止まる
         CanonicalDealResult result = freeeProvider.upsertSalesInvoice(testConnection, invoice);
-
         assertThat(result.isSuccess()).isFalse();
-        assertThat(result.getErrorCode()).isEqualTo("PLAN_LIMITATION");
-        assertThat(result.isRetryable()).isFalse();
-        assertThat(result.getErrorMessageSafe()).isEqualTo("error.accounting.freeeForbidden");
+        assertThat(result.getErrorCode()).isEqualTo("RATE_LIMIT_SUSPECTED");
+        assertThat(result.isRetryable()).isTrue();
+        assertThat(result.getRetryAfterSeconds()).isEqualTo(600);
+        assertThat(result.getErrorMessageSafe()).isEqualTo("error.accounting.freeeRateLimitSuspected");
+        assertThat(connectionService.sendSuspendedUntil(testConnection.getId())).isNotNull();
+
+        // 約10分待った後の試行でも403: 権限・プラン誤りとして失敗し、案内を出す
+        jdbcTemplate.update("UPDATE m_integration_connection SET send_suspended_until = ? WHERE id = ?",
+                java.sql.Timestamp.valueOf(java.time.LocalDateTime.now().minusMinutes(1)),
+                testConnection.getId());
+        mockServer.verify();
+        mockServer.reset();
+        mockServer.expect(requestTo("https://api.freee.co.jp/api/1/deals"))
+                .andRespond(withStatus(HttpStatus.FORBIDDEN)
+                        .body("{\"message\": \"Deal API requires Professional plan\"}")
+                        .contentType(MediaType.APPLICATION_JSON));
+        CanonicalDealResult confirmed = freeeProvider.upsertSalesInvoice(testConnection, invoice);
+        assertThat(confirmed.isSuccess()).isFalse();
+        assertThat(confirmed.getErrorCode()).isEqualTo("PLAN_LIMITATION");
+        assertThat(confirmed.isRetryable()).isFalse();
+        assertThat(confirmed.getErrorMessageSafe()).isEqualTo("error.accounting.freeeForbidden");
     }
 
     @Test
@@ -319,6 +337,9 @@ class FreeeAccountingProviderTest {
         assertThat(result.isRetryable()).isTrue();
         assertThat(result.getRetryAfterSeconds()).isEqualTo(45);
         assertThat(result.getProviderRequestId()).isEqualTo("req-rate-limit-429");
+        // #1716: この接続の送信がRetry-Afterの間止まる
+        assertThat(connectionService.sendSuspendedUntil(testConnection.getId()))
+                .isAfter(java.time.LocalDateTime.now().plusSeconds(30));
     }
 
     @Test
@@ -1293,8 +1314,10 @@ class FreeeAccountingProviderTest {
 
         java.util.concurrent.atomic.AtomicInteger oauthCallCount = new java.util.concurrent.atomic.AtomicInteger(0);
 
-        // Node A: observedTokenVersion = 1 でリフレッシュ実行
-        IntegrationTokensDto tokensA = connectionService.forceRefreshToken(conn.getId(), 1, current -> {
+        // Node A: 保存直後の token_version を観測値としてリフレッシュ実行
+        // （#1710: 接続し直しの保存で token_version が進む）
+        int observedVersion = connectionService.getById(conn.getId()).getTokenVersion();
+        IntegrationTokensDto tokensA = connectionService.forceRefreshToken(conn.getId(), observedVersion, current -> {
             oauthCallCount.incrementAndGet();
             return IntegrationTokensDto.builder()
                     .accessToken("access-v2")
@@ -1307,9 +1330,9 @@ class FreeeAccountingProviderTest {
         assertThat(tokensA.getAccessToken()).isEqualTo("access-v2");
         assertThat(oauthCallCount.get()).isEqualTo(1);
 
-        // Node B: 同時401発生時の observedTokenVersion = 1 を渡して forceRefreshToken を呼ぶ
-        // DB側は既に token_version = 2 に進んでいるため、OAuthリフレッシュ関数は実行されず、DBの最新トークンが返る
-        IntegrationTokensDto tokensB = connectionService.forceRefreshToken(conn.getId(), 1, current -> {
+        // Node B: 同時401発生時の観測値を渡して forceRefreshToken を呼ぶ
+        // DB側は既に token_version が進んでいるため、OAuthリフレッシュ関数は実行されず、DBの最新トークンが返る
+        IntegrationTokensDto tokensB = connectionService.forceRefreshToken(conn.getId(), observedVersion, current -> {
             oauthCallCount.incrementAndGet();
             return IntegrationTokensDto.builder()
                     .accessToken("access-v3-unexpected")
@@ -1940,6 +1963,40 @@ class FreeeAccountingProviderTest {
     }
 
     @Test
+    @DisplayName("#1709: 手数料を引かれた入金は、取引の決済金額を入金額＋手数料とし、差額取引に負の手数料を入れて合計を明細金額に一致させる")
+    void reconcileDeposit_withFee_sendsAdjustmentDealWithNegativeFee() {
+        mockServer.expect(requestTo("https://api.freee.co.jp/api/1/wallet_txns/2542340010/reconcile"))
+                .andExpect(method(HttpMethod.POST))
+                .andExpect(jsonPath("$.company_id").value(99999))
+                .andExpect(jsonPath("$.deals[0].deal_id").value(3908700010L))
+                .andExpect(jsonPath("$.deals[0].amount").value(550000))
+                .andExpect(jsonPath("$.adjustment_deal.deal_lines[0].account_item_id").value(2002))
+                .andExpect(jsonPath("$.adjustment_deal.deal_lines[0].tax_code").value(129))
+                .andExpect(jsonPath("$.adjustment_deal.deal_lines[0].amount").value(-440))
+                .andRespond(withSuccess("{\"wallet_txn_id\": 2542340010, \"deal_ids\": [3908700010], \"new_deal_id\": 3908700011}",
+                        MediaType.APPLICATION_JSON));
+
+        CanonicalDealResult result = freeeProvider.reconcileDeposit(testConnection, "2542340010", "3908700010",
+                new BigDecimal("549560"), new BigDecimal("440"), "2002", "129");
+
+        mockServer.verify();
+        assertThat(result.isSuccess()).isTrue();
+        assertThat(result.getAdjustmentDealId()).isEqualTo("3908700011");
+    }
+
+    @Test
+    @DisplayName("#1709: 手数料があるのに科目・税区分が無い内容はfreeeへ送らない")
+    void reconcileDeposit_withFeeButNoMapping_isNotSent() {
+        assertThat(freeeProvider.reconcileDeposit(testConnection, "2542340011", "3908700012",
+                new BigDecimal("549560"), new BigDecimal("440"), null, null).getErrorCode())
+                .isEqualTo("INVALID_SNAPSHOT");
+        assertThat(freeeProvider.reconcileDeposit(testConnection, "2542340011", "3908700012",
+                new BigDecimal("549560"), new BigDecimal("-440"), "2002", "129").getErrorCode())
+                .isEqualTo("INVALID_SNAPSHOT");
+        mockServer.verify(); // 何も送っていない
+    }
+
+    @Test
     @DisplayName("入金消込の反映: freee側で既に別の明細・取引と消込済み（409）なら再試行しない失敗にする")
     void reconcileDeposit_alreadyReconciledInFreee_isNotRetried() {
         mockServer.expect(requestTo("https://api.freee.co.jp/api/1/wallet_txns/2542340002/reconcile"))
@@ -1984,7 +2041,7 @@ class FreeeAccountingProviderTest {
     }
 
     @Test
-    @DisplayName("入金消込の反映: freeeアプリに「[会計] 明細 更新」が無い（403）なら、必要な権限を案内して再試行しない（実freeeで確認）")
+    @DisplayName("#1711: 入金消込の403は初めてなら利用制限の可能性として待ち、待った後も403なら必要な権限を案内して失敗すること")
     void reconcileDeposit_forbidden_namesTheMissingPermission() {
         mockServer.expect(requestTo("https://api.freee.co.jp/api/1/wallet_txns/2542340005/reconcile"))
                 .andExpect(method(HttpMethod.POST))
@@ -1992,11 +2049,24 @@ class FreeeAccountingProviderTest {
 
         CanonicalDealResult result = freeeProvider.reconcileDeposit(testConnection, "2542340005", "3908700005",
                 new BigDecimal("100000"));
-
-        mockServer.verify();
         assertThat(result.isSuccess()).isFalse();
-        assertThat(result.isRetryable()).isFalse();
-        assertThat(result.getErrorMessageSafe()).isEqualTo("error.accounting.freeeWalletTxnWriteForbidden");
+        assertThat(result.getErrorCode()).isEqualTo("RATE_LIMIT_SUSPECTED");
+        assertThat(result.isRetryable()).isTrue();
+
+        jdbcTemplate.update("UPDATE m_integration_connection SET send_suspended_until = ? WHERE id = ?",
+                java.sql.Timestamp.valueOf(java.time.LocalDateTime.now().minusMinutes(1)),
+                testConnection.getId());
+        mockServer.verify();
+        mockServer.reset();
+        mockServer.expect(requestTo("https://api.freee.co.jp/api/1/wallet_txns/2542340005/reconcile"))
+                .andExpect(method(HttpMethod.POST))
+                .andRespond(withStatus(org.springframework.http.HttpStatus.FORBIDDEN));
+        CanonicalDealResult confirmed = freeeProvider.reconcileDeposit(testConnection, "2542340005", "3908700005",
+                new BigDecimal("100000"));
+        mockServer.verify();
+        assertThat(confirmed.isSuccess()).isFalse();
+        assertThat(confirmed.isRetryable()).isFalse();
+        assertThat(confirmed.getErrorMessageSafe()).isEqualTo("error.accounting.freeeWalletTxnWriteForbidden");
     }
 
     @Test
@@ -2131,5 +2201,94 @@ class FreeeAccountingProviderTest {
         assertThat(split.getAmount()).isEqualByComparingTo("550000");
         assertThat(split.getPaymentDate()).isEqualTo(LocalDate.of(2026, 9, 30));
         mockServer.verify();
+    }
+
+    @Test
+    @DisplayName("#1716: 再試行前の確認が429になったらRetry-Afterの時間だけ待ち、作成しないこと")
+    void guardScan429_waitsRetryAfter() {
+        HttpHeaders headers = new HttpHeaders();
+        headers.set("Retry-After", "120");
+        mockServer.expect(requestTo(partnerScanUrl(0)))
+                .andExpect(method(HttpMethod.GET))
+                .andRespond(withStatus(HttpStatus.TOO_MANY_REQUESTS).headers(headers));
+
+        CanonicalDealResult result = freeeProvider.upsertSalesInvoice(testConnection,
+                guardedInvoice("INV-GUARD-429"),
+                AccountingProvider.DealCreateGuard.ADOPT_OWN_OR_REFUSE);
+
+        mockServer.verify(); // POSTは呼ばれない
+        assertThat(result.isSuccess()).isFalse();
+        assertThat(result.getErrorCode()).isEqualTo("RATE_LIMITED");
+        assertThat(result.isRetryable()).isTrue();
+        assertThat(result.getRetryAfterSeconds()).isEqualTo(120);
+        assertThat(connectionService.sendSuspendedUntil(testConnection.getId()))
+                .isAfter(java.time.LocalDateTime.now().plusSeconds(100));
+    }
+
+    @Test
+    @DisplayName("#1711/#1716: 取引作成が403の後で成功しても取引は1件だけ作られること")
+    void dealCreation403ThenSuccess_createsOnce() {
+        CanonicalSalesInvoice invoice = CanonicalSalesInvoice.builder()
+                .invoiceId(1716L).invoiceNo("INV-1716-403").total(new BigDecimal("200000"))
+                .details(List.of(CanonicalSalesInvoice.Detail.builder()
+                        .description("SES請求").amount(new BigDecimal("200000"))
+                        .accountItemCode("4001").taxCode("129").build()))
+                .build();
+        mockServer.expect(requestTo("https://api.freee.co.jp/api/1/deals"))
+                .andExpect(method(HttpMethod.POST))
+                .andRespond(withStatus(HttpStatus.FORBIDDEN));
+        CanonicalDealResult first = freeeProvider.upsertSalesInvoice(testConnection, invoice);
+        assertThat(first.getErrorCode()).isEqualTo("RATE_LIMIT_SUSPECTED");
+
+        mockServer.verify();
+        mockServer.reset();
+        // 制限が解けた後の再試行で成功する（403の試行では取引は作られていない）
+        jdbcTemplate.update("UPDATE m_integration_connection SET send_suspended_until = NULL, "
+                + "send_suspension_kind = NULL WHERE id = ?", testConnection.getId());
+        mockServer.expect(requestTo("https://api.freee.co.jp/api/1/deals"))
+                .andExpect(method(HttpMethod.POST))
+                .andRespond(withSuccess("{\"deal\": {\"id\": 57116, \"company_id\": 99999, \"amount\": 200000}}",
+                        MediaType.APPLICATION_JSON));
+        CanonicalDealResult second = freeeProvider.upsertSalesInvoice(testConnection, invoice);
+        mockServer.verify();
+        assertThat(second.isSuccess()).isTrue();
+        assertThat(second.getExternalId()).isEqualTo("57116");
+    }
+
+    @Test
+    @DisplayName("#1716: 入金取得が429の後は接続を止め、解けた後の取得で続きを取り込むこと")
+    void fetchBankDeposits429_suspendsThenResumes() {
+        String url = "https://api.freee.co.jp/api/1/wallet_txns?company_id=99999"
+                + "&walletable_type=bank_account&entry_side=income"
+                + "&start_date=2026-08-01&end_date=2026-08-31&limit=100&offset=0";
+        HttpHeaders headers = new HttpHeaders();
+        headers.set("Retry-After", "120");
+        mockServer.expect(requestTo(url)).andExpect(method(HttpMethod.GET))
+                .andRespond(withStatus(HttpStatus.TOO_MANY_REQUESTS).headers(headers));
+        assertThatThrownBy(() -> freeeProvider.fetchBankDeposits(testConnection,
+                LocalDate.of(2026, 8, 1), LocalDate.of(2026, 8, 31)))
+                .isInstanceOf(com.ses.common.exception.BusinessException.class)
+                .hasMessage("error.accounting.freeeRateLimited");
+
+        // 抑制中はfreeeへ送らない
+        assertThatThrownBy(() -> freeeProvider.fetchBankDeposits(testConnection,
+                LocalDate.of(2026, 8, 1), LocalDate.of(2026, 8, 31)))
+                .isInstanceOf(com.ses.common.exception.BusinessException.class)
+                .hasMessage("error.accounting.freeeRateLimited");
+        mockServer.verify();
+        mockServer.reset();
+
+        // 抑制が解けた後は取得できる（入金はfreee_deposit_idで一意に取り込まれる）
+        jdbcTemplate.update("UPDATE m_integration_connection SET send_suspended_until = NULL, "
+                + "send_suspension_kind = NULL WHERE id = ?", testConnection.getId());
+        mockServer.expect(requestTo(url)).andExpect(method(HttpMethod.GET))
+                .andRespond(withSuccess("{\"wallet_txns\": [{\"id\": 88116, \"date\": \"2026-08-10\", "
+                        + "\"amount\": 110000, \"description\": \"テスト入金\"}]}",
+                        MediaType.APPLICATION_JSON));
+        var deposits = freeeProvider.fetchBankDeposits(testConnection,
+                LocalDate.of(2026, 8, 1), LocalDate.of(2026, 8, 31));
+        mockServer.verify();
+        assertThat(deposits).hasSize(1);
+        assertThat(deposits.get(0).getFreeeDepositId()).isEqualTo("88116");
     }
 }
