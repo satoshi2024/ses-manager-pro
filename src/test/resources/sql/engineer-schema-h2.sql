@@ -1111,7 +1111,8 @@ CREATE TABLE t_bp_availability (
   created_at         DATETIME DEFAULT CURRENT_TIMESTAMP,
   updated_at         DATETIME DEFAULT CURRENT_TIMESTAMP,
   deleted_flag       TINYINT NOT NULL DEFAULT 0,
-  created_by         BIGINT
+  created_by         BIGINT,
+  version            INT NOT NULL DEFAULT 0
 );
 
 DROP TABLE IF EXISTS t_bp_availability_ingestion;
@@ -1133,7 +1134,8 @@ CREATE TABLE t_bp_availability_ingestion (
   created_at            DATETIME DEFAULT CURRENT_TIMESTAMP,
   updated_at            DATETIME DEFAULT CURRENT_TIMESTAMP,
   deleted_flag          TINYINT NOT NULL DEFAULT 0,
-  created_by            BIGINT
+  created_by            BIGINT,
+  version               INT NOT NULL DEFAULT 0
 );
 
 DROP TABLE IF EXISTS m_bp_company CASCADE;
@@ -1453,6 +1455,23 @@ CREATE TABLE t_monthly_closing (
 );
 CREATE INDEX IF NOT EXISTS idx_monthly_closing_tenant_confirmed
   ON t_monthly_closing (tenant_id, confirmed_at, work_month);
+
+-- V305相当（#1689）。客先工数差異の確認記録（tenant×要員×月で1行）。
+DROP TABLE IF EXISTS t_attendance_discrepancy_confirmation CASCADE;
+CREATE TABLE t_attendance_discrepancy_confirmation (
+  id BIGINT AUTO_INCREMENT PRIMARY KEY,
+  tenant_id VARCHAR(100) NOT NULL,
+  engineer_id BIGINT NOT NULL,
+  work_month VARCHAR(7) NOT NULL,
+  reason VARCHAR(500) NOT NULL,
+  confirmed_by BIGINT,
+  confirmed_at DATETIME(6),
+  created_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
+  updated_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
+  UNIQUE (tenant_id, engineer_id, work_month)
+);
+CREATE INDEX IF NOT EXISTS idx_attendance_discrepancy_confirmation_month
+  ON t_attendance_discrepancy_confirmation (tenant_id, work_month);
 
 DROP TABLE IF EXISTS t_break_glass_incident CASCADE;
 CREATE TABLE t_break_glass_incident (
@@ -6648,3 +6667,11 @@ CREATE TABLE IF NOT EXISTS t_gl_direct_post_request (
     created_at       DATETIME(3)  NOT NULL DEFAULT CURRENT_TIMESTAMP(3),
     CONSTRAINT uk_gl_direct_post_request UNIQUE (tenant_id, legal_entity_id, request_key)
 );
+
+-- V307（#1696）: 編集画面の楽観ロック版列（m_external_account_system はこのschemaに無い）
+ALTER TABLE t_proposal ADD COLUMN IF NOT EXISTS version INT NOT NULL DEFAULT 0;
+ALTER TABLE m_email_template ADD COLUMN IF NOT EXISTS version INT NOT NULL DEFAULT 0;
+ALTER TABLE t_engineer_career ADD COLUMN IF NOT EXISTS version INT NOT NULL DEFAULT 0;
+ALTER TABLE t_engineer_followup ADD COLUMN IF NOT EXISTS version INT NOT NULL DEFAULT 0;
+ALTER TABLE sys_user ADD COLUMN IF NOT EXISTS version INT NOT NULL DEFAULT 0;
+ALTER TABLE m_skill_tag ADD COLUMN IF NOT EXISTS version INT NOT NULL DEFAULT 0;
