@@ -180,10 +180,11 @@ public class FreeeIntegrationServiceImpl extends ServiceImpl<FreeeConnectionMapp
     private String encryptionKey;
 
     /**
-     * 会計接続専用の暗号鍵（{@code freee.token.encryption-key}。#1717）。
-     * 設定した場合だけ起動時検査の対象にする（未設定時は共通鍵を使うため検査不要）。
+     * 会計接続の暗号鍵の実効値（{@code freee.accounting.token-encryption-key}。#1717）。
+     * 専用鍵（FREEE_ACCOUNTING_TOKEN_ENCRYPTION_KEY）未指定時は共通鍵へ解決される。
+     * 専用鍵が空文字の場合は空のままとなり、起動時検査と暗号化前の検査で止まる。
      */
-    @Value("${freee.token.encryption-key:}")
+    @Value("${freee.accounting.token-encryption-key:${FREEE_ACCOUNTING_TOKEN_ENCRYPTION_KEY:${freee.token-encryption-key:}}}")
     private String accountingEncryptionKey;
 
     @Value("${spring.profiles.active:dev}")
@@ -220,21 +221,25 @@ public class FreeeIntegrationServiceImpl extends ServiceImpl<FreeeConnectionMapp
         validateOfficialBase("oauth", oauthBase, "accounts.secure.freee.co.jp");
         validateOfficialBase("hr-api", hrApiBase, "api.freee.co.jp");
         validateOfficialBase("api", apiBase, "api.freee.co.jp");
-        // #1717: 会計接続専用の鍵を設定した場合は、その長さ・開発用値も検査する。
-        // 共通鍵だけ検査していると、専用鍵が短い／開発用値のまま会計トークンを暗号化してしまう。
-        if (accountingEncryptionKey != null && !accountingEncryptionKey.isBlank()
-                && isWeakEncryptionKey(accountingEncryptionKey)) {
-            throw new IllegalStateException("freee.token.encryption-key（会計接続専用の暗号鍵）は"
-                    + "32文字以上の非開発用値を設定してください");
+        // #1717: 会計接続の実効鍵が共通鍵と違う（専用鍵を設定した）場合は、その空・長さ・
+        // 開発用値も検査する。共通鍵だけ検査していると、専用鍵が空／短い／開発用値のまま
+        // 会計トークンを暗号化してしまう。専用鍵未指定時は実効鍵＝共通鍵のため二重に止めない
+        // （連携無効時に共通鍵の開発用値だけで起動を止めない）。
+        boolean accountingKeyDiffers = accountingEncryptionKey == null
+                || !accountingEncryptionKey.equals(encryptionKey);
+        if (accountingKeyDiffers && isWeakEncryptionKey(accountingEncryptionKey)) {
+            throw new IllegalStateException("freee.accounting.token-encryption-key（会計接続専用の暗号鍵）は"
+                    + "32文字以上の非開発用値を設定してください（空文字も不可）");
         }
         if (!enabled) {
             log.info("freee連携は無効です（freee.enabled=false）。client設定の起動時検査を行わず、認可も開始しません");
             return;
         }
         if (isBlank(clientId) || isBlank(clientSecret) || isBlank(redirectUri)
-                || isWeakEncryptionKey()) {
+                || isWeakEncryptionKey() || isWeakEncryptionKey(accountingEncryptionKey)) {
             throw new IllegalStateException("freee連携を有効にする場合（freee.enabled=true）は client-id, client-secret, "
-                    + "redirect-uri(HTTPS), token-encryption-key（32文字以上の非開発用値）を一式設定してください");
+                    + "redirect-uri(HTTPS), token-encryption-key, accounting.token-encryption-key"
+                    + "（いずれも32文字以上の非開発用値）を一式設定してください");
         }
         URI redirect = URI.create(redirectUri);
         if (!"https".equalsIgnoreCase(redirect.getScheme())) {
@@ -1260,7 +1265,9 @@ public class FreeeIntegrationServiceImpl extends ServiceImpl<FreeeConnectionMapp
      *   <li>401はerror codeを分類: expired_access_token等→refresh 1回＋元GET 1回、
      *       re_authorization_required→REAUTH_REQUIRED、user_do_not_have_permission→403（retryなし）、
      *       未知codeはrefresh 1回の後に失敗（無限refreshしない）</li>
-     *   <li>429はRetry-After/backoffで最大3回</li>
+     *   <li>429はRetry-After/backoffで最大3回。Retry-Afterが内部待機の上限より
+     *       長い場合と再試行を使い切った場合は、接続の送信を止めたうえで待つ秒数を
+     *       例外に載せて呼び出し側に残りを止めさせる</li>
      *   <li>GETの5xx/timeoutはretryServerErrors時のみ最大2回（S11のapiGet/apiPostは従来どおり即503）</li>
      *   <li>403/404/400等はretryしない</li>
      * </ul>
@@ -1286,10 +1293,13 @@ public class FreeeIntegrationServiceImpl extends ServiceImpl<FreeeConnectionMapp
             applicationContext.getBean(FreeeIntegrationService.class).refresh();
             c = latestActiveRow();
         }
-        // #1711: 接続が送信抑制中（利用制限・レート制限）はfreeeへ送らずに待たせる
+        // #1711: 接続が送信抑制中（利用制限・レート制限）はfreeeへ送らずに待たせる。
+        // 抑制が解けるまでの残り秒数を例外に載せ、呼び出し側がその時刻まで
+        // 一度で待てるようにする（短い間隔で空振りさせない）。
         if (c.getSendSuspendedUntil() != null && c.getSendSuspendedUntil().isAfter(LocalDateTime.now())) {
-            throw BusinessException.of(429, "RATE_LIMITED".equals(c.getSendSuspensionKind())
-                    ? "error.payroll.rateLimited" : "error.payroll.rateLimitSuspected");
+            throw BusinessException.rateLimited("RATE_LIMITED".equals(c.getSendSuspensionKind())
+                    ? "error.payroll.rateLimited" : "error.payroll.rateLimitSuspected",
+                    remainingSeconds(c.getSendSuspendedUntil()));
         }
         HttpHeaders h = headers(method, decrypt(c.getAccessTokenEncrypted()), idempotencyKey, correlation);
         // 401はrefresh 1回に限定する（platform-invariants §7: 無限refreshしない）。
@@ -1334,24 +1344,21 @@ public class FreeeIntegrationServiceImpl extends ServiceImpl<FreeeConnectionMapp
                 refreshed = true;
             } catch (org.springframework.web.client.HttpClientErrorException.TooManyRequests ex) {
                 rateLimitAttempts++;
-                if (rateLimitAttempts >= 3) {
-                    // #1716: 再試行しても429なら、接続の送信をRetry-Afterの間止めて
-                    // 次の人・次の処理が制限中に送り続けないようにする
-                    long waitMs = retryAfterMillis(ex);
-                    connectionMapper.suspendSending(c.getId(), "RATE_LIMITED",
-                            LocalDateTime.now().plusSeconds(Math.max(1, waitMs / 1000)),
-                            LocalDateTime.now());
-                    log.warn("freee API rate limit exceeded: status=429 requestId={} correlationId={}",
-                            requestId(ex), correlation);
-                    throw BusinessException.of(429, "error.payroll.rateLimited");
                 Integer retryAfterSeconds = retryAfterSeconds(ex);
-                // Retry-Afterが内部待機の上限より長い場合は、指示に反して早く再試行せず、
-                // 秒数を運んで呼び出し側（裏ジョブ）に残りを止めて待たせる（#1715）。
+                // Retry-Afterが内部待機の上限より長い場合は、指示に反して早く
+                // 再試行しない。再試行を使い切った場合も含め、接続の送信を
+                // Retry-Afterの間止めたうえで（#1716）、待つ秒数を例外に載せて
+                // 呼び出し側（裏ジョブ）に残りを止めて待たせる（#1715）。
                 if (rateLimitAttempts >= 3
                         || (retryAfterSeconds != null && retryAfterSeconds * 1000L > MAX_BACKOFF_MS)) {
+                    long waitMs = retryAfterMillis(ex);
+                    int waitSeconds = (int) Math.max(1, waitMs / 1000);
+                    connectionMapper.suspendSending(c.getId(), "RATE_LIMITED",
+                            LocalDateTime.now().plusSeconds(waitSeconds),
+                            LocalDateTime.now());
                     log.warn("freee API rate limit exceeded: status=429 retryAfterSeconds={} requestId={} correlationId={}",
                             retryAfterSeconds, requestId(ex), correlation);
-                    throw BusinessException.rateLimited("error.payroll.rateLimited", retryAfterSeconds);
+                    throw BusinessException.rateLimited("error.payroll.rateLimited", waitSeconds);
                 }
                 sleepBackoff(rateLimitAttempts, ex, correlation);
             } catch (HttpServerErrorException ex) {
@@ -1379,13 +1386,16 @@ public class FreeeIntegrationServiceImpl extends ServiceImpl<FreeeConnectionMapp
                     // 利用制限の可能性として接続の送信を止め、待った後も403なら権限誤りとする。
                     // エラーの種別だけを秘密を除いてログに残す。
                     String code = errorCode(ex.getResponseBodyAsByteArray());
-                    boolean confirmed = registerForbidden(c, code);
+                    Integer suspectWaitSeconds = registerForbidden(c, code);
                     log.warn("freee API forbidden: status=403 error_type={} confirmed={} requestId={} correlationId={}",
-                            safeCode(code), confirmed, requestId(ex), correlation);
-                    if (confirmed) {
+                            safeCode(code), suspectWaitSeconds == null, requestId(ex), correlation);
+                    if (suspectWaitSeconds == null) {
                         throw BusinessException.of(403, "error.payroll.permissionDenied");
                     }
-                    throw BusinessException.of(429, "error.payroll.rateLimitSuspected");
+                    // 抑制が解けるまでの残り秒数を載せ、呼び出し側が約10分を
+                    // 一度で待てるようにする（60秒刻みの空振りをしない）。
+                    throw BusinessException.rateLimited(
+                            "error.payroll.rateLimitSuspected", suspectWaitSeconds);
                 }
                 if (ex.getStatusCode().value() == 404) {
                     log.warn("freee API not found: status=404 requestId={} correlationId={}",
@@ -1404,26 +1414,33 @@ public class FreeeIntegrationServiceImpl extends ServiceImpl<FreeeConnectionMapp
     }
 
     /**
-     * 403の記録（#1711）。権限誤りと確定したら true、利用制限の可能性として
-     * 接続の送信を約10分止めたら false を返す。
+     * 403の記録（#1711）。権限誤りと確定したら null、利用制限の可能性として
+     * 接続の送信を約10分止めたら、抑制が解けるまでの残り秒数を返す。
      */
-    private boolean registerForbidden(FreeeConnection c, String code) {
+    private Integer registerForbidden(FreeeConnection c, String code) {
         LocalDateTime now = LocalDateTime.now();
         if ("user_do_not_have_permission".equals(code)
                 || "FORBIDDEN_CONFIRMED".equals(c.getSendSuspensionKind())) {
             connectionMapper.suspendSending(c.getId(), "FORBIDDEN_CONFIRMED", null, now);
-            return true;
+            return null;
         }
-        if ("FORBIDDEN_SUSPECT".equals(c.getSendSuspensionKind())
-                && (c.getSendSuspendedUntil() == null || !c.getSendSuspendedUntil().isAfter(now))) {
+        if ("FORBIDDEN_SUSPECT".equals(c.getSendSuspensionKind())) {
+            if (c.getSendSuspendedUntil() != null && c.getSendSuspendedUntil().isAfter(now)) {
+                // 抑制中にもう一度403が返った場合（競合等）は残り時間だけ待たせる
+                return remainingSeconds(c.getSendSuspendedUntil());
+            }
             // 約10分待った後の試行でも403。権限誤りと確定する
             connectionMapper.suspendSending(c.getId(), "FORBIDDEN_CONFIRMED", null, now);
-            return true;
+            return null;
         }
-        if (!"FORBIDDEN_SUSPECT".equals(c.getSendSuspensionKind())) {
-            connectionMapper.suspendSending(c.getId(), "FORBIDDEN_SUSPECT", now.plusSeconds(600), now);
-        }
-        return false;
+        connectionMapper.suspendSending(c.getId(), "FORBIDDEN_SUSPECT", now.plusSeconds(600), now);
+        return 600;
+    }
+
+    /** 抑制解除までの残り秒数（切り上げ、最低1秒）。 */
+    private int remainingSeconds(LocalDateTime suspendedUntil) {
+        long millis = java.time.Duration.between(LocalDateTime.now(), suspendedUntil).toMillis();
+        return (int) Math.max(1, (millis + 999) / 1000);
     }
 
     /** 公式X-Request-Id（障害調査用の非秘密識別子）。無ければ「-」。 */
@@ -1442,12 +1459,14 @@ public class FreeeIntegrationServiceImpl extends ServiceImpl<FreeeConnectionMapp
         if (retryAfter != null) {
             try {
                 long seconds = Long.parseLong(retryAfter.trim());
-                return Math.min(3_600_000L, Math.max(1000, seconds * 1000L));
+                return Math.min(3600L, Math.max(1L, seconds)) * 1000L;
             } catch (NumberFormatException ignored) {
                 // headerがRFC準拠でない場合は既定の待機
             }
         }
         return MAX_BACKOFF_MS;
+    }
+
     /** 429応答のRetry-After（秒）。読めなければnull。 */
     private Integer retryAfterSeconds(HttpClientErrorException ex) {
         String retryAfter = ex.getResponseHeaders() == null ? null

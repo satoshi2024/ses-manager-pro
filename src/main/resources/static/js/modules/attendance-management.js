@@ -300,19 +300,48 @@
         }
 
         let syncPollTimer = null;
+        // 進み具合の取得失敗で出したエラーだけを、次に取れた時に消すための印
+        let syncProgressErrorShown = null;
+        // 取得失敗は null、実行が0件は [] を返す。失敗を0件と混同すると、
+        // ポーリングが「終わった」と誤判定して止まり、表示も消えてしまう。
         function loadSyncProgress() {
             if (!syncMonth.value) return Promise.resolve([]);
             const monthValue = encodeURIComponent(syncMonth.value);
             return fetch(`/api/work-records/attendance/sync/runs?month=${monthValue}`)
                 .then(r => r.json())
                 .then(data => {
-                    const runs = (data.code === 200 && data.data) || [];
+                    if (!data || data.code !== 200 || !Array.isArray(data.data)) {
+                        showSyncProgressError(data && data.message);
+                        return null;
+                    }
+                    const runs = data.data;
+                    clearSyncProgressError();
                     renderProgress(runs);
                     if (runs.some(run => ['PENDING', 'RUNNING', 'WAITING'].includes(run.status))) {
                         pollSyncProgress();
                     }
                     return runs;
-                }).catch(() => []);
+                }).catch(() => {
+                    showSyncProgressError(SES.i18n.t('error.networkCheck', '通信エラーが発生しました。ネットワーク接続を確認してください。'));
+                    return null;
+                });
+        }
+
+        function showSyncProgressError(message) {
+            const target = document.getElementById('attendanceSyncError');
+            if (!target) return;
+            target.textContent = message || SES.i18n.t('error.networkCheck', '通信エラーが発生しました。ネットワーク接続を確認してください。');
+            target.classList.remove('d-none');
+            syncProgressErrorShown = target.textContent;
+        }
+
+        function clearSyncProgressError() {
+            if (!syncProgressErrorShown) return;
+            const shown = syncProgressErrorShown;
+            syncProgressErrorShown = null;
+            const target = document.getElementById('attendanceSyncError');
+            // 別の処理（送信など）が出したエラーは消さない
+            if (target && target.textContent === shown) target.classList.add('d-none');
         }
 
         // 進み具合（何人中何人、失敗が何人）を表示し、終わるまでポーリングする（#1715）。
@@ -322,6 +351,8 @@
             syncPollTimer = setInterval(() => {
                 loadSyncPersons();
                 loadSyncProgress().then(runs => {
+                    // 取得失敗（null）は「終わった」ではない。タイマーを残して次の周期に取り直す
+                    if (runs === null) return;
                     if (!runs.some(run => ['PENDING', 'RUNNING', 'WAITING'].includes(run.status))) {
                         clearInterval(syncPollTimer);
                         syncPollTimer = null;

@@ -459,7 +459,7 @@ class PaymentReconciliationServiceImplTest {
         InvoiceBalanceDto inv = invoiceBalance(1L, "INV-1", 1L, "株式会社サンプル商事", new BigDecimal("330000"), LocalDate.of(2026, 1, 31));
         inv.setCustomerNameKana("サンプルショウジ");
 
-        ReconciliationCandidateDto candidate = PaymentReconciliationServiceImpl.score(deposit, inv);
+        ReconciliationCandidateDto candidate = PaymentReconciliationServiceImpl.score(deposit, inv, PaymentReconciliationServiceImpl.configuredFeeLimit(null));
 
         assertTrue(candidate.isNameMatch(), "漢字の顧客名でも会社名カナで振込名義と一致する");
         assertTrue(candidate.isAmountMatch());
@@ -469,7 +469,7 @@ class PaymentReconciliationServiceImplTest {
     void score_returnsNullWhenNoFactorMatches() {
         BankDeposit deposit = depositEntity(1L, LocalDate.of(2026, 1, 1), new BigDecimal("1"), "不明", "未消込");
         InvoiceBalanceDto inv = invoiceBalance(1L, "INV-1", 1L, "関係ない会社", new BigDecimal("999999999"), LocalDate.of(2000, 1, 1));
-        assertNull(PaymentReconciliationServiceImpl.score(deposit, inv));
+        assertNull(PaymentReconciliationServiceImpl.score(deposit, inv, PaymentReconciliationServiceImpl.configuredFeeLimit(null)));
     }
 
     @Test
@@ -477,7 +477,7 @@ class PaymentReconciliationServiceImplTest {
         // #421: 金額も名義も一致しない他社請求書が一致度20で候補を占めないこと
         BankDeposit deposit = depositEntity(1L, LocalDate.of(2026, 7, 20), new BigDecimal("401500"), "架空青葉商事カ）", "未消込");
         InvoiceBalanceDto inv = invoiceBalance(1L, "INV-1", 1L, "全く関係ない会社", new BigDecimal("999999"), LocalDate.of(2026, 7, 25));
-        assertNull(PaymentReconciliationServiceImpl.score(deposit, inv));
+        assertNull(PaymentReconciliationServiceImpl.score(deposit, inv, PaymentReconciliationServiceImpl.configuredFeeLimit(null)));
     }
 
     @Test
@@ -560,7 +560,7 @@ class PaymentReconciliationServiceImplTest {
                 new BigDecimal("550000"), date);
         inv.setCustomerNameKana("サンプルショウジ");
 
-        ReconciliationCandidateDto candidate = PaymentReconciliationServiceImpl.score(deposit, inv);
+        ReconciliationCandidateDto candidate = PaymentReconciliationServiceImpl.score(deposit, inv, PaymentReconciliationServiceImpl.configuredFeeLimit(null));
 
         assertNotNull(candidate);
         assertFalse(candidate.isAmountMatch());
@@ -578,14 +578,29 @@ class PaymentReconciliationServiceImplTest {
 
         // 差1001円（上限1000円超）
         ReconciliationCandidateDto overLimit = PaymentReconciliationServiceImpl.score(
-                depositEntity(1L, date, new BigDecimal("548999"), "ｶ)ｻﾝﾌﾟﾙｼﾖｳｼﾞ", "未消込"), inv);
+                depositEntity(1L, date, new BigDecimal("548999"), "ｶ)ｻﾝﾌﾟﾙｼﾖｳｼﾞ", "未消込"), inv,
+                PaymentReconciliationServiceImpl.configuredFeeLimit(null));
         assertNotNull(overLimit);
         assertFalse(overLimit.isFeeCandidate());
         assertEquals(BigDecimal.ZERO, overLimit.getSuggestedFee());
 
         // 名義不一致（金額も不一致のため候補自体にならない）
         assertNull(PaymentReconciliationServiceImpl.score(
-                depositEntity(2L, date, new BigDecimal("549560"), "ｶ)ﾍﾞﾂﾉｶｲｼﾔ", "未消込"), inv));
+                depositEntity(2L, date, new BigDecimal("549560"), "ｶ)ﾍﾞﾂﾉｶｲｼﾔ", "未消込"), inv,
+                PaymentReconciliationServiceImpl.configuredFeeLimit(null)));
+    }
+
+    @Test
+    void configuredFeeLimit_システム設定値を返し未配線は既定値負は0に倒す() {
+        // 銀行明細画面もこの取得方法を使う（設定を変えたら両画面の候補が同じ上限で出る）
+        com.ses.service.SystemConfigService config = mock(com.ses.service.SystemConfigService.class);
+        when(config.getInt("reconciliation.fee-limit-yen", 1000)).thenReturn(2000);
+        assertEquals(new BigDecimal("2000"), PaymentReconciliationServiceImpl.configuredFeeLimit(config));
+
+        when(config.getInt("reconciliation.fee-limit-yen", 1000)).thenReturn(-500);
+        assertEquals(BigDecimal.ZERO, PaymentReconciliationServiceImpl.configuredFeeLimit(config));
+
+        assertEquals(new BigDecimal("1000"), PaymentReconciliationServiceImpl.configuredFeeLimit(null));
     }
 
     @Test
@@ -793,7 +808,7 @@ class PaymentReconciliationServiceImplTest {
 
         service.applyAutomatically(1L, 55L);
 
-        verify(payerNameAliasMapper, never()).insert(any());
+        verify(payerNameAliasMapper, never()).insert(any(com.ses.entity.PayerNameAlias.class));
     }
 
     @Test

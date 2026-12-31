@@ -594,4 +594,87 @@ class IntegrationConnectionAndJobTest {
             org.springframework.test.util.ReflectionTestUtils.setField(target, "notificationPublisher", prevPublisher);
         }
     }
+
+    @Test
+    @DisplayName("#1711: 403の印を付けてから1時間を超えたら次の403は初回として扱うこと")
+    void forbiddenSuspectStaleOverOneHour_treatedAsFirst() {
+        IntegrationConnection conn = connectionService.getOrCreateConnection("tenant-1711-stale", 113L, "freee", "accounting");
+        assertThat(connectionService.registerForbidden(conn.getId()))
+                .isEqualTo(IntegrationConnectionService.FORBIDDEN_SUSPECTED);
+        jdbcTemplate.update("UPDATE m_integration_connection SET send_suspended_until = ? WHERE id = ?",
+                java.sql.Timestamp.valueOf(java.time.LocalDateTime.now().minusMinutes(51)), conn.getId());
+        assertThat(connectionService.registerForbidden(conn.getId()))
+                .isEqualTo(IntegrationConnectionService.FORBIDDEN_SUSPECTED);
+        IntegrationConnection restamped = connectionService.getById(conn.getId());
+        assertThat(restamped.getSendSuspensionKind()).isEqualTo("FORBIDDEN_SUSPECT");
+        assertThat(restamped.getSendSuspendedUntil()).isAfter(java.time.LocalDateTime.now().plusMinutes(9));
+
+        jdbcTemplate.update("UPDATE m_integration_connection SET send_suspended_until = ? WHERE id = ?",
+                java.sql.Timestamp.valueOf(java.time.LocalDateTime.now().minusMinutes(1)), conn.getId());
+        assertThat(connectionService.registerForbidden(conn.getId()))
+                .isEqualTo(IntegrationConnectionService.FORBIDDEN_CONFIRMED);
+    }
+
+    @Test
+    @DisplayName("#1717: 会計の暗号鍵が空なら暗号化前に止まること")
+    void emptyAccountingEncryptionKey_stopsBeforeEncrypt() {
+        com.ses.mapper.IntegrationConnectionMapper mapper =
+                org.mockito.Mockito.mock(com.ses.mapper.IntegrationConnectionMapper.class);
+        IntegrationConnection conn = IntegrationConnection.builder()
+                .id(43L).version(0).tokenVersion(1).status("CONNECTED").deletedFlag(0).build();
+        org.mockito.Mockito.when(mapper.selectById(43L)).thenReturn(conn);
+        com.ses.service.integration.impl.IntegrationConnectionServiceImpl service =
+                new com.ses.service.integration.impl.IntegrationConnectionServiceImpl(
+                        new com.fasterxml.jackson.databind.ObjectMapper());
+        org.springframework.test.util.ReflectionTestUtils.setField(service, "baseMapper", mapper);
+        org.springframework.test.util.ReflectionTestUtils.setField(service, "encryptionKey", "");
+
+        assertThatThrownBy(() -> service.saveTokens(43L, IntegrationTokensDto.builder()
+                .accessToken("a").refreshToken("r").expiresIn(3600L).build(), 1L, "事業所", 1L))
+                .isInstanceOf(IllegalStateException.class)
+                .hasMessageContaining("freee.accounting.token-encryption-key");
+        org.mockito.Mockito.verify(mapper, org.mockito.Mockito.never())
+                .update(org.mockito.ArgumentMatchers.isNull(), org.mockito.ArgumentMatchers.any());
+    }
+
+    @Test
+    @DisplayName("#1711: 待機超過は試行回数に数えず、結果不明の試行はイベントで区別して残すこと")
+    void rateLimitWaitExceeded_distinguishesResultUnknownAttempt() {
+        IntegrationConnection conn = connectionService.getOrCreateConnection("tenant-1711-wait", 114L, "freee", "accounting");
+
+        IntegrationJob waitOnly = jobService.createJob(conn.getId(), "DEPOSIT_RECONCILE_SYNC", "BANK_DEPOSIT", 17111L,
+                "DEPOSIT_RECONCILE:WAIT-ONLY", "hash-wait-only");
+        assertThat(jobService.claimJob(waitOnly.getId())).isNotNull();
+        jdbcTemplate.update("UPDATE t_integration_job SET send_wait_started_at = ? WHERE id = ?",
+                java.sql.Timestamp.valueOf(java.time.LocalDateTime.now().minusHours(73)), waitOnly.getId());
+        jobService.markRetryable(waitOnly.getId(), "RATE_LIMIT_SUSPECTED",
+                "error.accounting.freeeRateLimitSuspected", 600);
+        IntegrationJob waitOnlyFailed = jobService.getById(waitOnly.getId());
+        assertThat(waitOnlyFailed.getStatus()).isEqualTo("FAILED");
+        assertThat(waitOnlyFailed.getErrorCode()).isEqualTo("RATE_LIMIT_WAIT_EXCEEDED");
+        assertThat(waitOnlyFailed.getAttemptCount()).isEqualTo(0);
+        assertThat(jobService.listEvents(waitOnly.getId()))
+                .extracting(com.ses.entity.IntegrationJobEvent::getToStatus)
+                .doesNotContain(IntegrationJobService.RESULT_UNKNOWN_EVENT);
+
+        IntegrationJob unknownThenWait = jobService.createJob(conn.getId(), "DEPOSIT_RECONCILE_SYNC", "BANK_DEPOSIT", 17112L,
+                "DEPOSIT_RECONCILE:UNKNOWN-WAIT", "hash-unknown-wait");
+        assertThat(jobService.claimJob(unknownThenWait.getId())).isNotNull();
+        jobService.markRetryable(unknownThenWait.getId(), "TIMEOUT", "error.accounting.freeeTimeout", 30);
+        jdbcTemplate.update("UPDATE t_integration_job SET next_retry_at = ? WHERE id = ?",
+                java.sql.Timestamp.valueOf(java.time.LocalDateTime.now().minusMinutes(1)), unknownThenWait.getId());
+        assertThat(jobService.claimJob(unknownThenWait.getId())).isNotNull();
+        jdbcTemplate.update("UPDATE t_integration_job SET send_wait_started_at = ? WHERE id = ?",
+                java.sql.Timestamp.valueOf(java.time.LocalDateTime.now().minusHours(73)), unknownThenWait.getId());
+        jobService.markRetryable(unknownThenWait.getId(), "RATE_LIMIT_SUSPECTED",
+                "error.accounting.freeeRateLimitSuspected", 600);
+        IntegrationJob unknownFailed = jobService.getById(unknownThenWait.getId());
+        assertThat(unknownFailed.getStatus()).isEqualTo("FAILED");
+        assertThat(unknownFailed.getErrorCode()).isEqualTo("RATE_LIMIT_WAIT_EXCEEDED");
+        assertThat(unknownFailed.getAttemptCount()).isEqualTo(1);
+        assertThat(jobService.listEvents(unknownThenWait.getId()))
+                .extracting(com.ses.entity.IntegrationJobEvent::getToStatus)
+                .contains(IntegrationJobService.RESULT_UNKNOWN_EVENT);
+    }
+
 }

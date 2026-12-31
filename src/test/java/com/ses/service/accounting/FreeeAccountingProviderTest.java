@@ -2291,4 +2291,63 @@ class FreeeAccountingProviderTest {
         assertThat(deposits).hasSize(1);
         assertThat(deposits.get(0).getFreeeDepositId()).isEqualTo("88116");
     }
+
+    @Test
+    @DisplayName("#1711: 取得403の後に取得が成功したら印を消し、次の送信403は不確定として待つこと")
+    void fetchForbiddenThenFetchSuccessThenSendForbidden_waitsAsSuspected() {
+        String depositsUrl = "https://api.freee.co.jp/api/1/wallet_txns?company_id=99999"
+                + "&walletable_type=bank_account&entry_side=income"
+                + "&start_date=2026-08-01&end_date=2026-08-31&limit=100&offset=0";
+        mockServer.expect(requestTo(depositsUrl)).andExpect(method(HttpMethod.GET))
+                .andRespond(withStatus(HttpStatus.FORBIDDEN));
+        assertThatThrownBy(() -> freeeProvider.fetchBankDeposits(testConnection,
+                LocalDate.of(2026, 8, 1), LocalDate.of(2026, 8, 31)))
+                .isInstanceOf(com.ses.common.exception.BusinessException.class)
+                .hasMessage("error.accounting.freeeRateLimitSuspected");
+        assertThat(connectionService.getById(testConnection.getId()).getSendSuspensionKind())
+                .isEqualTo("FORBIDDEN_SUSPECT");
+
+        jdbcTemplate.update("UPDATE m_integration_connection SET send_suspended_until = ? WHERE id = ?",
+                java.sql.Timestamp.valueOf(java.time.LocalDateTime.now().minusMinutes(1)),
+                testConnection.getId());
+        mockServer.verify();
+        mockServer.reset();
+        mockServer.expect(requestTo(depositsUrl)).andExpect(method(HttpMethod.GET))
+                .andRespond(withSuccess("{\"wallet_txns\": []}", MediaType.APPLICATION_JSON));
+        assertThat(freeeProvider.fetchBankDeposits(testConnection,
+                LocalDate.of(2026, 8, 1), LocalDate.of(2026, 8, 31))).isEmpty();
+        mockServer.verify();
+        IntegrationConnection cleared = connectionService.getById(testConnection.getId());
+        assertThat(cleared.getSendSuspensionKind()).isNull();
+        assertThat(cleared.getSendSuspendedUntil()).isNull();
+
+        mockServer.reset();
+        mockServer.expect(requestTo("https://api.freee.co.jp/api/1/wallet_txns/2542341711/reconcile"))
+                .andExpect(method(HttpMethod.POST))
+                .andRespond(withStatus(HttpStatus.FORBIDDEN));
+        CanonicalDealResult result = freeeProvider.reconcileDeposit(testConnection, "2542341711", "3908701711",
+                new BigDecimal("100000"));
+        mockServer.verify();
+        assertThat(result.isSuccess()).isFalse();
+        assertThat(result.getErrorCode()).isEqualTo("RATE_LIMIT_SUSPECTED");
+        assertThat(result.isRetryable()).isTrue();
+    }
+
+    @Test
+    @DisplayName("#1711: fetchPaymentsの成功でも403の印を消すこと")
+    void fetchPaymentsSuccess_clearsForbiddenSuspect() {
+        jdbcTemplate.update("UPDATE m_integration_connection SET send_suspension_kind = 'FORBIDDEN_SUSPECT', "
+                        + "send_suspended_until = ? WHERE id = ?",
+                java.sql.Timestamp.valueOf(java.time.LocalDateTime.now().minusMinutes(1)),
+                testConnection.getId());
+        mockServer.expect(requestTo("https://api.freee.co.jp/api/1/deals?company_id=99999&status=settled&limit=100&offset=0"))
+                .andExpect(method(HttpMethod.GET))
+                .andRespond(withSuccess("{\"deals\": []}", MediaType.APPLICATION_JSON));
+        com.ses.dto.accounting.PaymentFetchResult result = freeeProvider.fetchPayments(
+                testConnection, LocalDate.of(2026, 8, 1), LocalDate.of(2026, 8, 31));
+        mockServer.verify();
+        assertThat(result.isFetchFailed()).isFalse();
+        assertThat(connectionService.getById(testConnection.getId()).getSendSuspensionKind()).isNull();
+    }
+
 }

@@ -60,6 +60,19 @@ public class IntegrationJobServiceImpl extends ServiceImpl<IntegrationJobMapper,
     }
 
     /**
+     * 外部へ反映されたか確定できない結果不明の試行のエラーコード。最後のエラーコードが
+     * 待機超過（RATE_LIMIT_WAIT_EXCEEDED）等で上書きされても区別できるよう、
+     * {@link IntegrationJobService#RESULT_UNKNOWN_EVENT} イベントとして残す。
+     */
+    private static final java.util.Set<String> RESULT_UNKNOWN_ERROR_CODES = java.util.Set.of(
+            "TIMEOUT", "SERVER_ERROR", "UNKNOWN_ERROR", "EXTERNAL_API_ERROR", "UNAUTHORIZED",
+            "JOB_EXECUTION_EXCEPTION", "EXPENSE_JOB_EXCEPTION", "PAYMENT_SYNC_EXCEPTION", "STALE_LEASE");
+
+    private static boolean isResultUnknown(String errorCode) {
+        return errorCode != null && RESULT_UNKNOWN_ERROR_CODES.contains(errorCode);
+    }
+
+    /**
      * 切り替え済み法人の freee会計送信ジョブを新規に作らせない（#1574 段8）。
      *
      * <p>法人IDが無い会計ジョブはここでは止めない。作成経路は
@@ -241,13 +254,17 @@ public class IntegrationJobServiceImpl extends ServiceImpl<IntegrationJobMapper,
 
         boolean rateLimitWait = isRateLimitWait(errorCode);
         LocalDateTime now = LocalDateTime.now();
+        if (isResultUnknown(errorCode)) {
+            // 試行上限超過で最後のコードが上書きされても、結果不明の試行を区別して残す
+            recordEvent(jobId, job.getStatus(), RESULT_UNKNOWN_EVENT,
+                    SafeErrorPolicy.safeJobMessage(errorCode, errorMessageSafe));
+        }
         if (rateLimitWait) {
             // #1711: 利用制限の待機は試行回数に数えない。代わりに合計待機時間で上限を置く
             LocalDateTime waitStartedAt = job.getSendWaitStartedAt() != null
                     ? job.getSendWaitStartedAt() : now;
             if (waitStartedAt.plusHours(SEND_WAIT_MAX_HOURS).isBefore(now)) {
-                markFailed(jobId, "RATE_LIMIT_WAIT_EXCEEDED",
-                        "error.accounting.freeeRateLimitWaitExceeded");
+                failRateLimitWaitExceeded(job);
                 return;
             }
         } else if (job.getAttemptCount() >= job.getMaxAttempts()) {
@@ -282,6 +299,21 @@ public class IntegrationJobServiceImpl extends ServiceImpl<IntegrationJobMapper,
                 SafeErrorPolicy.safeJobMessage(errorCode, errorMessageSafe));
     }
 
+    /** 待機上限超過の失敗。待機の試行は試行回数に数えず、結果不明の試行の有無はイベントで区別する。 */
+    private void failRateLimitWaitExceeded(IntegrationJob job) {
+        String errorCode = "RATE_LIMIT_WAIT_EXCEEDED";
+        String safeMessage = "error.accounting.freeeRateLimitWaitExceeded";
+        int updated = baseMapper.transitionRateLimitWaitExceeded(job.getId(), job.getVersion(),
+                errorCode, SafeErrorPolicy.errorCategory(errorCode),
+                SafeErrorPolicy.safeJobMessage(errorCode, safeMessage));
+        if (updated == 0) {
+            log.warn("連携ジョブ待機超過遷移のCASに失敗: jobId={}", job.getId());
+            return;
+        }
+        recordEvent(job.getId(), job.getStatus(), "FAILED",
+                SafeErrorPolicy.safeJobMessage(errorCode, safeMessage));
+    }
+
     @Override
     @Transactional(rollbackFor = Exception.class)
     public void markFailed(Long jobId, String errorCode, String safeMessage) {
@@ -301,6 +333,10 @@ public class IntegrationJobServiceImpl extends ServiceImpl<IntegrationJobMapper,
             return;
         }
 
+        if (isResultUnknown(errorCode)) {
+            recordEvent(jobId, fromStatus, RESULT_UNKNOWN_EVENT,
+                    SafeErrorPolicy.safeJobMessage(errorCode, safeMessage));
+        }
         recordEvent(jobId, fromStatus, "FAILED", SafeErrorPolicy.safeJobMessage(errorCode, safeMessage));
     }
 

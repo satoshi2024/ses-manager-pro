@@ -198,7 +198,7 @@
 | 27 | `FREEE_CLIENT_ID`（`freee.client-id`） | freee会計・給与のOAuth client | 空でなく `dummy-client-id` でない | × | `application.yml`、`FreeeAccountingProvider.java:79-107`、`FreeeIntegrationServiceImpl.java:199-221` |
 | 28 | `FREEE_CLIENT_SECRET`（`freee.client-secret`） | 同上 | 空でなく `dummy-client-secret` でない | 〇 | `application.yml`、同上 |
 | 29 | `FREEE_REDIRECT_URI`（`freee.redirect-uri`） | OAuthのredirect URI | HTTPS | × | `application-prod.yml`、`FreeeIntegrationServiceImpl.java:199-221` |
-| 30 | `FREEE_TOKEN_ENCRYPTION_KEY`（`freee.token-encryption-key`） | freee tokenの暗号鍵。会計接続も、専用鍵 `freee.token.encryption-key` を設定しなければ同じ鍵を使う。カレンダー連携の鍵（49）が未設定のときはそちらにも使われる | **32文字以上**で、`change-me`・`dev-only` で始まらない乱数。32文字未満・開発用既定値では prod は起動しない（#1481。短い鍵で動いている環境は更新前に鍵を替えること） | 〇 | `application.yml`、`FreeeIntegrationServiceImpl.java:199-221`、`IntegrationConnectionServiceImpl.java:46` |
+| 30 | `FREEE_TOKEN_ENCRYPTION_KEY`（`freee.token-encryption-key`） | freee tokenの暗号鍵。会計接続も、専用鍵 `freee.accounting.token-encryption-key`（`FREEE_ACCOUNTING_TOKEN_ENCRYPTION_KEY`）を設定しなければ同じ鍵を使う。専用鍵を空文字にすると共通鍵へ戻らず、prodは起動せず暗号化も止まる。カレンダー連携の鍵（49）が未設定のときはそちらにも使われる | **32文字以上**で、`change-me`・`dev-only` で始まらない乱数。32文字未満・開発用既定値では prod は起動しない（#1481。短い鍵で動いている環境は更新前に鍵を替えること） | 〇 | `application.yml`、`FreeeIntegrationServiceImpl.java:199-221`、`IntegrationConnectionServiceImpl.java:46` |
 
 **面談カレンダー連携を使う場合だけ設定**（#1256。`CALENDAR_GOOGLE_ENABLED` / `CALENDAR_MICROSOFT_ENABLED` の既定はどちらも `false` で、無くても起動する。ただしどちらかを有効にした場合、暗号鍵（49）が弱いと prod は起動しない。#1481）
 
@@ -918,7 +918,11 @@ SELECT (SELECT COUNT(*) FROM affected) AS affected_count,
 鍵の版（key version）は無いため、鍵を替えると既存の暗号化トークンは復号できない。
 共通鍵 `FREEE_TOKEN_ENCRYPTION_KEY`（§1.0 の30）を替える場合は給与・勤怠と会計の
 **両方の接続をし直す**。会計専用鍵 `FREEE_ACCOUNTING_TOKEN_ENCRYPTION_KEY`
-（`freee.token.encryption-key`）だけを替える／新しく設定する場合は会計接続だけをし直す。
+（`freee.accounting.token-encryption-key`）だけを替える／新しく設定する場合は会計接続だけをし直す。
+専用鍵を設定しなければ会計接続も共通鍵を使う（既定
+`${FREEE_ACCOUNTING_TOKEN_ENCRYPTION_KEY:${freee.token-encryption-key}}`）。
+専用鍵を空文字に設定すると共通鍵へは戻らず、prodは起動せず、会計トークンの暗号化も
+暗号化前に止まる。
 
 1. 業務時間外に、管理者が freee 事業所管理者で再接続できる体制を用意する。
 2. 新しい鍵（32文字以上の乱数、`change-me`・`dev-only` で始まらない値）を secret store へ入れ、
@@ -1000,7 +1004,7 @@ mvn -B -o -Pprod-migrate clean compile flyway:info
 mvn -B -o -Pprod-migrate clean compile flyway:migrate
 ```
 - `compile` を先に行うのは、classpath location（`target/classes`）からJava migration（`db.migration.V74_3`）とcallback classを解決するため。
-- 実行順: V1〜V315（versioned 310件。SQL 309件＋Java migration `V74_3` 1件。V199・V205・V207〜V209・V260 は欠番。V265はAI単価設定の初期行（#1280）、V266〜V268は労働条件（#1257〜#1259）、V269〜V271は面談・カレンダー（#1254〜#1256）、V272〜V275は健康管理（#1260〜#1263）、V276は外部要員メール取込の重複検知hash列（#1447）、V277は健康管理2groupからの不要な `privacy.*` 拒否行削除（#1482）、V281は胸部エックス線検査の省略できない年齢の修正（#1534）、V283〜V285は自社向け会計帳簿・段1（#1566/#1567/#1569）、V286〜V289は自社向け会計帳簿・段2（#1570/#1571/#1572）、V290はfreeeとの月次比較（#1574比較部分）、V291は銀行明細CSV取込・対応づけ・残高照合（#1573）、V292は顧客の登録者 m_customer.created_by（#1599）、V293は固定資産台帳・償却率表・前払費用・繰延資産（#1575）、V294は決算・決算書スナップショット・消費税集計・繰越（#1576）、V295は調査用出力の記録・マスタ履歴の対象の追加・期別保存の文書種別（#1579）、V296・V297は国税庁の勘定科目コード表と電子申告用のファイルを出した記録（#1577）、V298・V299は勘定科目内訳明細書の様式と人が入れる値（#1578）、V300は償却資産の種類別明細書の台帳拡張と出した記録（#1580）、V301は正式帳簿の切り替え確認表と切り替え・戻しの記録（#1574切り替え部分）、V302は元データごとの今の自動仕訳（二重計上の防止、#1646）、V303は仕訳の即時確定の依頼番号・V304は売上返還8%の税区分（#1646）、V305は売上計上（対象外・非課税）の自動仕訳規則 AR_REVENUE_EXEMPT の名称変更と税区分の NULL 化（#1682）、V306は客先工数差異の確認記録の専用表と既存JSONの移行（#1689）、V307は外部要員在庫の版列（#1690）、V308は編集画面7表の版列（#1696）、V309はBP空き要員取込の版列（#1694）、V311は給与・勤怠freee接続のトークン版と更新リース（#1717）、V312はfreee接続ごとの送信抑制（#1711）、V310は入金消込の手数料・名義学習（#1709/#1712）、V313はfreee会計APIの日次呼び出し回数（#1716）、V314は外部勤怠同期の人ごと結果（#1714）、V315は勤怠同期の裏ジョブ化（#1715）。V248 は V249 の後に足したため、V249適用済みの環境では out-of-order 適用が必要）→ Repeatable（説明の昇順: `crm contact reconciliation` → `remove v2 sample data` → `update admin password bcrypt`）。
+- 実行順: V1〜V315（versioned 309件。SQL 308件＋Java migration `V74_3` 1件。V199・V205・V207〜V209・V260 は欠番。V265はAI単価設定の初期行（#1280）、V266〜V268は労働条件（#1257〜#1259）、V269〜V271は面談・カレンダー（#1254〜#1256）、V272〜V275は健康管理（#1260〜#1263）、V276は外部要員メール取込の重複検知hash列（#1447）、V277は健康管理2groupからの不要な `privacy.*` 拒否行削除（#1482）、V281は胸部エックス線検査の省略できない年齢の修正（#1534）、V283〜V285は自社向け会計帳簿・段1（#1566/#1567/#1569）、V286〜V289は自社向け会計帳簿・段2（#1570/#1571/#1572）、V290はfreeeとの月次比較（#1574比較部分）、V291は銀行明細CSV取込・対応づけ・残高照合（#1573）、V292は顧客の登録者 m_customer.created_by（#1599）、V293は固定資産台帳・償却率表・前払費用・繰延資産（#1575）、V294は決算・決算書スナップショット・消費税集計・繰越（#1576）、V295は調査用出力の記録・マスタ履歴の対象の追加・期別保存の文書種別（#1579）、V296・V297は国税庁の勘定科目コード表と電子申告用のファイルを出した記録（#1577）、V298・V299は勘定科目内訳明細書の様式と人が入れる値（#1578）、V300は償却資産の種類別明細書の台帳拡張と出した記録（#1580）、V301は正式帳簿の切り替え確認表と切り替え・戻しの記録（#1574切り替え部分）、V302は元データごとの今の自動仕訳（二重計上の防止、#1646）、V303は仕訳の即時確定の依頼番号・V304は売上返還8%の税区分（#1646）、V305は売上計上（対象外・非課税）の自動仕訳規則 AR_REVENUE_EXEMPT の名称変更と税区分の NULL 化（#1682）、V306は客先工数差異の確認記録の専用表と既存JSONの移行（#1689）、V307は外部要員在庫の版列（#1690）、V308は編集画面7表の版列（#1696）、V309はBP空き要員取込の版列（#1694）、V311は給与・勤怠freee接続のトークン版と更新リース（#1717）、V312はfreee接続ごとの送信抑制（#1711）、V310は入金消込の手数料・名義学習（#1709/#1712）、V313はfreee会計APIの日次呼び出し回数（#1716）、V314は外部勤怠同期の人ごと結果（#1714）、V315は勤怠同期の裏ジョブ化（#1715）。V248 は V249 の後に足したため、V249適用済みの環境では out-of-order 適用が必要）→ Repeatable（説明の昇順: `crm contact reconciliation` → `remove v2 sample data` → `update admin password bcrypt`）。
 - callback: `ProductionAdminInitialPasswordFlywayCallback`（hash検査）→ `ProductionBackupDdlFreezeFlywayCallback`（backup の DDL 凍結の lock）→ `LegacyDatabaseFlywayCallback`（空DBでは何もしない）。
 - **backup の DDL 凍結の lock（RB-QUIESCE BWQ-008。U-5）**: migrate（と repair）の前に、job は専用の DB 接続で `SELECT GET_LOCK('ses_backup_ddl_freeze', 120)` を実行し、backup の保持 process が同じ lock を持っていれば最長 120 秒待つ。取れなければ `backup が実行中のため migration を始めません（ses_backup_ddl_freeze）` で始まる message で失敗し、migration は1件も適用しない（§3.5）。lock は job の終わり（成功と migration の失敗のどちらでも）で返し、job の process が落ちた場合は MySQL が返す。待ち時間はコードの定数で、環境変数では変えない。§2 の0 で backup の定期起動を止め、実行中の job の終わりを確かめていれば待たずに取れる。2回目以降の release では §2 の5 の full（`--app-stopped`）が終わった後に job を始める（full の保持 process が lock を持つ間は job が待つ）。
 - 注意: Flyway は履歴表（`flyway_schema_history`）が無い DB では、migrate の前（lock を取る前）に履歴表を作る。これは初回の空の DB だけで起き、業務の表には触れない。
@@ -1021,9 +1025,7 @@ SELECT version FROM flyway_schema_history ORDER BY installed_rank LIMIT 1;      
 SELECT version FROM flyway_schema_history WHERE version IS NOT NULL
  ORDER BY installed_rank DESC LIMIT 1;                                                         -- '315'
 -- versioned migrationの適用件数（本releaseの総件数）
-SELECT COUNT(*) FROM flyway_schema_history WHERE version IS NOT NULL AND success = 1;          -- 306
--- versioned migrationの適用件数（本releaseの総件数）
-SELECT COUNT(*) FROM flyway_schema_history WHERE version IS NOT NULL AND success = 1;          -- 305
+SELECT COUNT(*) FROM flyway_schema_history WHERE version IS NOT NULL AND success = 1;          -- 309
 -- Repeatable 3本が成功
 SELECT script FROM flyway_schema_history WHERE version IS NULL AND success = 1 ORDER BY script;
 -- R__crm_contact_reconciliation.sql / R__remove_v2_sample_data.sql / R__update_admin_password_bcrypt.sql

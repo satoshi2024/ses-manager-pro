@@ -82,6 +82,7 @@ class FreeeOAuthContractTest {
         ReflectionTestUtils.setField(service, "clientSecret", "fixture-client-secret");
         ReflectionTestUtils.setField(service, "redirectUri", "http://localhost:8080/integrations/freee/callback");
         ReflectionTestUtils.setField(service, "encryptionKey", "change-me-change-me-change-me-1234");
+        ReflectionTestUtils.setField(service, "accountingEncryptionKey", "change-me-change-me-change-me-1234");
         ReflectionTestUtils.setField(service, "activeProfile", "test");
         when(applicationContext.getBean(FreeeIntegrationService.class)).thenReturn(service);
 
@@ -176,6 +177,7 @@ class FreeeOAuthContractTest {
         ReflectionTestUtils.setField(service, "oauthBase", "https://evil.example.com/public_api");
         ReflectionTestUtils.setField(service, "redirectUri", "https://ses.example.com/integrations/freee/callback");
         ReflectionTestUtils.setField(service, "encryptionKey", "prod-key-not-change-me-1234567890");
+        ReflectionTestUtils.setField(service, "accountingEncryptionKey", "prod-key-not-change-me-1234567890");
         java.lang.reflect.InvocationTargetException ex1 =
                 assertThrows(java.lang.reflect.InvocationTargetException.class, () -> m.invoke(service));
         assertTrue(ex1.getCause() instanceof IllegalStateException
@@ -627,12 +629,20 @@ class FreeeOAuthContractTest {
         ReflectionTestUtils.setField(service, "apiBase", "https://api.freee.co.jp");
         ReflectionTestUtils.setField(service, "redirectUri", "https://ses.example.com/integrations/freee/callback");
         ReflectionTestUtils.setField(service, "encryptionKey", "prod-key-not-change-me-1234567890");
+        ReflectionTestUtils.setField(service, "accountingEncryptionKey", "prod-key-not-change-me-1234567890");
         ReflectionTestUtils.setField(service, "accountingEncryptionKey", "short-key");
         java.lang.reflect.InvocationTargetException ex =
                 assertThrows(java.lang.reflect.InvocationTargetException.class, () -> m.invoke(service));
         assertTrue(ex.getCause() instanceof IllegalStateException
-                        && ex.getCause().getMessage().contains("freee.token.encryption-key"),
+                        && ex.getCause().getMessage().contains("freee.accounting.token-encryption-key"),
                 "専用鍵検証メッセージ: " + ex.getCause().getMessage());
+        // 空文字の専用鍵も共通鍵へ戻らず起動を止める
+        ReflectionTestUtils.setField(service, "accountingEncryptionKey", "");
+        java.lang.reflect.InvocationTargetException emptyEx =
+                assertThrows(java.lang.reflect.InvocationTargetException.class, () -> m.invoke(service));
+        assertTrue(emptyEx.getCause() instanceof IllegalStateException
+                        && emptyEx.getCause().getMessage().contains("freee.accounting.token-encryption-key"),
+                "空の専用鍵検証メッセージ: " + emptyEx.getCause().getMessage());
         // 十分な長さの非開発用値なら起動可能
         ReflectionTestUtils.setField(service, "accountingEncryptionKey", "accounting-prod-key-0123456789abcdef");
         m.invoke(service);

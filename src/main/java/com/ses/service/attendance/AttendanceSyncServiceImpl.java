@@ -35,6 +35,7 @@ import lombok.extern.slf4j.Slf4j;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.dao.DuplicateKeyException;
 import org.springframework.stereotype.Service;
+import org.springframework.transaction.annotation.Transactional;
 
 import java.io.BufferedWriter;
 import java.io.IOException;
@@ -142,47 +143,14 @@ public class AttendanceSyncServiceImpl implements AttendanceSyncService {
         YearMonth target = parseMonth(month);
         AttendanceProvider provider = resolveUsableProvider();
         AttendanceSyncResultDto result = newResult(provider.source(), "push", target);
-        List<AttendanceMonth> months = monthsForScope(target);
-        for (int i = 0; i < months.size(); i++) {
-            AttendanceMonth monthRow = months.get(i);
-            if (!APPROVED.equals(monthRow.getStatus()) && !CLOSED.equals(monthRow.getStatus())) {
-                continue;
-            }
-            try {
-                AttendanceMonthlyPayload payload = buildPayload(monthRow, target);
-                String idempotencyKey = payloadHash(payload);
-                boolean accepted = provider.pushMonthly(payload, idempotencyKey, result.getCorrelationId());
-                if (accepted) {
-                    result.setPushedCount(value(result.getPushedCount()) + 1);
-                } else {
-                    result.setDuplicateSkippedCount(value(result.getDuplicateSkippedCount()) + 1);
-                }
-            } catch (BusinessException e) {
-                if (AttendanceProvider.NOT_LINKED_KEY.equals(e.getMessage())) {
-                    result.setNotLinkedSkippedCount(value(result.getNotLinkedSkippedCount()) + 1);
-                } else {
-                    result.getErrors().add("engineer=" + monthRow.getEngineerId() + ": " + safeMessage(e));
-                    // #1711: 403（利用制限の可能性・権限誤り）やレート制限では残りの人を
-                    // 送らずに止め、送れていない人を結果に出す（制限中に送り続けない）
-                    if (isSendStopError(e)) {
-                        for (int j = i + 1; j < months.size(); j++) {
-                            AttendanceMonth remaining = months.get(j);
-                            if (APPROVED.equals(remaining.getStatus()) || CLOSED.equals(remaining.getStatus())) {
-                                result.getErrors().add("engineer=" + remaining.getEngineerId()
-                                        + ": " + safeMessage(e));
-                            }
-                        }
-                        break;
-                    }
-                }
-            } catch (Exception e) {
-                result.getErrors().add("engineer=" + monthRow.getEngineerId() + ": " + safeMessage(e));
         List<SyncTarget> targets = new ArrayList<>();
         for (AttendanceMonth monthRow : monthsForScope(target)) {
             if (APPROVED.equals(monthRow.getStatus()) || CLOSED.equals(monthRow.getStatus())) {
                 targets.add(new SyncTarget(monthRow.getEngineerId(), monthRow.getLegalEntityId()));
             }
         }
+        // 送信は人ごと結果を保存する経路だけを通す（#1714）。旧来の一括ループを
+        // 併走させると二重送信になるため、ここでは対象者の列挙だけを行う。
         runPushTargets(target, provider, targets, result);
         finish(result);
         return result;
@@ -315,15 +283,20 @@ public class AttendanceSyncServiceImpl implements AttendanceSyncService {
             if (AttendanceProvider.NOT_LINKED_KEY.equals(e.getMessage())) {
                 savePersonResult(person, STATUS_NOT_LINKED, null, null, null, e.getMessage(), null);
                 result.setNotLinkedSkippedCount(value(result.getNotLinkedSkippedCount()) + 1);
+            } else if (isPermissionDenied(e)) {
+                // 権限誤りと確定している。待っても回復しないので、残りを送らず
+                // 失敗にして終える（60秒・600秒の空振り待機をしない）。
+                savePersonResult(person, STATUS_FAILED, null, null, null, safeMessage(e), null);
+                return new PauseSignal(person.getId(), 0, false, true, safeMessage(e));
             } else if (e.getCode() == 429) {
-                // 制限に当たったら次の人へ進まず、Retry-Afterの間その接続の残りを止める（#1715）
+                // 制限に当たったら次の人へ進まず、Retry-Afterの間その接続の残りを止める（#1715）。
+                // 403抑制（rateLimitSuspected）は秒数が無くても抑制の約10分を待つ。
                 revertPersonPending(person, safeMessage(e));
-                int wait = e.getRetryAfterSeconds() == null ? 60 : Math.max(1, e.getRetryAfterSeconds());
-                return new PauseSignal(person.getId(), wait, false, safeMessage(e));
+                return new PauseSignal(person.getId(), pauseWaitSeconds(e, 60), false, false, safeMessage(e));
             } else if (e.getCode() == 403) {
                 // 制限の403の可能性がある。まず約10分止め、待った後も403なら権限の誤りとする（#1715）
                 revertPersonPending(person, safeMessage(e));
-                return new PauseSignal(person.getId(), 600, true, safeMessage(e));
+                return new PauseSignal(person.getId(), pauseWaitSeconds(e, 600), true, false, safeMessage(e));
             } else {
                 String status = isUnconfirmed(e) ? STATUS_UNKNOWN : STATUS_FAILED;
                 savePersonResult(person, status, null, null, null, safeMessage(e), null);
@@ -347,6 +320,24 @@ public class AttendanceSyncServiceImpl implements AttendanceSyncService {
             case 400, 401, 403, 404, 409, 429 -> false;
             default -> true;
         };
+    }
+
+    /** 権限誤りと確定した失敗か。制限の可能性がある403（rateLimitSuspected）とは区別する。 */
+    private boolean isPermissionDenied(BusinessException e) {
+        String key = e.getMessageKey() != null ? e.getMessageKey() : e.getMessage();
+        return "error.payroll.permissionDenied".equals(key);
+    }
+
+    /**
+     * 制限で待つ秒数。例外が運ぶ残り秒数を優先し、無ければ403抑制の約10分、
+     * それ以外は既定値を使う（抑制が解ける前に60秒刻みで空振りしないため）。
+     */
+    private int pauseWaitSeconds(BusinessException e, int defaultSeconds) {
+        if (e.getRetryAfterSeconds() != null) {
+            return Math.max(1, e.getRetryAfterSeconds());
+        }
+        String key = e.getMessageKey() != null ? e.getMessageKey() : e.getMessage();
+        return "error.payroll.rateLimitSuspected".equals(key) ? 600 : defaultSeconds;
     }
 
 
@@ -468,13 +459,18 @@ public class AttendanceSyncServiceImpl implements AttendanceSyncService {
             savePullPersonResult(person, STATUS_SUCCEEDED, personResult,
                     payloadHashOf(snapshot), snapshot, null);
         } catch (BusinessException e) {
+            if (isPermissionDenied(e)) {
+                // 権限誤りと確定している。待機せず残りを失敗にして終える。
+                anyFailure[0] = true;
+                savePullPersonResult(person, STATUS_FAILED, personResult, null, null, safeMessage(e));
+                return new PauseSignal(person.getId(), 0, false, true, safeMessage(e));
+            }
             if (e.getCode() == 429 || e.getCode() == 403) {
-                // 制限に当たったら次の人へ進まず残りを止める（#1715）。取得できていないので失敗にはしない
+                // 制限に当たったら次の人へ進まず残りを止める（#1715）。取得できていないので失敗にはしない。
+                // 403抑制（rateLimitSuspected）は秒数が無くても抑制の約10分を待つ。
                 revertPersonPending(person, safeMessage(e));
-                int wait = e.getCode() == 429
-                        ? (e.getRetryAfterSeconds() == null ? 60 : Math.max(1, e.getRetryAfterSeconds()))
-                        : 600;
-                return new PauseSignal(person.getId(), wait, e.getCode() == 403, safeMessage(e));
+                int wait = pauseWaitSeconds(e, e.getCode() == 429 ? 60 : 600);
+                return new PauseSignal(person.getId(), wait, e.getCode() == 403, false, safeMessage(e));
             }
             anyFailure[0] = true;
             savePullPersonResult(person, STATUS_FAILED, personResult, null, null, safeMessage(e));
@@ -892,12 +888,23 @@ public class AttendanceSyncServiceImpl implements AttendanceSyncService {
 
     // ===== #1715: 裏ジョブとしての受付と実行 =====
 
-    /** 制限で残りを止める合図。permissionSuspectedは制限の可能性がある403。 */
+    /**
+     * 制限で残りを止める合図。permissionSuspectedは制限の可能性がある403。
+     * terminalFailureは権限誤りが確定した等、待っても回復しないため残りを
+     * 失敗にして終える合図（待機には入らない）。
+     */
     private record PauseSignal(Long personId, int waitSeconds, boolean permissionSuspected,
-                               String errorMessage) {
+                               boolean terminalFailure, String errorMessage) {
     }
 
+    /**
+     * 受付は1つの取引で登録する（#1715）。実行行・リース・対象者行（と一括取得の
+     * scope控え）がそろう前にWorkerへ見えると、対象者0人の実行を成功として
+     * 終えてしまうため、commitまでは他から見えない形にする。途中で失敗すれば
+     * 片方向だけ・対象者だけが残ることもない。
+     */
     @Override
+    @Transactional(rollbackFor = Exception.class)
     public List<AttendanceSyncRunDto> enqueue(String month, String direction, boolean retryFailed) {
         YearMonth target = parseMonth(month);
         if (!Set.of("push", "pull", "all").contains(direction)) {
@@ -982,20 +989,20 @@ public class AttendanceSyncServiceImpl implements AttendanceSyncService {
 
     @Override
     public int processDueRuns(int limit) {
+        // 再開予定が未来のWAITINGはSQLで除く。取得後に除くと、待機中の実行が
+        // 取得枠を埋めて期限の来た実行がいつまでも進まなくなるため。
         List<AttendanceSyncRun> candidates = attendanceSyncRunMapper.selectList(
                 new LambdaQueryWrapper<AttendanceSyncRun>()
                         .in(AttendanceSyncRun::getStatus, STATUS_PENDING, "WAITING", STATUS_RUNNING)
+                        .and(w -> w.ne(AttendanceSyncRun::getStatus, "WAITING")
+                                .or().isNull(AttendanceSyncRun::getNextAttemptAt)
+                                .or().le(AttendanceSyncRun::getNextAttemptAt, LocalDateTime.now()))
                         .orderByAsc(AttendanceSyncRun::getId)
                         .last("LIMIT " + Math.max(1, Math.min(limit, 50) * 4)));
         int processed = 0;
         for (AttendanceSyncRun candidate : candidates) {
             if (processed >= limit) {
                 break;
-            }
-            if ("WAITING".equals(candidate.getStatus())
-                    && candidate.getNextAttemptAt() != null
-                    && candidate.getNextAttemptAt().isAfter(LocalDateTime.now())) {
-                continue;
             }
             if (processRun(candidate.getId())) {
                 processed++;
@@ -1145,12 +1152,14 @@ public class AttendanceSyncServiceImpl implements AttendanceSyncService {
     /**
      * 制限（429・制限の可能性がある403）で残りを止める（#1715）。
      * 待った後の403がもう一度返れば権限の誤りとして、残りを失敗にして終える。
+     * 権限誤りが確定した失敗（terminalFailure）は待たずに同じく失敗にして終える。
      *
      * @return 待機に入った場合true（実行は終端にしない）
      */
     private boolean handlePause(AttendanceSyncRun run, YearMonth target, String direction,
                                 PauseSignal signal, AttendanceSyncResultDto result) {
-        if (signal.permissionSuspected() && value(run.getRateLimitPauseCount()) >= 1) {
+        if (signal.terminalFailure()
+                || (signal.permissionSuspected() && value(run.getRateLimitPauseCount()) >= 1)) {
             failRemainingPersons(run, signal.errorMessage());
             result.getErrors().add("run=" + run.getId() + ": " + signal.errorMessage());
             finishRun(run, target, direction);
@@ -1213,7 +1222,11 @@ public class AttendanceSyncServiceImpl implements AttendanceSyncService {
         List<AttendanceSyncPerson> people = attendanceSyncPersonMapper.selectList(
                 new LambdaQueryWrapper<AttendanceSyncPerson>()
                         .eq(AttendanceSyncPerson::getRunId, run.getId()));
+        boolean unfinished = false;
         for (AttendanceSyncPerson person : people) {
+            if (STATUS_PENDING.equals(person.getStatus()) || STATUS_RUNNING.equals(person.getStatus())) {
+                unfinished = true;
+            }
             if ("PUSHED".equals(person.getOutcome())) {
                 result.setPushedCount(value(result.getPushedCount()) + 1);
             } else if ("DUPLICATE".equals(person.getOutcome())) {
@@ -1239,7 +1252,8 @@ public class AttendanceSyncServiceImpl implements AttendanceSyncService {
                 }
             }
         }
-        result.setSuccess(result.getErrors().isEmpty());
+        // 未完了の人が残る実行は、エラーが無くても成功として表示しない
+        result.setSuccess(result.getErrors().isEmpty() && !unfinished);
         return result;
     }
 
@@ -1320,9 +1334,30 @@ public class AttendanceSyncServiceImpl implements AttendanceSyncService {
                 run.getLeaseToken(), LocalDateTime.now().plusMinutes(LEASE_MINUTES)) == 1;
     }
 
-    /** 実行を終端状態にし、リースを解放する。人数は人ごと行から数え直す。 */
+    /**
+     * 実行を終端状態にし、リースを解放する。人数は人ごと行から数え直す。
+     * 未完了（PENDING / RUNNING）の人が残っている場合は成功にしない。リースを
+     * 失って途中で止まった場合も含め、WAITINGにしてWorkerに続きを進めさせる
+     * （別の実行がリースを引き継いでいれば、再開時に取り消される）。
+     */
     private void finishRun(AttendanceSyncRun run, YearMonth target, String direction) {
         refreshRunCounts(run);
+        long key = run.getLegalEntityId() == null ? 0L : run.getLegalEntityId();
+        if (!pendingPersonsOfRun(run).isEmpty()) {
+            LocalDateTime nextAttemptAt = LocalDateTime.now();
+            attendanceSyncRunMapper.update(null, new com.baomidou.mybatisplus.core.conditions.update.LambdaUpdateWrapper<AttendanceSyncRun>()
+                    .eq(AttendanceSyncRun::getId, run.getId())
+                    .set(AttendanceSyncRun::getStatus, "WAITING")
+                    .set(AttendanceSyncRun::getNextAttemptAt, nextAttemptAt)
+                    .set(AttendanceSyncRun::getFinishedAt, null));
+            run.setStatus("WAITING");
+            run.setNextAttemptAt(nextAttemptAt);
+            // 自分がまだ持っているリースは再開予定の先まで延ばす。失っている場合は
+            // トークンが合わず何も起きない（引き継いだ側のリースを延ばさない）。
+            attendanceSyncLeaseMapper.renew(tenantId(), key, target.toString(), direction,
+                    run.getLeaseToken(), nextAttemptAt.plusMinutes(LEASE_MINUTES));
+            return;
+        }
         AttendanceSyncRun current = attendanceSyncRunMapper.selectById(run.getId());
         int success = current == null ? 0 : value(current.getSuccessCount());
         int failed = current == null ? 0 : value(current.getFailedCount());
@@ -1334,7 +1369,6 @@ public class AttendanceSyncServiceImpl implements AttendanceSyncService {
                 .set(AttendanceSyncRun::getStatus, status)
                 .set(AttendanceSyncRun::getNextAttemptAt, null)
                 .set(AttendanceSyncRun::getFinishedAt, LocalDateTime.now()));
-        long key = run.getLegalEntityId() == null ? 0L : run.getLegalEntityId();
         attendanceSyncLeaseMapper.release(tenantId(), key, target.toString(), direction, run.getLeaseToken());
     }
 
@@ -2050,13 +2084,6 @@ public class AttendanceSyncServiceImpl implements AttendanceSyncService {
         return sb.toString();
     }
 
-    /** 残りの送信を止めるエラーか（#1711: 403の利用制限・権限誤り、レート制限）。 */
-    private boolean isSendStopError(BusinessException e) {
-        String key = e.getMessageKey() != null ? e.getMessageKey() : e.getMessage();
-        return "error.payroll.rateLimitSuspected".equals(key)
-                || "error.payroll.rateLimited".equals(key)
-                || "error.payroll.permissionDenied".equals(key);
-    }
 
     private String safeMessage(Exception e) {
         String message = e.getMessage();

@@ -72,6 +72,9 @@ class FreeeIntegrationServiceApiTest {
         ReflectionTestUtils.setField(service, "oauthBase", "https://accounts.secure.freee.co.jp/public_api");
         ReflectionTestUtils.setField(service, "encryptionKey", "change-me-change-me-change-me-1234");
         ReflectionTestUtils.setField(service, "activeProfile", "test");
+        // 429のbackoffで実sleepしない
+        ReflectionTestUtils.setField(service, "sleeper",
+                (FreeeIntegrationServiceImpl.Sleeper) millis -> { });
         when(applicationContext.getBean(FreeeIntegrationService.class)).thenReturn(service);
 
         connection = new FreeeConnection();
@@ -216,6 +219,7 @@ class FreeeIntegrationServiceApiTest {
                 () -> service.apiGet("/hr/api/v1/attendance/updated"));
         assertEquals(429, first.getCode());
         assertEquals("error.payroll.rateLimitSuspected", first.getMessage());
+        assertEquals(600, first.getRetryAfterSeconds(), "403抑制の残り秒数を例外に載せる");
         verify(connectionMapper).suspendSending(any(), org.mockito.ArgumentMatchers.eq("FORBIDDEN_SUSPECT"),
                 any(), any());
 
@@ -242,6 +246,39 @@ class FreeeIntegrationServiceApiTest {
         BusinessException ex = assertThrows(BusinessException.class,
                 () -> service.apiGet("/hr/api/v1/attendance/updated"));
         assertEquals("error.payroll.rateLimitSuspected", ex.getMessage());
+        assertTrue(ex.getRetryAfterSeconds() != null
+                        && ex.getRetryAfterSeconds() > 240 && ex.getRetryAfterSeconds() <= 300,
+                "抑制が解けるまでの残り秒数を載せる: " + ex.getRetryAfterSeconds());
         server.verify(); // freeeへのリクエストは1件も無い
+    }
+
+    @Test
+    void RetryAfterが内部待機上限より長い429は再試行せず送信を止めて秒数を載せる() {
+        server.expect(once(), requestTo("https://api.freee.co.jp/hr/api/v1/attendance/updated"))
+                .andRespond(withStatus(org.springframework.http.HttpStatus.TOO_MANY_REQUESTS)
+                        .header("Retry-After", "120"));
+        BusinessException ex = assertThrows(BusinessException.class,
+                () -> service.apiGet("/hr/api/v1/attendance/updated"));
+        assertEquals(429, ex.getCode());
+        assertEquals("error.payroll.rateLimited", ex.getMessage());
+        assertEquals(120, ex.getRetryAfterSeconds(), "Retry-Afterの秒数を例外に載せる");
+        verify(connectionMapper).suspendSending(any(),
+                org.mockito.ArgumentMatchers.eq("RATE_LIMITED"), any(), any());
+        server.verify(); // 指示より早く再試行しない（リクエスト1回のみ）
+    }
+
+    @Test
+    void 再試行を使い切った429は送信を止めて待つ秒数を載せる() {
+        server.expect(org.springframework.test.web.client.ExpectedCount.times(3),
+                        requestTo("https://api.freee.co.jp/hr/api/v1/attendance/updated"))
+                .andRespond(withStatus(org.springframework.http.HttpStatus.TOO_MANY_REQUESTS));
+        BusinessException ex = assertThrows(BusinessException.class,
+                () -> service.apiGet("/hr/api/v1/attendance/updated"));
+        assertEquals(429, ex.getCode());
+        assertEquals("error.payroll.rateLimited", ex.getMessage());
+        assertEquals(30, ex.getRetryAfterSeconds(), "Retry-Afterが無ければ既定の待機秒数を載せる");
+        verify(connectionMapper).suspendSending(any(),
+                org.mockito.ArgumentMatchers.eq("RATE_LIMITED"), any(), any());
+        server.verify();
     }
 }

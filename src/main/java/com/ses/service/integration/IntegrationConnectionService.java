@@ -88,6 +88,13 @@ public interface IntegrationConnectionService extends IService<IntegrationConnec
     /** 応答の理由から権限誤りとはっきり分かる403を、待たずに確定として記録する（#1711）。 */
     void registerForbiddenConfirmed(Long connectionId);
 
+    /**
+     * 403が利用制限の可能性という印（FORBIDDEN_SUSPECT）だけを解除する（#1711）。
+     * 取得・送信の成功で制限が解けたことが分かるため。権限誤りと確定した印や
+     * 429の抑制は、読み取りが成功しても解除しない。
+     */
+    void clearForbiddenSuspect(Long connectionId);
+
     /** 送信抑制を解除する（送信成功・接続し直しのとき。#1711）。 */
     void clearSendSuspension(Long connectionId);
 
@@ -110,4 +117,6 @@ public interface IntegrationConnectionService extends IService<IntegrationConnec
     String FORBIDDEN_CONFIRMED = "CONFIRMED";
     /** 利用制限の403を受けたときに送信を止める秒数（公式仕様: 約10分で再び使える）。 */
     int FORBIDDEN_SUSPEND_SECONDS = 600;
+    /** 403の印を付けてからこの秒数を超えたら、次の403は初回として扱い直す（#1711）。 */
+    int FORBIDDEN_SUSPECT_STALE_SECONDS = 3600;
 }
