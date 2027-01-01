@@ -24,7 +24,8 @@
     initDiscrepancyCard();
 
     function load() {
-        const url = `/api/work-records/attendance?month=${encodeURIComponent(month.value)}`
+        const listMonth = month.value;
+        const url = `/api/work-records/attendance?month=${encodeURIComponent(listMonth)}`
             + `&current=${managementCurrent}&size=${managementSize}`;
         fetch(url).then(r => r.json()).then(data => {
             if (data.code !== 200) return showError(data.message);
@@ -50,9 +51,9 @@
                 ? `<tr><td colspan="7" class="text-muted">${esc(SES.i18n.t('attendance.empty', '該当する勤怠がありません'))}</td></tr>`
                 : months.map(row => {
                 const id = encodeURIComponent(row.engineerId);
-                const m = encodeURIComponent(month.value);
+                const m = encodeURIComponent(listMonth);
                 // 承認・締めの前に日次明細を確認できるよう、状態・権限によらず明細ボタンを出す（#206）
-                let actions = `<button type="button" class="btn btn-sm btn-outline-info text-nowrap" data-attendance-detail="${id}" data-engineer-name="${esc(row.engineerName || row.engineerId)}">${esc(SES.i18n.t('workRecord.btn.daily', '日次明細'))}</button>`;
+                let actions = `<button type="button" class="btn btn-sm btn-outline-info text-nowrap" data-attendance-detail="${id}" data-month="${m}" data-engineer-name="${esc(row.engineerName || row.engineerId)}">${esc(SES.i18n.t('workRecord.btn.daily', '日次明細'))}</button>`;
                 if (canApprove && row.status === '提出済') actions += action(`/api/work-records/attendance/${id}/reject?month=${m}`, 'attendance.reject', '差戻し', 'btn-outline-warning') + action(`/api/work-records/attendance/${id}/approve?month=${m}`, 'attendance.approve', '承認', 'btn-outline-success');
                 // #763: 再オープン承認後は「承認済」になる。API（AttendanceServiceImpl.reject）は
                 // 承認済からの差戻しも受けるため、差戻しボタンを出して要員が再編集できる状態に戻せるようにする。
@@ -95,15 +96,17 @@
     }
     function openDailyDetail(button) {
         const engineerId = button.dataset.attendanceDetail;
+        // 明細も、欄の月ではなく一覧に出ている月で開く（#1722 と同じ理由）
+        const rowMonth = button.dataset.month || month.value;
         const title = document.getElementById('attendanceDailyTitle');
-        if (title) title.textContent = `${SES.i18n.t('workRecord.daily.title', '日次明細')} - ${button.dataset.engineerName || ''} (${month.value})`;
+        if (title) title.textContent = `${SES.i18n.t('workRecord.daily.title', '日次明細')} - ${button.dataset.engineerName || ''} (${rowMonth})`;
         const body = document.getElementById('attendanceDailyBody');
         const errorEl = document.getElementById('attendanceDailyError');
         if (errorEl) errorEl.classList.add('d-none');
         if (body) body.innerHTML = '';
         const modalEl = document.getElementById('attendanceDailyModal');
         if (modalEl && window.bootstrap) bootstrap.Modal.getOrCreateInstance(modalEl).show();
-        fetch(`/api/work-records/attendance/${engineerId}/days?month=${encodeURIComponent(month.value)}`)
+        fetch(`/api/work-records/attendance/${engineerId}/days?month=${encodeURIComponent(rowMonth)}`)
             .then(r => r.json()).then(data => {
                 if (data.code !== 200) throw new Error(data.message || '');
                 const days = data.data || [];
@@ -326,12 +329,16 @@
     function initDiscrepancyCard() {
         const body = document.getElementById('attendanceDiscrepancyBody');
         if (!body) return;
+        let discrepancyRequestSeq = 0;
         loadDiscrepancy();
         document.getElementById('managementReload').addEventListener('click', loadDiscrepancy);
 
         function loadDiscrepancy() {
-            const monthValue = encodeURIComponent(month.value);
-            fetch(`/api/work-records/attendance/discrepancy?month=${monthValue}`).then(r => r.json()).then(data => {
+            // 確認は、欄の月ではなく表に出ている月で保存する（#1722）。応答が前後しても、最後に頼んだ月だけを出す。
+            const tableMonth = month.value;
+            const seq = ++discrepancyRequestSeq;
+            fetch(`/api/work-records/attendance/discrepancy?month=${encodeURIComponent(tableMonth)}`).then(r => r.json()).then(data => {
+                if (seq !== discrepancyRequestSeq) return;
                 if (data.code !== 200) return showDiscrepancyError(data.message);
                 const target = document.getElementById('attendanceDiscrepancyError');
                 target.classList.add('d-none');
@@ -360,11 +367,11 @@
                         </tr>`;
                     }).join('');
                 document.querySelectorAll('[data-discrepancy-confirm]').forEach(button =>
-                    button.addEventListener('click', () => confirmDiscrepancy(button.dataset.discrepancyConfirm)));
+                    button.addEventListener('click', () => confirmDiscrepancy(button.dataset.discrepancyConfirm, tableMonth)));
             }).catch(showDiscrepancyError);
         }
 
-        async function confirmDiscrepancy(engineerId) {
+        async function confirmDiscrepancy(engineerId, tableMonth) {
             const result = await promptReason('attendance.discrepancy.reasonPrompt', '確認理由を入力してください',
                 'attendance.discrepancy.confirm', '確認', 'error.attendance.discrepancy.reasonRequired', '確認理由は必須です（500文字以内）');
             if (!result.isConfirmed || !result.value || !result.value.trim()) return;
@@ -372,7 +379,7 @@
             fetch('/api/work-records/attendance/discrepancy/confirm', {
                 method: 'POST',
                 headers,
-                body: JSON.stringify({ engineerId: String(engineerId), month: month.value, reason: result.value.trim() })
+                body: JSON.stringify({ engineerId: String(engineerId), month: tableMonth, reason: result.value.trim() })
             }).then(r => r.json()).then(data => {
                 if (data.code !== 200) return showDiscrepancyError(data.message);
                 SES.toast.success(SES.i18n.t('attendance.discrepancy.done', '工数差異を確認済みにしました'));
