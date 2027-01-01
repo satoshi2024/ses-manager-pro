@@ -222,8 +222,10 @@
                             <div class="form-text text-muted" th:text="#{lifecycle.waive.requestHelp}">免除には承認済みの例外申請が必要です。</div>
                         </div>
                         <div class="mb-3">
-                            <label class="form-label text-light" th:text="#{lifecycle.waive.approvalId}" for="waiveApprovalId">承認申請ID</label>
-                            <input type="number" class="form-control bg-dark border-secondary text-light" id="waiveApprovalId" th:placeholder="#{lifecycle.waive.approvalIdPlaceholder}" placeholder="承認連携時の申請ID (任意)">
+                            <label class="form-label text-light" th:text="#{lifecycle.waive.approvalId}" for="waiveApprovalId">承認済みの例外申請</label>
+                            <select class="form-select bg-dark border-secondary text-light" id="waiveApprovalId">
+                                <option value="" th:text="#{lifecycle.waive.approvalIdPlaceholder}">承認済みの例外申請を選択（任意）</option>
+                            </select>
                         </div>
                     </div>
                     <div class="modal-footer border-secondary">

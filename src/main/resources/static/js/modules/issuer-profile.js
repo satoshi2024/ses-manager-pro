@@ -172,6 +172,19 @@ function uploadIssuerImage(button, kind) {
 function deleteIssuerImage(button, kind) {
     const $card = $(button).closest('.issuer-profile-card');
     const legalEntityId = $card.data('legal-entity-id');
+    const legalName = $card.find('.card-header span').first().text().trim();
+    const kindLabel = SES.i18n.t(kind === 'seal' ? 'issuerProfile.seal' : 'issuerProfile.logo',
+        kind === 'seal' ? '角印画像' : 'ロゴ画像');
+    SES.util.confirm(
+        SES.i18n.t('issuerProfile.deleteImageConfirm', [legalName, kindLabel],
+            '「' + legalName + '」の' + kindLabel
+                + 'を外しますか？今後発行する帳票にはこの画像が入らなくなります（発行済み帳票は当時の画像で再発行されます）。'),
+        function () { deleteIssuerImageConfirmed(legalEntityId, kind); },
+        { confirmButtonText: SES.i18n.t('issuerProfile.deleteImage', '画像を外す'),
+          confirmButtonColor: '#dc3545' });
+}
+
+function deleteIssuerImageConfirmed(legalEntityId, kind) {
     $.ajax({
         url: '/api/system-configs/issuer-profiles/' + legalEntityId + '/images/' + kind,
         method: 'DELETE',

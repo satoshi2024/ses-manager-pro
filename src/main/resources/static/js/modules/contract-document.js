@@ -320,10 +320,12 @@ function syncDoc(id) {
 
 /** 結果不明の手動引き継ぎ（#1181）: CloudSign側で確認した書類IDを入力して紐付ける。 */
 function reconcileAttach(id) {
-    const externalId = window.prompt(SES.i18n.t('contractDocument.reconcileAttachPrompt'));
-    if (!externalId || !externalId.trim()) {
-        return;
-    }
+    SES.util.prompt(SES.i18n.t('contractDocument.reconcileAttachPrompt'), function (externalId) {
+        reconcileAttachConfirmed(id, externalId);
+    });
+}
+
+function reconcileAttachConfirmed(id, externalId) {
     $.ajax({
         url: `/api/contract-documents/${id}/reconcile/attach`,
         type: 'POST',
@@ -340,9 +342,12 @@ function reconcileAttach(id) {
 
 /** 結果不明の「外部に無い」確認による送り直し（#1181）。 */
 function reconcileAbandon(id) {
-    if (!window.confirm(SES.i18n.t('contractDocument.reconcileAbandonConfirm'))) {
-        return;
-    }
+    SES.util.confirm(SES.i18n.t('contractDocument.reconcileAbandonConfirm'), function () {
+        reconcileAbandonConfirmed(id);
+    }, { confirmButtonColor: '#dc3545' });
+}
+
+function reconcileAbandonConfirmed(id) {
     $.ajax({
         url: `/api/contract-documents/${id}/reconcile/abandon`,
         type: 'POST',
@@ -489,9 +494,14 @@ function createTemplate() {
 function toggleTemplateActive(id, activate) {
     const message = SES.i18n.t(activate
         ? 'contractTemplate.activateConfirm' : 'contractTemplate.deactivateConfirm');
-    if (!window.confirm(message)) {
-        return;
-    }
+    SES.util.confirm(message, function () {
+        toggleTemplateActiveConfirmed(id, activate);
+    }, { confirmButtonText: SES.i18n.t(activate
+            ? 'contractTemplate.activate' : 'contractTemplate.deactivate'),
+        confirmButtonColor: activate ? undefined : '#dc3545' });
+}
+
+function toggleTemplateActiveConfirmed(id, activate) {
     $.ajax({
         url: `/api/contract-documents/templates/${id}/${activate ? 'activate' : 'deactivate'}`,
         type: 'POST',

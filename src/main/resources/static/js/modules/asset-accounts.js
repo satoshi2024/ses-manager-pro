@@ -15,6 +15,9 @@ $(function () {
         return label === key ? code : label;
     }
     const planStatusLabel = code => labelOf('asset.accounts.planStatus.', code);
+    // システム種別・認可方式は内部コードではなく表示名で出す（#1746。未知の旧値はそのまま）。
+    const systemTypeLabel = code => labelOf('asset.systemType.', code);
+    const authTypeLabel = code => labelOf('asset.authType.', code);
     const accountStatusLabel = code => labelOf('asset.accounts.status.', code);
     const syncStatusLabel = code => labelOf('asset.accounts.syncStatus.', code);
     const assigneeTypeLabel = code => labelOf('asset.assigneeType.', code === 'ENGINEER' ? 'engineer' : code === 'USER' ? 'user' : code);
@@ -151,24 +154,34 @@ $(function () {
                 });
                 $('.btn-seat-release').on('click', function () {
                     const assignmentId = $(this).data('id');
-                    $.ajax({
-                        url: '/api/licenses/assignments/' + assignmentId + '/release', method: 'POST',
-                        contentType: 'application/json', data: JSON.stringify({}),
-                        headers: SES.csrf.header(),
-                        success: function (res) {
-                            if (res.code === 200) {
-                                SES.toast.success(SES.i18n.t('asset.accounts.msg.seatReleased', 'ライセンス席を解放しました。'));
-                                loadSeatAssignments(planId);
-                                loadPlans();
-                            } else {
-                                SES.toast.error(res.message || SES.i18n.t('asset.msg.error', 'エラーが発生しました。'));
-                            }
-                        },
-                        error: function (xhr) {
-                            SES.toast.error(xhr.responseJSON ? xhr.responseJSON.message : SES.i18n.t('asset.msg.error', 'エラーが発生しました。'));
-                        }
-                    });
+                    const assigneeName = $(this).closest('tr').find('td').first().text().trim();
+                    SES.util.confirm(
+                        SES.i18n.t('asset.accounts.seatReleaseConfirm', [assigneeName],
+                            '「' + assigneeName + '」のライセンス席を解放しますか？解放すると、別の人に割り当てられるようになります。'),
+                        function () { releaseSeatConfirmed(assignmentId, planId); },
+                        { confirmButtonText: SES.i18n.t('asset.accounts.seatRelease', '解放'),
+                          confirmButtonColor: '#dc3545' });
                 });
+            }
+        });
+    }
+
+    function releaseSeatConfirmed(assignmentId, planId) {
+        $.ajax({
+            url: '/api/licenses/assignments/' + assignmentId + '/release', method: 'POST',
+            contentType: 'application/json', data: JSON.stringify({}),
+            headers: SES.csrf.header(),
+            success: function (res) {
+                if (res.code === 200) {
+                    SES.toast.success(SES.i18n.t('asset.accounts.msg.seatReleased', 'ライセンス席を解放しました。'));
+                    loadSeatAssignments(planId);
+                    loadPlans();
+                } else {
+                    SES.toast.error(res.message || SES.i18n.t('asset.msg.error', 'エラーが発生しました。'));
+                }
+            },
+            error: function (xhr) {
+                SES.toast.error(xhr.responseJSON ? xhr.responseJSON.message : SES.i18n.t('asset.msg.error', 'エラーが発生しました。'));
             }
         });
     }
@@ -281,8 +294,8 @@ $(function () {
                 ? '<button type="button" class="btn btn-outline-warning btn-sm btn-system-toggle" data-id="' + s.id + '" data-active="0" data-version="' + s.version + '">' + escapeHtml(SES.i18n.t('asset.accounts.systemDisable', '無効化')) + '</button>'
                 : '<button type="button" class="btn btn-outline-success btn-sm btn-system-toggle" data-id="' + s.id + '" data-active="1" data-version="' + s.version + '">' + escapeHtml(SES.i18n.t('asset.accounts.systemEnable', '有効化')) + '</button>';
             tbody.append('<tr><td><strong class="text-info">' + escapeHtml(s.systemCode) + '</strong></td>'
-                + '<td>' + escapeHtml(s.systemName) + '</td><td>' + escapeHtml(s.systemType || '-') + '</td>'
-                + '<td>' + escapeHtml(s.authType || '-') + '</td>'
+                + '<td>' + escapeHtml(s.systemName) + '</td><td>' + escapeHtml(systemTypeLabel(s.systemType)) + '</td>'
+                + '<td>' + escapeHtml(authTypeLabel(s.authType)) + '</td>'
                 + '<td><span class="badge ' + (active ? 'bg-success' : 'bg-secondary') + '">' + escapeHtml(SES.i18n.t(active ? 'asset.accounts.systemActive' : 'asset.accounts.systemInactive', active ? '有効' : '無効')) + '</span></td>'
                 + '<td class="text-end">' + toggle + '</td></tr>');
         });

@@ -134,6 +134,12 @@ $(function () {
         $('#approvalInboxScope').on('change', function () { loadApprovalList(1); });
     }
     if ($('#approvalDetailPage').length) {
+        // 遷移元（自分の申請／承認受信箱）へ戻す（#1746）。値は許可した2つだけ受ける。
+        const from = new URLSearchParams(window.location.search).get('from');
+        if (from === 'mine') {
+            $('#approvalBackLink').attr('href', '/approval/requests')
+                .text(SES.i18n.t('approval.backRequests', '自分の申請へ戻る'));
+        }
         ensureApprovalUserMap().always(function () {
             loadApprovalDetail($('#approvalDetailPage').data('request-id'));
         });
@@ -175,7 +181,7 @@ function renderApprovalList(data) {
         const typeLabel = approvalRequestTypeLabel(r);
         const rawType = r.requestType || '';
         const applicantDisplay = approvalUserDisplay(r.applicantId, r.applicantName);
-        body.append('<tr><td class="text-nowrap"><a href="/approval/requests/' + encodeURIComponent(r.id) + '">' + SES.escapeHtml(r.requestNo || ('#' + r.id)) + '</a></td>'
+        body.append('<tr><td class="text-nowrap"><a href="/approval/requests/' + encodeURIComponent(r.id) + '?from=' + (approvalView() === 'mine' ? 'mine' : 'inbox') + '">' + SES.escapeHtml(r.requestNo || ('#' + r.id)) + '</a></td>'
             + '<td class="text-nowrap"><span class="badge bg-body-secondary text-body border fw-normal text-nowrap" title="' + SES.escapeHtml(rawType) + '">' + SES.escapeHtml(typeLabel) + '</span></td>'
             + '<td>' + SES.escapeHtml(approvalTargetDisplay(r)) + '</td>'
             + (approvalView() === 'mine' ? '' : '<td class="text-nowrap">' + SES.escapeHtml(applicantDisplay) + '</td>'
@@ -185,7 +191,7 @@ function renderApprovalList(data) {
                         ? ' <span class="status-badge status-secondary text-nowrap">' + SES.escapeHtml(SES.i18n.t('approval.inbox.notMyTurn', '自分の番ではありません')) + '</span>' : ''))
                 + '</td>')
             + '<td class="text-end tabular-nums text-nowrap">' + SES.escapeHtml(amount) + '</td><td class="text-nowrap">' + approvalStatusBadge(r.status) + '</td>'
-            + '<td class="text-nowrap">' + SES.escapeHtml(approvalFormatDateTime(r.requestedAt)) + '</td><td class="text-end text-nowrap"><a class="btn btn-outline-primary btn-sm text-nowrap" href="/approval/requests/' + encodeURIComponent(r.id) + '">' + SES.escapeHtml(SES.i18n.t('common.detail', '詳細')) + '</a></td></tr>');
+            + '<td class="text-nowrap">' + SES.escapeHtml(approvalFormatDateTime(r.requestedAt)) + '</td><td class="text-end text-nowrap"><a class="btn btn-outline-primary btn-sm text-nowrap" href="/approval/requests/' + encodeURIComponent(r.id) + '?from=' + (approvalView() === 'mine' ? 'mine' : 'inbox') + '">' + SES.escapeHtml(SES.i18n.t('common.detail', '詳細')) + '</a></td></tr>');
     });
     // 狭い幅では1件を1枚にして縦に並べる（#1731）。見出しは表の列見出しと同じ文言を使う。
     const headings = $('#approvalTable thead th').map(function () { return $(this).text().trim(); }).get();

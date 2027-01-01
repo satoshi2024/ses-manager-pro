@@ -120,9 +120,11 @@
               </div>
               <div class="modal-body p-4">
                   <p class="text-muted small mb-3" th:text="#{contractDocument.sendConfirmDescription}">以下の内容でCloudSignへ送信処理を受け付けます。送信後に宛先・原本を変更しないでください。</p>
-                  <table class="table table-sm table-theme table-striped mb-0">
-                      <tbody id="sendConfirmBody"></tbody>
-                  </table>
+                  <div class="table-responsive">
+                      <table class="table table-sm table-theme table-striped mb-0">
+                          <tbody id="sendConfirmBody"></tbody>
+                      </table>
+                  </div>
                   <div class="form-check mt-3">
                       <input class="form-check-input" type="checkbox" id="sendConfirmCheck">
                       <label class="form-check-label small text-muted" for="sendConfirmCheck" th:text="#{contractDocument.confirmChecked}">内容を確認しました</label>

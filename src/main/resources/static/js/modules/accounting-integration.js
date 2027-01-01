@@ -103,6 +103,27 @@ window.AccountingIntegration = (function () {
             : (OBJECT_TYPE_LABELS[code] || code);
     }
 
+    /**
+     * 内部キーの表示名（#1746）。固定キーは種別の表示名で示し、生コードを出さない。
+     * 取引先キー（CUST-/BP-）は同種の行を見分けられるよう番号だけ添える。
+     * 利用者が付けた任意コード（部門等）はそのまま出す。
+     */
+    function internalCodeLabel(objectType, code) {
+        if (!code) return '-';
+        let partner = String(code).match(/^(CUST|BP)-(.+)$/);
+        if (partner) {
+            let label = objectTypeLabel(objectType);
+            return label === objectType ? code : label + ' #' + partner[2];
+        }
+        if (FIXED_INTERNAL_CODES[objectType] === code) {
+            return (window.SES && SES.i18n)
+                ? SES.i18n.t('accounting.internalCode.standard', [objectTypeLabel(objectType)],
+                    objectTypeLabel(objectType) + '（標準）')
+                : objectTypeLabel(objectType) + '（標準）';
+        }
+        return code;
+    }
+
     function jobTypeLabel(code) {
         if (!code) return '-';
         return (window.SES && SES.i18n)
@@ -462,7 +483,7 @@ window.AccountingIntegration = (function () {
                 let tr = `
                 <tr>
                     <td><span class="badge bg-light text-dark border">${escapeHtml(objectTypeLabel(m.objectType))}</span></td>
-                    <td class="fw-bold font-monospace">${escapeHtml(m.internalCode)}</td>
+                    <td class="fw-bold" title="${escapeHtml(m.internalCode)}">${escapeHtml(internalCodeLabel(m.objectType, m.internalCode))}</td>
                     <td class="font-monospace">${escapeHtml(m.externalId)}</td>
                     <td>${escapeHtml(m.externalCode || '-')}</td>
                     <td>${verifiedBadge}</td>
@@ -559,7 +580,7 @@ window.AccountingIntegration = (function () {
         }).done(function (res) {
             if (seq !== mappingOptionsSeq || objectType !== $('#modalObjectType').val()) return;
             let options = (res && (res.code == null || res.code === 200) && Array.isArray(res.data)) ? res.data : [];
-            fillMappingOptions($('#modalInternalSelect'), options, $('#modalInternalCode').val());
+            fillMappingOptions($('#modalInternalSelect'), options, $('#modalInternalCode').val(), objectType);
         });
         if (!connectionId) return;
         $.ajax({
@@ -577,13 +598,15 @@ window.AccountingIntegration = (function () {
         });
     }
 
-    function fillMappingOptions($select, options, currentValue) {
+    function fillMappingOptions($select, options, currentValue, objectType) {
         if (!options || options.length === 0) {
             $select.empty().hide();
             return;
         }
         let html = `<option value="">${escapeHtml(t('selectFromList'))}</option>` + options.map(function (o) {
-            return `<option value="${escapeHtml(o.value)}">${escapeHtml(o.label || o.value)}</option>`;
+            let label = o.label || o.value;
+            if (objectType && label === o.value) label = internalCodeLabel(objectType, o.value);
+            return `<option value="${escapeHtml(o.value)}">${escapeHtml(label)}</option>`;
         }).join('');
         $select.html(html).show();
         if (currentValue && $select.find(`option[value="${CSS.escape(currentValue)}"]`).length) {
@@ -873,7 +896,7 @@ window.AccountingIntegration = (function () {
         let checksHtml = (dto.mappingChecks || []).map(function (c) {
             return `<tr>
                 <td class="font-monospace">${escapeHtml(objectTypeLabel(c.objectType))}</td>
-                <td class="font-monospace">${escapeHtml(c.internalCode || '-')}</td>
+                <td title="${escapeHtml(c.internalCode || '')}">${escapeHtml(internalCodeLabel(c.objectType, c.internalCode))}</td>
                 <td class="font-monospace">${escapeHtml(c.externalId || '-')}</td>
                 <td>${checkBadge(c.status)}</td>
             </tr>`;

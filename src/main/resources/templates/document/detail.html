@@ -35,52 +35,54 @@
                     <h6 class="m-0 fw-bold text-primary"><i class="bi bi-info-circle me-1"></i><span th:text="#{document.detail.metadata}">基本メタデータ</span></h6>
                 </div>
                 <div class="card-body">
-                    <table class="table table-borderless table-sm mb-0">
-                        <tbody>
-                        <tr>
-                            <th class="text-muted w-35" th:text="#{document.detail.docId} + ':'">文書ID:</th>
-                            <td id="detailDocId">-</td>
-                        </tr>
-                        <tr>
-                            <th class="text-muted" th:text="#{document.detail.docType} + ':'">文書種別:</th>
-                            <td id="detailDocType">-</td>
-                        </tr>
-                        <tr>
-                            <th class="text-muted" th:text="#{document.detail.docNo} + ':'">文書番号:</th>
-                            <td id="detailDocNo">-</td>
-                        </tr>
-                        <tr>
-                            <th class="text-muted" th:text="#{document.detail.docTitle} + ':'">タイトル:</th>
-                            <td id="detailTitle">-</td>
-                        </tr>
-                        <tr>
-                            <th class="text-muted" th:text="#{document.detail.counterparty} + ':'">取引先:</th>
-                            <td id="detailCounterparty">-</td>
-                        </tr>
-                        <tr>
-                            <th class="text-muted" th:text="#{document.detail.transactionDate} + ':'">取引日:</th>
-                            <td id="detailTransactionDate">-</td>
-                        </tr>
-                        <tr>
-                            <th class="text-muted" th:text="#{document.detail.amount} + ':'">金額:</th>
-                            <td id="detailAmount">-</td>
-                        </tr>
-                        <tr>
-                            <th class="text-muted" th:text="#{document.detail.status} + ':'">ステータス:</th>
-                            <td><span id="detailStatus">-</span>
-                                <span id="detailDisposal" class="ms-1"></span>
-                                <a id="detailDisposalLink" class="small ms-1 d-none" href="#" th:if="${#authorization.expression('hasRole(''管理者'')')}" th:text="#{document.disposal.viewRequest}">廃棄申請を見る</a></td>
-                        </tr>
-                        <tr>
-                            <th class="text-muted" th:text="#{document.detail.retentionUntil} + ':'">保存期限:</th>
-                            <td id="detailRetentionUntil">-</td>
-                        </tr>
-                        <tr>
-                            <th class="text-muted" th:text="#{document.detail.legalHold} + ':'">法的Hold:</th>
-                            <td id="detailLegalHold">-</td>
-                        </tr>
-                        </tbody>
-                    </table>
+                    <div class="table-responsive">
+                        <table class="table table-borderless table-sm mb-0">
+                            <tbody>
+                            <tr>
+                                <th class="text-muted w-35" th:text="#{document.detail.docId} + ':'">文書ID:</th>
+                                <td id="detailDocId">-</td>
+                            </tr>
+                            <tr>
+                                <th class="text-muted" th:text="#{document.detail.docType} + ':'">文書種別:</th>
+                                <td id="detailDocType">-</td>
+                            </tr>
+                            <tr>
+                                <th class="text-muted" th:text="#{document.detail.docNo} + ':'">文書番号:</th>
+                                <td id="detailDocNo">-</td>
+                            </tr>
+                            <tr>
+                                <th class="text-muted" th:text="#{document.detail.docTitle} + ':'">タイトル:</th>
+                                <td id="detailTitle">-</td>
+                            </tr>
+                            <tr>
+                                <th class="text-muted" th:text="#{document.detail.counterparty} + ':'">取引先:</th>
+                                <td id="detailCounterparty">-</td>
+                            </tr>
+                            <tr>
+                                <th class="text-muted" th:text="#{document.detail.transactionDate} + ':'">取引日:</th>
+                                <td id="detailTransactionDate">-</td>
+                            </tr>
+                            <tr>
+                                <th class="text-muted" th:text="#{document.detail.amount} + ':'">金額:</th>
+                                <td id="detailAmount">-</td>
+                            </tr>
+                            <tr>
+                                <th class="text-muted" th:text="#{document.detail.status} + ':'">ステータス:</th>
+                                <td><span id="detailStatus">-</span>
+                                    <span id="detailDisposal" class="ms-1"></span>
+                                    <a id="detailDisposalLink" class="small ms-1 d-none" href="#" th:if="${#authorization.expression('hasRole(''管理者'')')}" th:text="#{document.disposal.viewRequest}">廃棄申請を見る</a></td>
+                            </tr>
+                            <tr>
+                                <th class="text-muted" th:text="#{document.detail.retentionUntil} + ':'">保存期限:</th>
+                                <td id="detailRetentionUntil">-</td>
+                            </tr>
+                            <tr>
+                                <th class="text-muted" th:text="#{document.detail.legalHold} + ':'">法的Hold:</th>
+                                <td id="detailLegalHold">-</td>
+                            </tr>
+                            </tbody>
+                        </table>
+                    </div>
                 </div>
             </div>
 

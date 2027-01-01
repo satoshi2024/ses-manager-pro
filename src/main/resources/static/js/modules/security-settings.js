@@ -99,7 +99,7 @@ document.addEventListener('DOMContentLoaded', function () {
             revoke.textContent = root.dataset.sessionRevoke || '';
             revoke.addEventListener('click', async function () {
                 // 誤操作で別端末の作業中セッションを即断しないよう確認する（#428）
-                if (!window.confirm(root.dataset.confirmRevoke || '')) {
+                if (!await api.confirm(root.dataset.confirmRevoke || '', revoke.textContent.trim())) {
                     return;
                 }
                 revoke.disabled = true;
@@ -172,7 +172,7 @@ document.addEventListener('DOMContentLoaded', function () {
     }
 
     reissue.addEventListener('click', async function () {
-        if (!window.confirm(root.dataset.confirmReissue || '')) {
+        if (!await api.confirm(root.dataset.confirmReissue || '', reissue.textContent.trim())) {
             return;
         }
         message.textContent = '';
@@ -194,7 +194,7 @@ document.addEventListener('DOMContentLoaded', function () {
     });
 
     others.addEventListener('click', async function () {
-        if (window.confirm(root.dataset.confirmOthers || '')) {
+        if (await api.confirm(root.dataset.confirmOthers || '', others.textContent.trim())) {
             others.disabled = true;
             // 他にログイン中の端末が無くても押せる。無くした端末の確認コードの省略を、本人が終えられるようにするため（#1527）
             await finishRevoke(await api.call('POST', '/api/security/sessions/revoke-others', {}));

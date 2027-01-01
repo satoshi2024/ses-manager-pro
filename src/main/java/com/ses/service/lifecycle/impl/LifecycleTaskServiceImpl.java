@@ -312,6 +312,34 @@ public class LifecycleTaskServiceImpl extends ServiceImpl<LifecycleTaskMapper, L
         }
     }
 
+    @Override
+    public List<com.ses.dto.common.OptionDto> listWaiveApprovals(Long taskId, Long userId) {
+        SysUser user = requireActor(userId);
+        String tenantId = scopeService.requireTenant(user);
+        LifecycleTask task = taskMapper.selectByIdAndTenant(taskId, tenantId);
+        if (task == null) {
+            throw BusinessException.of(404, "error.lifecycle.taskNotFound", "タスクが見つかりません");
+        }
+        LifecycleCase lcCase = caseMapper.selectByIdAndTenant(task.getCaseId(), tenantId);
+        if (lcCase == null) {
+            throw BusinessException.of(404, "error.lifecycle.taskNotFound", "タスクが見つかりません");
+        }
+        Engineer engineer = findEngineerInTenant(lcCase, tenantId);
+        scopeService.assertCanEditTask(user, task, lcCase, engineer);
+        // waiveTask が受け付ける条件（種別・対象タスク・承認済み）と同源にする。
+        return approvalRequestMapper.selectList(new LambdaQueryWrapper<com.ses.entity.ApprovalRequest>()
+                        .eq(com.ses.entity.ApprovalRequest::getTenantId, tenantId)
+                        .eq(com.ses.entity.ApprovalRequest::getRequestType, "LIFECYCLE_EXCEPTION")
+                        .eq(com.ses.entity.ApprovalRequest::getTargetId, taskId)
+                        .in(com.ses.entity.ApprovalRequest::getStatus, List.of("approved", "APPROVED"))
+                        .orderByDesc(com.ses.entity.ApprovalRequest::getId))
+                .stream()
+                .map(r -> new com.ses.dto.common.OptionDto(r.getId(),
+                        r.getRequestNo() != null && !r.getRequestNo().isBlank()
+                                ? r.getRequestNo() : "#" + r.getId()))
+                .toList();
+    }
+
     /**
      * タスクの担当者を変更する。NF01 W3-16b（細粒度epoch計画 §3.4「reassignTask」・§4.2）: 3 S{新担当（要求で既知）} →
      * 4 X{案件} → 5 X{タスク} の順にlockし、担当者が変わった時だけタスク世代を1つ進める（旧担当の提出を確認できなくする）。

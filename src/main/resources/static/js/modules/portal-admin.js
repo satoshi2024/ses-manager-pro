@@ -202,10 +202,24 @@
         return $('#portalAdminCanLinkEngineer').length > 0;
     }
 
+    /** 要員は番号の手入力ではなく氏名で選ばせる（#1746）。候補は要員一覧と同じ可視範囲。 */
+    function loadEngineerLinkOptions() {
+        const select = $('#engineerLinkEngineerId');
+        if (select.find('option').length > 1) return;
+        SES.api.get('/api/autocomplete/engineer-options').then(function (options) {
+            (options || []).forEach(function (option) {
+                select.append($('<option>').val(option.id).text(option.name || ''));
+            });
+        }).catch(function (error) {
+            reportError(error, t('common.msg.fetchFail'));
+        });
+    }
+
     function openEngineerLinks(portalUserId, email) {
         $('#engineerLinkPortalUserId').val(portalUserId);
         $('#engineerLinkPortalUserLabel').text('#' + portalUserId + ' ' + (email || ''));
         $('#engineerLinkEngineerId').val('');
+        loadEngineerLinkOptions();
         loadEngineerLinks(portalUserId);
         bootstrap.Modal.getOrCreateInstance(document.getElementById('engineerLinkModal')).show();
     }
@@ -395,13 +409,24 @@
             $('#sessionTableBody').html(rows || '<tr><td colspan="6" class="text-center text-muted">'
                 + t('portalAdmin.empty') + '</td></tr>');
             $('[data-session-revoke]').on('click', function () {
-                SES.api.post('/api/portal-admin/users/' + userId + '/sessions/revoke',
-                    { sessionId: $(this).data('session-revoke') }).then(function () {
-                    Toast.success(t('common.msg.saved'));
-                    loadSessions();
-                }).catch(function (error) {
-                    reportError(error, t('common.msg.saveFail'));
-                });
+                const sessionId = $(this).data('session-revoke');
+                const userLabel = $('#sessionUserId option:selected').text().trim() || ('#' + userId);
+                SES.util.confirm(
+                    SES.i18n.t('portalAdmin.sessions.revokeConfirm', [userLabel, sessionId],
+                        '「' + userLabel + '」のセッション（#' + sessionId
+                            + '）を失効させますか？その端末はすぐにログアウトされます。'),
+                    function () {
+                        SES.api.post('/api/portal-admin/users/' + userId + '/sessions/revoke',
+                            { sessionId: sessionId }).then(function () {
+                            Toast.success(t('common.msg.saved'));
+                            loadSessions();
+                        }).catch(function (error) {
+                            reportError(error, t('common.msg.saveFail'));
+                        });
+                    },
+                    { title: t('portalAdmin.sessions.revokeTitle'),
+                      confirmButtonText: t('portalAdmin.sessions.revoke'),
+                      confirmButtonColor: '#dc3545' });
             });
         }).catch(function (error) {
             reportError(error, t('common.msg.fetchFail'));

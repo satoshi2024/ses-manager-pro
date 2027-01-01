@@ -200,6 +200,14 @@ public class LifecycleApiController {
     }
 
     /**
+     * タスク免除に使える承認済み例外申請の選択肢（#1746。申請番号で選ばせる）。
+     */
+    @GetMapping("/tasks/{id}/waive-approvals")
+    public ApiResult<List<com.ses.dto.common.OptionDto>> listWaiveApprovals(@PathVariable("id") Long id) {
+        return ApiResult.success(taskService.listWaiveApprovals(id, getCurrentUserId()));
+    }
+
+    /**
      * タスク免除の例外申請作成（#350。免除モーダルから対象タスクを指定して申請する）。
      * 承認されると adapter が免除を適用する。理由・リスク所有者・是正完了期限は adapter が必須検証する。
      */

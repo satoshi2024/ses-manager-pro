@@ -26,16 +26,18 @@
                     <h5 class="mb-0 text-light"><i class="bi bi-info-circle me-2"></i><th:block th:text="#{common.basicInfo}">基本情報</th:block></h5>
                 </div>
                 <div class="card-body text-light">
-                    <table class="table table-borderless table-dark table-sm mb-0">
-                        <tbody>
-                            <tr><th style="width: 120px;" class="text-muted" th:text="#{customer.companyName}">会社名</th><td id="info-companyName">-</td></tr>
-                            <tr><th class="text-muted" th:text="#{customer.address}">住所</th><td id="info-address">-</td></tr>
-                            <tr><th class="text-muted" th:text="#{customer.commercialFlow}">商流</th><td id="info-commercialFlow">-</td></tr>
-                            <tr><th class="text-muted" th:text="#{customer.trustLevel}">信頼度</th><td id="info-trustLevel">-</td></tr>
-                            <tr><th class="text-muted" th:text="#{customer.contactPerson}">担当者</th><td id="info-contactPerson">-</td></tr>
-                            <tr><th class="text-muted" th:text="#{customer.contactPhone}">電話番号</th><td id="info-contactPhone">-</td></tr>
-                        </tbody>
-                    </table>
+                    <div class="table-responsive">
+                        <table class="table table-borderless table-dark table-sm mb-0">
+                            <tbody>
+                                <tr><th style="width: 120px;" class="text-muted" th:text="#{customer.companyName}">会社名</th><td id="info-companyName">-</td></tr>
+                                <tr><th class="text-muted" th:text="#{customer.address}">住所</th><td id="info-address">-</td></tr>
+                                <tr><th class="text-muted" th:text="#{customer.commercialFlow}">商流</th><td id="info-commercialFlow">-</td></tr>
+                                <tr><th class="text-muted" th:text="#{customer.trustLevel}">信頼度</th><td id="info-trustLevel">-</td></tr>
+                                <tr><th class="text-muted" th:text="#{customer.contactPerson}">担当者</th><td id="info-contactPerson">-</td></tr>
+                                <tr><th class="text-muted" th:text="#{customer.contactPhone}">電話番号</th><td id="info-contactPhone">-</td></tr>
+                            </tbody>
+                        </table>
+                    </div>
                 </div>
             </div>
         </div>

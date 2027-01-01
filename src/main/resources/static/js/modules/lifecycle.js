@@ -851,7 +851,21 @@ SES.lifecycle = {
         document.getElementById('waiveReason').value = '';
         document.getElementById('waiveRiskOwner').value = '';
         document.getElementById('waiveRemedyDeadline').value = '';
-        document.getElementById('waiveApprovalId').value = '';
+        const approvalSelect = document.getElementById('waiveApprovalId');
+        approvalSelect.value = '';
+        // 承認済みの例外申請は申請番号で選ばせる（#1746。数値IDの手入力をやめる）。
+        // 先頭の案内optionだけを残して、このタスク宛ての承認済み申請を並べる。
+        while (approvalSelect.options.length > 1) approvalSelect.remove(1);
+        SES.api.get('/api/lifecycle/tasks/' + encodeURIComponent(taskId) + '/waive-approvals')
+            .then(function(options) {
+                (options || []).forEach(function(option) {
+                    const el = document.createElement('option');
+                    el.value = option.id;
+                    el.textContent = option.name || '';
+                    approvalSelect.appendChild(el);
+                });
+            })
+            .catch(function(e) { console.error(e); });
         new bootstrap.Modal(document.getElementById('waiveTaskModal')).show();
     },
 

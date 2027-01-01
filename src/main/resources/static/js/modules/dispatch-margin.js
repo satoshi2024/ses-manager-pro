@@ -330,7 +330,7 @@ const DispatchMargin = (function () {
             $('#dm-agreement-valid-to').val(summary.suggestedAgreementValidTo || '');
         }
         const taxLabel = t(summary.feeTaxIncluded ? 'dispatchMargin.summary.taxIncluded' : 'dispatchMargin.summary.taxExcluded');
-        let html = '<table class="table table-sm mb-2"><tbody>'
+        let html = '<div class="table-responsive"><table class="table table-sm mb-2"><tbody>'
             + row(t('dispatchMargin.summary.period'), esc(summary.periodStartMonth + ' 〜 ' + summary.periodEndMonth))
             + row(t('dispatchMargin.summary.workerCount'),
                 esc(summary.workerCount) + ' (' + esc(t('dispatchMargin.summary.asOf').replace('{0}', summary.workerCountAsOf)) + ')')
@@ -342,7 +342,7 @@ const DispatchMargin = (function () {
             + row(t('dispatchMargin.summary.marginRate'),
                 summary.noResult ? esc(t('dispatchMargin.summary.noResult'))
                     : (summary.marginRate == null ? '-' : esc(summary.marginRate) + '%'))
-            + '</tbody></table>';
+            + '</tbody></table></div>';
         if (summary.smallPopulationWarning) {
             html += '<div class="alert alert-warning small">' + esc(t('dispatchMargin.summary.smallWarning')) + '</div>';
         }

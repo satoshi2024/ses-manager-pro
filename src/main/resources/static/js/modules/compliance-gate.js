@@ -6,6 +6,37 @@ $(document).ready(function () {
 
 let gateCapabilities = {};
 
+// 確認ダイアログに対象名を出すための表示名控え（#1743）。一覧・選択欄の読込時に埋める。
+const gateMappingLabels = {};
+const gateReviewerTypeLabels = {};
+
+function gateRememberMappingLabels(rows) {
+    (rows || []).forEach(function (r) {
+        gateMappingLabels[r.id] = (r.mappingCode || '') + ' / ' + (r.mappingVersion || '');
+    });
+}
+
+function gateMappingLabelFor(id) {
+    const label = gateMappingLabels[id];
+    if (label) return label;
+    const $option = $('#policyMappingSelect option[value="' + id + '"], #activeMappingId option[value="' + id + '"]').first();
+    return $option.length ? $option.text() : ('#' + id);
+}
+
+// 状態遷移は誤クリックの影響が大きいため、実行前に必ず確認する（#1743）
+function gateConfirm(title, text, confirmText, onConfirm) {
+    Swal.fire({
+        title: title,
+        text: text,
+        icon: 'warning',
+        showCancelButton: true,
+        confirmButtonText: confirmText,
+        cancelButtonText: SES.i18n.t('common.cancel', 'キャンセル')
+    }).then(function (result) {
+        if (result.isConfirmed) onConfirm();
+    });
+}
+
 // 業務エラー（400/403/409等）は応答の message に理由が入る。応答が無い時だけ通信エラーと出す。
 function gateErrorMessage(xhr) {
     const message = xhr && xhr.responseJSON && xhr.responseJSON.message;
@@ -179,6 +210,7 @@ function loadMappings() {
 }
 
 function renderMappings(rows) {
+    gateRememberMappingLabels(rows);
     const $body = $('#mappingTableBody');
     if (!rows.length) {
         $body.html(`<tr><td colspan="6" class="text-center text-muted py-4">${SES.i18n.t('compliance.gate.noData')}</td></tr>`);
@@ -272,6 +304,15 @@ function saveMapping() {
 }
 
 function transitionMapping(id, toStatus) {
+    gateConfirm(
+        SES.i18n.t('compliance.gate.confirm.freeze.title', '凍結しますか？'),
+        SES.i18n.t('compliance.gate.confirm.freeze.text', [gateMappingLabelFor(id)],
+            '「' + gateMappingLabelFor(id) + '」を凍結しますか？凍結後は編集できません。変更する場合は新しいバージョンを登録してください。'),
+        SES.i18n.t('compliance.gate.mapping.freeze', '凍結'),
+        function () { transitionMappingConfirmed(id, toStatus); });
+}
+
+function transitionMappingConfirmed(id, toStatus) {
     $.ajax({
         url: `/api/compliance-gate/mappings/${id}/transition?toStatus=${toStatus}`,
         method: 'PUT',
@@ -289,6 +330,15 @@ function transitionMapping(id, toStatus) {
 }
 
 function promoteMapping(id) {
+    gateConfirm(
+        SES.i18n.t('compliance.gate.confirm.promote.title', '昇格しますか？'),
+        SES.i18n.t('compliance.gate.confirm.promote.text', [gateMappingLabelFor(id)],
+            '「' + gateMappingLabelFor(id) + '」を有効版へ昇格しますか？今の有効なバージョンと入れ替わります。'),
+        SES.i18n.t('compliance.gate.mapping.promote', '昇格'),
+        function () { promoteMappingConfirmed(id); });
+}
+
+function promoteMappingConfirmed(id) {
     $.ajax({
         url: `/api/compliance-gate/mappings/${id}/promote`,
         method: 'PUT',
@@ -306,6 +356,15 @@ function promoteMapping(id) {
 }
 
 function cancelReservation(id) {
+    gateConfirm(
+        SES.i18n.t('compliance.gate.confirm.cancelReservation.title', '予約を取り消しますか？'),
+        SES.i18n.t('compliance.gate.confirm.cancelReservation.text', [gateMappingLabelFor(id)],
+            '「' + gateMappingLabelFor(id) + '」の次版予約を取り消しますか？'),
+        SES.i18n.t('compliance.gate.mapping.cancelReservation', '予約を取り消す'),
+        function () { cancelReservationConfirmed(id); });
+}
+
+function cancelReservationConfirmed(id) {
     $.ajax({
         url: `/api/compliance-gate/mappings/${id}/cancel-reservation`,
         method: 'PUT',
@@ -337,6 +396,9 @@ function loadReviewerTypes() {
 }
 
 function renderReviewerTypes(rows) {
+    (rows || []).forEach(function (t) {
+        gateReviewerTypeLabels[t.id] = (t.typeCode || '') + ' / ' + (t.displayName || '');
+    });
     const $body = $('#reviewerTypeTableBody');
     if (!rows.length) {
         $body.html(`<tr><td colspan="6" class="text-center text-muted py-4">${SES.i18n.t('compliance.gate.noData')}</td></tr>`);
@@ -377,6 +439,19 @@ function saveReviewerType() {
 }
 
 function toggleReviewerType(id, enabled) {
+    const label = gateReviewerTypeLabels[id] || ('#' + id);
+    const action = enabled ? 'enable' : 'disable';
+    gateConfirm(
+        SES.i18n.t('compliance.gate.confirm.reviewerType.' + action + '.title',
+            enabled ? '有効化しますか？' : '無効化しますか？'),
+        SES.i18n.t('compliance.gate.confirm.reviewerType.' + action + '.text', [label],
+            enabled ? '「' + label + '」を有効化しますか？'
+                : '「' + label + '」を無効化しますか？無効化すると、審査要件グループへの追加や外部確認の提出に使えなくなります。'),
+        SES.i18n.t('compliance.gate.common.' + action, enabled ? '有効化' : '無効化'),
+        function () { toggleReviewerTypeConfirmed(id, enabled); });
+}
+
+function toggleReviewerTypeConfirmed(id, enabled) {
     $.ajax({
         url: `/api/compliance-gate/reviewer-types/${id}/enabled?enabled=${enabled}`,
         method: 'PUT',
@@ -401,6 +476,7 @@ function loadPolicyTab() {
         success: function (res) {
             if (res.code === 200) {
                 const rows = res.data || [];
+                gateRememberMappingLabels(rows);
                 const $select = $('#policyMappingSelect');
                 const prev = $select.val();
                 $select.empty();
@@ -576,8 +652,41 @@ function freezeMapping(mappingId) {
 
 function gateSelectHtml(id, labelKey, labelFallback, width) {
     const label = SES.escapeHtml(SES.i18n.t(labelKey, labelFallback));
+    // 親選択待ちの間は通信していないため「読み込み中...」ではなくプレースホルダーを出す（#1743）。
+    // 実際に読み込む間だけ gateMarkSelectLoading が一時的に「読み込み中...」へ替える。
     return `<select id="${id}" class="form-select form-select-sm bg-dark text-light" style="max-width:${width || 260}px"`
-        + ` aria-label="${label}" title="${label}"><option value="">${SES.escapeHtml(SES.i18n.t('js.common.loading', '読み込み中...'))}</option></select>`;
+        + ` aria-label="${label}" title="${label}"><option value="">${label}</option></select>`;
+}
+
+// 読込中だけ先頭を「読み込み中...」にして操作を止める。選択中の値は控えておき、
+// gateFillSelect（成功）・gateClearSelectLoading（失敗）で戻す。
+function gateMarkSelectLoading($select) {
+    if (!$select || !$select.length || $select.attr('aria-busy') === 'true') return;
+    let $first = $select.find('option[value=""]').first();
+    if (!$first.length) {
+        $first = $('<option>').val('');
+        $select.prepend($first);
+    }
+    $select.data('gatePrevValue', $select.val() || '');
+    $select.data('gatePlaceholder', $first.text());
+    $first.text(SES.i18n.t('js.common.loading', '読み込み中...'));
+    $select.val('');
+    $select.prop('disabled', true).attr('aria-busy', 'true');
+}
+
+// 読込失敗時にプレースホルダーと選択中の値を戻して操作できるようにする
+function gateClearSelectLoading($select) {
+    if (!$select || !$select.length) return;
+    const placeholder = $select.data('gatePlaceholder');
+    if (placeholder !== undefined) {
+        $select.find('option[value=""]').first().text(placeholder);
+    }
+    const prev = $select.data('gatePrevValue');
+    if (prev && $select.find('option').filter(function () { return this.value === String(prev); }).length) {
+        $select.val(String(prev));
+    }
+    $select.removeData('gatePrevValue').removeData('gatePlaceholder');
+    $select.prop('disabled', false).removeAttr('aria-busy');
 }
 
 function gateInputHtml(id, placeholderKey, placeholderFallback, width, maxLength) {
@@ -588,7 +697,9 @@ function gateInputHtml(id, placeholderKey, placeholderFallback, width, maxLength
 
 // 先頭に「〜を選択」の空選択肢を置き、items を label で並べる。再読込時は選択中の値を保つ。
 function gateFillSelect($select, items, toOption, placeholderKey, placeholderFallback) {
-    const prev = $select.val();
+    const prev = $select.val() || $select.data('gatePrevValue') || '';
+    $select.removeData('gatePrevValue').removeData('gatePlaceholder');
+    $select.prop('disabled', false).removeAttr('aria-busy');
     $select.empty().append($('<option>').val('').text(SES.i18n.t(placeholderKey, placeholderFallback)));
     (items || []).forEach(function (item) {
         const o = toOption(item);
@@ -599,7 +710,9 @@ function gateFillSelect($select, items, toOption, placeholderKey, placeholderFal
     }
 }
 
-function gateGet(url, onRows) {
+// $loadingSelect を渡すと、失敗時にその選択欄の「読み込み中...」を戻す。
+// 成功時は onRows 側の gateFillSelect が戻す（連続読込の間は表示を保つ）。
+function gateGet(url, onRows, $loadingSelect) {
     $.ajax({
         url: url,
         method: 'GET',
@@ -607,10 +720,14 @@ function gateGet(url, onRows) {
             if (res.code === 200) {
                 onRows(res.data || []);
             } else {
+                gateClearSelectLoading($loadingSelect);
                 Toast.error(res.message || SES.i18n.t('js.common.error_fetch'));
             }
         },
-        error: gateAjaxError
+        error: function (xhr) {
+            gateClearSelectLoading($loadingSelect);
+            gateAjaxError(xhr);
+        }
     });
 }
 
@@ -638,26 +755,30 @@ function gateMappingLabel(r) {
 }
 
 function gateLoadMappingOptions($select, onLoaded) {
+    gateMarkSelectLoading($select);
     gateGet('/api/compliance-gate/mappings', function (rows) {
+        gateRememberMappingLabels(rows);
         gateFillSelect($select, rows, function (r) { return { value: r.id, label: gateMappingLabel(r) }; },
             'compliance.gate.select.mapping', 'マッピングを選択');
         if (onLoaded) onLoaded(rows);
-    });
+    }, $select);
 }
 
 function gateLoadWorkplaceOptions($select) {
+    gateMarkSelectLoading($select);
     gateGet('/api/compliance-gate/workplaces', function (rows) {
         gateFillSelect($select, rows, function (w) {
             const extra = [w.customerName, w.organizationUnit].filter(function (v) { return v; }).join(' / ');
             return { value: w.id, label: (w.name || ('#' + w.id)) + (extra ? '（' + extra + '）' : '') };
         }, 'compliance.gate.select.workplace', '就業場所を選択');
-    });
+    }, $select);
 }
 
 const GATE_RESPONSIBLE_ROLE_KEYS = { '管理者': 'user.role.admin' };
 
 // この画面を開いて内部承認まで進めるのは管理者だけなので、担当者の候補も有効な管理者に絞る
 function gateLoadResponsibleUserOptions($select) {
+    gateMarkSelectLoading($select);
     $.ajax({
         url: '/api/users',
         method: 'GET',
@@ -670,16 +791,20 @@ function gateLoadResponsibleUserOptions($select) {
                 return { value: u.id, label: (u.realName || u.username) + '（' + u.username + '・' + role + '）' };
             }, 'compliance.gate.select.user', '担当者を選択');
         },
-        error: gateAjaxError
+        error: function (xhr) {
+            gateClearSelectLoading($select);
+            gateAjaxError(xhr);
+        }
     });
 }
 
 function gateLoadReviewerTypeOptions($select) {
+    gateMarkSelectLoading($select);
     gateGet('/api/compliance-gate/reviewer-types', function (rows) {
         gateFillSelect($select, rows.filter(function (t) { return t.enabled; }), function (t) {
             return { value: t.id, label: (t.typeCode || '') + ' / ' + (t.displayName || '') };
         }, 'compliance.gate.select.reviewerType', '確認者種別を選択');
-    });
+    }, $select);
 }
 
 // 根拠文書は「検索語 → 文書・版の選択」で指定し、値は documentId:versionId で持つ
@@ -695,6 +820,8 @@ function gateBindEvidencePicker(prefix) {
 
 function gateLoadEvidenceOptions(prefix) {
     const q = ($('#' + prefix + 'EvQuery').val() || '').trim();
+    const $select = $('#' + prefix + 'Evidence');
+    gateMarkSelectLoading($select);
     gateGet('/api/compliance-gate/evidence-picker' + (q ? '?query=' + encodeURIComponent(q) : ''), function (rows) {
         gateFillSelect($('#' + prefix + 'Evidence'), rows, function (d) {
             const name = d.documentTitle || d.originalName || ('#' + d.documentId);
@@ -703,7 +830,7 @@ function gateLoadEvidenceOptions(prefix) {
                 d.sha256 ? 'SHA-256 ' + String(d.sha256).slice(0, 8) : null].filter(function (v) { return v; }).join('・');
             return { value: d.documentId + ':' + d.versionId, label: name + (meta ? '（' + meta + '）' : '') };
         }, 'compliance.gate.select.evidence', '根拠文書・版を選択');
-    });
+    }, $select);
 }
 
 function gateEvidenceValue(prefix) {
@@ -913,11 +1040,12 @@ function gateLoadGroupOptions($select, mappingId) {
         gateFillSelect($select, [], null, 'compliance.gate.select.group', '審査要件グループを選択');
         return;
     }
+    gateMarkSelectLoading($select);
     gateGet(`/api/compliance-gate/mappings/${encodeURIComponent(mappingId)}/requirement-groups`, function (rows) {
         gateFillSelect($select, rows, function (g) {
             return { value: g.id, label: (g.requirementGroupCode || '') + ' - ' + (g.displayName || '') };
         }, 'compliance.gate.select.group', '審査要件グループを選択');
-    });
+    }, $select);
 }
 
 function submitExternalReview() {
@@ -993,8 +1121,9 @@ function loadVerificationTab() {
 
 // selectId を渡すと、読み込み後にその対象者を選んだ状態にする（登録直後）
 function gateLoadSubjectOptions(selectId) {
+    const $select = $('#verSubjectId');
+    gateMarkSelectLoading($select);
     gateGet('/api/compliance-gate/subjects', function (rows) {
-        const $select = $('#verSubjectId');
         gateFillSelect($select, rows, function (sub) {
             const extra = [sub.subjectCode, sub.organizationName].filter(function (v) { return v; }).join('・');
             return { value: sub.id, label: (sub.displayName || ('#' + sub.id)) + (extra ? '（' + extra + '）' : '') };
@@ -1002,7 +1131,7 @@ function gateLoadSubjectOptions(selectId) {
         if (selectId) {
             $select.val(String(selectId));
         }
-    });
+    }, $select);
 }
 
 function openSubjectModal() {
@@ -1046,12 +1175,13 @@ function bindVerificationPickers() {
             gateFillSelect($('#verSubmittedId'), [], null, 'compliance.gate.select.submittedReview', '提出済みの外部確認を選択');
             return;
         }
+        gateMarkSelectLoading($('#verSubmittedId'));
         gateGet(`/api/compliance-gate/mappings/${encodeURIComponent(mappingId)}/external-reviews`, function (rows) {
             gateVerificationReviews = rows;
             gateFillSelect($('#verSubmittedId'), rows, function (r) {
                 return { value: r.id, label: gateSubmittedReviewLabel(r) };
             }, 'compliance.gate.select.submittedReview', '提出済みの外部確認を選択');
-        });
+        }, $('#verSubmittedId'));
     });
     // 提出レビューを選んだら、その確認者種別を初期値にする
     $('#verSubmittedId').on('change', function () {
@@ -1210,6 +1340,7 @@ function loadAdoptionReviews() {
         return;
     }
     const url = `/api/compliance-gate/mappings/${encodeURIComponent(mappingId)}`;
+    gateMarkSelectLoading($('#adoptReviewId'));
     gateGet(url + '/requirement-groups', function (groups) {
         if ($('#adoptMappingId').val() !== mappingId) {
             return;
@@ -1223,8 +1354,8 @@ function loadAdoptionReviews() {
             gateFillSelect($('#adoptReviewId'), gateAdoptionReviews, function (r) {
                 return { value: r.id, label: gateSubmittedReviewLabel(r) };
             }, 'compliance.gate.select.submittedReview', '提出済みの外部確認を選択');
-        });
-    });
+        }, $('#adoptReviewId'));
+    }, $('#adoptReviewId'));
 }
 
 function loadAdoptionDetail() {
@@ -1336,9 +1467,12 @@ function gateLoadApprovalEventOptions(mappingId, remembered) {
         $select.val(String(current));
     }
     if (!mappingId) {
+        // 親（マッピング）未選択の間は通信せず、プレースホルダーのままにする（#1743）
+        gateFillSelect($select, [], null, 'compliance.gate.select.approvalEvent', '承認イベントを選択');
         return;
     }
-    // 読込失敗時は gateGet が toast のみで選択欄を触らないため、現在値は消えない。
+    gateMarkSelectLoading($select);
+    // 読込失敗時は gateGet がプレースホルダーと現在値を戻すため、現在値は消えない。
     gateGet(`/api/compliance-gate/mappings/${mappingId}/approval-events`, function (rows) {
         if (String($('#activeMappingId').val() || '') !== String(mappingId)) {
             return;
@@ -1348,10 +1482,14 @@ function gateLoadApprovalEventOptions(mappingId, remembered) {
             const who = e.actorDisplayName || '';
             return { value: e.id, label: '#' + e.id + (when ? ' ' + when : '') + (who ? ' ' + who : '') };
         }, 'compliance.gate.select.approvalEvent', '承認イベントを選択');
-        if (current && $select.find('option').filter(function () { return this.value === String(current); }).length) {
+        if (current) {
+            // 候補に無い現在値・直前の承認も選択肢として残す（#517）
+            if (!$select.find('option').filter(function () { return this.value === String(current); }).length) {
+                $select.append($('<option>').val(String(current)).text('#' + current));
+            }
             $select.val(String(current));
         }
-    });
+    }, $select);
 }
 
 // ===== ACTIVE（P0-1） =====
@@ -1391,6 +1529,15 @@ function activateMapping() {
         Toast.warning(SES.i18n.t('compliance.gate.select.required', '必須項目を選択・入力してください'));
         return;
     }
+    gateConfirm(
+        SES.i18n.t('compliance.gate.confirm.activate.title', '有効化しますか？'),
+        SES.i18n.t('compliance.gate.confirm.activate.text', [gateMappingLabelFor(mappingId)],
+            '「' + gateMappingLabelFor(mappingId) + '」を有効化しますか？有効な版が既にある場合は、次のバージョンとして予約されます。'),
+        SES.i18n.t('compliance.gate.active.activate', '有効化'),
+        function () { activateMappingConfirmed(mappingId, approvalId); });
+}
+
+function activateMappingConfirmed(mappingId, approvalId) {
     $.ajax({
         url: `/api/compliance-gate/mappings/${mappingId}/transition?toStatus=ACTIVE&approvalEventId=${approvalId}`,
         method: 'PUT',

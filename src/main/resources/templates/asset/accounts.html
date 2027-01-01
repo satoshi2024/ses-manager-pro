@@ -161,8 +161,8 @@
                         <div class="mb-3">
                             <label class="form-label small text-muted" for="inputAssigneeType"><span th:text="#{asset.accounts.modal.assigneeType}">紐付け区分</span> <span class="text-danger">*</span></label>
                             <select class="form-select form-select-sm bg-dark text-white border-secondary" id="inputAssigneeType" required>
-                                <option value="ENGINEER" th:text="#{asset.assign.engineerOption}">要員 (Engineer)</option>
-                                <option value="USER" th:text="#{asset.assign.userOption}">社内ユーザー (SysUser)</option>
+                                <option value="ENGINEER" th:text="#{asset.assign.engineerOption}">要員</option>
+                                <option value="USER" th:text="#{asset.assign.userOption}">社内ユーザー</option>
                             </select>
                         </div>
                         <div class="mb-3">
@@ -247,15 +247,21 @@
                         </div>
                         <div class="mb-3">
                             <label class="form-label small text-muted" th:text="#{asset.accounts.systemType}" for="inputSystemType">システム種別</label>
-                            <input type="text" class="form-control form-control-sm bg-dark text-white border-secondary"
-                                   id="inputSystemType" maxlength="32" th:placeholder="#{asset.accounts.modal.systemTypePlaceholder}" placeholder="例: IDP, SAAS_MAIL">
+                            <select class="form-select form-select-sm bg-dark text-white border-secondary" id="inputSystemType">
+                                <option value="" th:text="#{common.notSet}">未設定</option>
+                                <option value="IDP" th:text="#{asset.systemType.IDP}">ID管理（IdP）</option>
+                                <option value="SAAS_MAIL" th:text="#{asset.systemType.SAAS_MAIL}">メール系SaaS</option>
+                                <option value="SAAS_COLLAB" th:text="#{asset.systemType.SAAS_COLLAB}">コラボレーションSaaS</option>
+                                <option value="CLOUD_INFRA" th:text="#{asset.systemType.CLOUD_INFRA}">クラウドインフラ</option>
+                                <option value="MDM" th:text="#{asset.systemType.MDM}">端末管理（MDM）</option>
+                            </select>
                         </div>
                         <div class="mb-3">
                             <label class="form-label small text-muted" th:text="#{asset.accounts.authType}" for="inputAuthType">認可方式</label>
                             <select class="form-select form-select-sm bg-dark text-white border-secondary" id="inputAuthType">
-                                <option value="SAML_OIDC">SAML_OIDC</option>
-                                <option value="OAUTH2">OAUTH2</option>
-                                <option value="DIRECT_PROVISION">DIRECT_PROVISION</option>
+                                <option value="SAML_OIDC" th:text="#{asset.authType.SAML_OIDC}">SAML / OIDC連携（シングルサインオン）</option>
+                                <option value="OAUTH2" th:text="#{asset.authType.OAUTH2}">OAuth 2.0連携</option>
+                                <option value="DIRECT_PROVISION" th:text="#{asset.authType.DIRECT_PROVISION}">直接発行（個別プロビジョニング）</option>
                             </select>
                         </div>
                     </div>
@@ -283,8 +289,8 @@
                             <div class="col-md-4">
                                 <label class="form-label small text-muted" for="seatAssigneeType"><span th:text="#{asset.accounts.modal.assigneeType}">紐付け区分</span> <span class="text-danger">*</span></label>
                                 <select class="form-select form-select-sm bg-dark text-white border-secondary" id="seatAssigneeType" required>
-                                    <option value="ENGINEER" th:text="#{asset.assign.engineerOption}">要員 (Engineer)</option>
-                                    <option value="USER" th:text="#{asset.assign.userOption}">社内ユーザー (SysUser)</option>
+                                    <option value="ENGINEER" th:text="#{asset.assign.engineerOption}">要員</option>
+                                    <option value="USER" th:text="#{asset.assign.userOption}">社内ユーザー</option>
                                 </select>
                             </div>
                             <div class="col-md-5">

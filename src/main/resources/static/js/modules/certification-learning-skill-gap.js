@@ -371,5 +371,20 @@
         }
     }
 
-    document.addEventListener('DOMContentLoaded', function () { loadCertificationLearningGap(1); loadCatalogs(); openFocusedCertification(); });
+    /** 案件は番号の手入力ではなく案件名で選ばせる（#1746）。候補は案件一覧と同じ可視範囲。 */
+    async function loadProjectOptions() {
+        const select = document.getElementById('cert-gap-project');
+        if (!select) return;
+        try {
+            const options = await SES.api.get('/api/autocomplete/project-options');
+            (options || []).forEach(function (option) {
+                const el = document.createElement('option');
+                el.value = option.id;
+                el.textContent = option.name || '';
+                select.appendChild(el);
+            });
+        } catch (e) { showCertificationError(e, t('certGap.loadFailed')); }
+    }
+
+    document.addEventListener('DOMContentLoaded', function () { loadProjectOptions(); loadCertificationLearningGap(1); loadCatalogs(); openFocusedCertification(); });
 }());

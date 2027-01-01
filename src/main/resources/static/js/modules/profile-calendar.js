@@ -85,11 +85,18 @@ document.addEventListener('DOMContentLoaded', () => {
         }).catch(report).finally(() => { btn.disabled = false; });
     });
     document.getElementById('btn-disable-subscription').addEventListener('click', () => {
-        SES.api.delete('/api/profile/calendar-connections/subscription').then(() => {
-            document.getElementById('subscription-url').classList.add('d-none');
-            showSubscriptionState(false);
-            Toast.success(t('common.msg.saved'));
-        }).catch(report);
+        SES.util.confirm(
+            SES.i18n.t('calendar.subscriptionDisableConfirm',
+                '購読URLを停止しますか？停止すると、今のURLではカレンダーを取得できなくなります。'),
+            () => {
+                SES.api.delete('/api/profile/calendar-connections/subscription').then(() => {
+                    document.getElementById('subscription-url').classList.add('d-none');
+                    showSubscriptionState(false);
+                    Toast.success(t('common.msg.saved'));
+                }).catch(report);
+            },
+            { confirmButtonText: SES.i18n.t('calendar.subscriptionDisable', '停止する'),
+              confirmButtonColor: '#dc3545' });
     });
     function loadConnections() {
         SES.api.get('/api/profile/calendar-connections').then(rows => {
@@ -107,9 +114,16 @@ document.addEventListener('DOMContentLoaded', () => {
                     </div>
                 </div>`).join('');
             document.querySelectorAll('[data-disconnect]').forEach(btn =>
-                btn.addEventListener('click', () =>
-                    SES.api.delete('/api/profile/calendar-connections/' + btn.dataset.disconnect)
-                        .then(loadConnections).catch(report)));
+                btn.addEventListener('click', () => {
+                    const providerName = PROVIDER_NAMES[btn.dataset.disconnect] || btn.dataset.disconnect;
+                    SES.util.confirm(
+                        SES.i18n.t('calendar.disconnectConfirm', [providerName],
+                            providerName + ' との接続を切りますか？切断すると、カレンダーの同期は止まります。'),
+                        () => SES.api.delete('/api/profile/calendar-connections/' + btn.dataset.disconnect)
+                            .then(loadConnections).catch(report),
+                        { confirmButtonText: SES.i18n.t('calendar.disconnect', '接続を切る'),
+                          confirmButtonColor: '#dc3545' });
+                }));
         }).catch(e => { showFailed('calendar-connections'); report(e); });
     }
     // 管理者だけに出る欄。番号・状態だけを受け取り、URL・token・メールは扱わない。

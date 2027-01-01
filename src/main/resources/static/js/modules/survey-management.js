@@ -157,13 +157,14 @@ function questionRow(q) {
     q = q || {};
     // スマホ幅ではキー・質問文を1行ずつに折り返す（#938）。幅の確保は
     // common.css の .survey-question-fields が担い、送信値（key/text/type/confidential）は不変。
+    // 可視ラベルを付ける（#1746。placeholderだけでは入力後に項目が分からなくなる）
     return `<div class="question-row border-bottom py-2">
         <div class="survey-question-fields mb-1">
-            <input type="text" class="form-control form-control-sm bg-dark border-secondary text-light q-key" value="${SES.escapeHtml(q.key || '')}" placeholder="${SES.escapeHtml(SES.i18n.t('survey.questionKey', '質問キー'))}" aria-label="${SES.escapeHtml(SES.i18n.t('survey.questionKey', '質問キー'))}">
-            <input type="text" class="form-control form-control-sm bg-dark border-secondary text-light q-text" value="${SES.escapeHtml(q.text || '')}" placeholder="${SES.escapeHtml(SES.i18n.t('survey.questionText', '質問文'))}" aria-label="${SES.escapeHtml(SES.i18n.t('survey.questionText', '質問文'))}">
-            <select class="form-select form-select-sm bg-dark border-secondary text-light q-type" aria-label="${SES.escapeHtml(SES.i18n.t('survey.questionType', '種類'))}">
+            <div class="q-field q-field-key"><label class="form-label small mb-1">${SES.escapeHtml(SES.i18n.t('survey.questionKey', '質問キー'))}<input type="text" class="form-control form-control-sm bg-dark border-secondary text-light q-key" value="${SES.escapeHtml(q.key || '')}" placeholder="${SES.escapeHtml(SES.i18n.t('survey.questionKey', '質問キー'))}"></label></div>
+            <div class="q-field q-field-text"><label class="form-label small mb-1">${SES.escapeHtml(SES.i18n.t('survey.questionText', '質問文'))}<input type="text" class="form-control form-control-sm bg-dark border-secondary text-light q-text" value="${SES.escapeHtml(q.text || '')}" placeholder="${SES.escapeHtml(SES.i18n.t('survey.questionText', '質問文'))}"></label></div>
+            <div class="q-field q-field-type"><label class="form-label small mb-1">${SES.escapeHtml(SES.i18n.t('survey.questionType', '種類'))}<select class="form-select form-select-sm bg-dark border-secondary text-light q-type">
                 ${['SCALE1_5','COMMENT','SCALE1_5_COMMENT'].map(t => `<option value="${t}" ${q.type === t ? 'selected' : ''}>${SES.escapeHtml(surveyQuestionTypeLabel(t))}</option>`).join('')}
-            </select>
+            </select></label></div>
             <label class="form-check-label q-conf-label"><input type="checkbox" class="form-check-input q-conf" ${q.confidential ? 'checked' : ''}> ${SES.escapeHtml(SES.i18n.t('survey.hrOnly', 'HR限定'))}</label>
             <button type="button" class="btn btn-sm btn-outline-danger q-remove" aria-label="${SES.escapeHtml(SES.i18n.t('common.delete', '削除'))}">-</button>
         </div></div>`;

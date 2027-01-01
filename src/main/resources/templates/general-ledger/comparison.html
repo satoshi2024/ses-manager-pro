@@ -3,14 +3,14 @@
       xmlns:layout="http://www.ultraq.net.nz/thymeleaf/layout"
       layout:decorate="~{layout/base}">
 <head>
-    <title th:text="#{gl.comparison.title}">freeeとの月次比較</title>
+    <title th:text="#{gl.comparison.title}">freeeとの比較</title>
     <link rel="stylesheet" th:href="@{/css/gl.css}">
 </head>
 <body>
 <div layout:fragment="content">
     <div class="gl-header d-flex flex-wrap justify-content-between align-items-center mb-3 gap-2">
         <div class="gl-header-title">
-            <h4 class="mb-0" th:text="#{gl.comparison.title}">freeeとの月次比較</h4>
+            <h4 class="mb-0"><i class="bi bi-arrow-left-right me-2 text-primary" aria-hidden="true"></i><th:block th:text="#{gl.comparison.title}">freeeとの比較</th:block></h4>
             <div class="text-muted small" th:text="#{gl.comparison.subtitle}">第1期はfreeeが正式な帳簿です。毎月、試算表の4つの数字を並べて差を確かめます。</div>
         </div>
         <div class="d-flex flex-wrap align-items-center gap-2">
@@ -135,13 +135,12 @@
         <div class="card-header py-2 small fw-bold" th:text="#{gl.comparison.mappingTitle}">科目対応表</div>
         <div class="card-body">
             <form id="cmpMappingForm" class="row g-2 align-items-end mb-3">
-                <div class="col-md-3">
+                <div class="col-md-5">
                     <label for="cmpMapFreeeName" class="form-label small" th:text="#{gl.comparison.freeeAccount}">freee科目</label>
-                    <input type="text" id="cmpMapFreeeName" class="form-control form-control-sm" maxlength="200">
-                </div>
-                <div class="col-md-2">
-                    <label for="cmpMapFreeeId" class="form-label small" th:text="#{gl.comparison.freeeAccountItemId}">freee勘定科目ID（任意）</label>
-                    <input type="number" id="cmpMapFreeeId" class="form-control form-control-sm">
+                    <!-- 科目名の候補から選ぶとfreee側のIDも一緒に決まる（#1746。IDの手入力をやめる）。
+                         候補に無い科目名はそのまま入力でき、その場合はIDなしで登録する（従来どおり任意）。 -->
+                    <input type="text" id="cmpMapFreeeName" class="form-control form-control-sm" maxlength="200" autocomplete="off">
+                    <input type="hidden" id="cmpMapFreeeId">
                 </div>
                 <div class="col-md-4">
                     <label for="cmpMapAccount" class="form-label small" th:text="#{gl.comparison.account}">自社科目</label>

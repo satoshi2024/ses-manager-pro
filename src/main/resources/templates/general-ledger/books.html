@@ -10,7 +10,7 @@
 <div layout:fragment="content">
     <div class="gl-header d-flex flex-wrap justify-content-between align-items-center mb-3 gap-2">
         <div class="gl-header-title">
-            <h4 class="mb-0" th:text="#{gl.books.title}">帳簿・試算表</h4>
+            <h4 class="mb-0"><i class="bi bi-journal-text me-2 text-primary" aria-hidden="true"></i><th:block th:text="#{gl.books.title}">帳簿・試算表</th:block></h4>
             <div class="text-muted small" th:text="#{gl.books.subtitle}">確定仕訳から都度集計（仕訳帳・総勘定元帳・補助簿・合計残高試算表）</div>
         </div>
         <div class="d-flex flex-wrap align-items-center gap-2">
@@ -25,30 +25,51 @@
 
     <div class="card mb-3">
         <div class="card-body">
-            <form id="searchForm" class="row g-2 align-items-end">
-                <div class="col-md-2"><label for="bkFrom" class="form-label small" th:text="#{gl.book.dateFrom}">開始日</label><input type="date" id="bkFrom" class="form-control form-control-sm"></div>
-                <div class="col-md-2"><label for="bkTo" class="form-label small" th:text="#{gl.book.dateTo}">終了日</label><input type="date" id="bkTo" class="form-control form-control-sm"></div>
-                <div class="col-md-2"><label for="bkMinAmt" class="form-label small" th:text="#{gl.book.minAmount}">金額下限</label><input type="number" id="bkMinAmt" class="form-control form-control-sm"></div>
-                <div class="col-md-2"><label for="bkMaxAmt" class="form-label small" th:text="#{gl.book.maxAmount}">金額上限</label><input type="number" id="bkMaxAmt" class="form-control form-control-sm"></div>
-                <div class="col-md-2"><label for="bkPartner" class="form-label small" th:text="#{gl.entry.partner}">取引先</label><input type="text" id="bkPartner" class="form-control form-control-sm"></div>
-                <div class="col-md-2"><label for="bkSummary" class="form-label small" th:text="#{gl.entry.summary}">摘要</label><input type="text" id="bkSummary" class="form-control form-control-sm"></div>
-                <div class="col-md-2"><label for="bkAccount" class="form-label small" th:text="#{gl.entry.account}">科目</label><select id="bkAccount" class="form-select form-select-sm"></select></div>
-                <div class="col-md-2"><label for="bkEntryNo" class="form-label small" th:text="#{gl.entry.number}">仕訳番号</label><input type="number" id="bkEntryNo" class="form-control form-control-sm"></div>
-                <div class="col-md-2"><label for="bkEnteredFrom" class="form-label small" th:text="#{gl.book.enteredFrom}">入力日（開始）</label><input type="date" id="bkEnteredFrom" class="form-control form-control-sm"></div>
-                <div class="col-md-2"><label for="bkEnteredTo" class="form-label small" th:text="#{gl.book.enteredTo}">入力日（終了）</label><input type="date" id="bkEnteredTo" class="form-control form-control-sm"></div>
-                <div class="col-md-2">
-                    <div class="form-check gl-check">
-                        <input class="form-check-input" type="checkbox" id="bkIncludeClosing" checked>
-                        <label class="form-check-label small" for="bkIncludeClosing" th:text="#{gl.book.includeClosing}">決算整理を含む</label>
+            <form id="searchForm">
+                <!-- 主条件はタブで使うものだけ出す（#1729）。残りは詳細条件へ畳む -->
+                <div class="row g-2 align-items-end">
+                    <div class="col-md-2" data-book-filter="journal ledger subledger tb"><label for="bkFrom" class="form-label small" th:text="#{gl.book.dateFrom}">取引日開始</label><input type="date" id="bkFrom" class="form-control form-control-sm"></div>
+                    <div class="col-md-2" data-book-filter="journal ledger subledger tb"><label for="bkTo" class="form-label small" th:text="#{gl.book.dateTo}">取引日終了</label><input type="date" id="bkTo" class="form-control form-control-sm"></div>
+                    <div class="col-md-2">
+                        <span class="form-label small d-block" th:text="#{gl.book.periodPreset}">期間</span>
+                        <div class="btn-group btn-group-sm" role="group" th:aria-label="#{gl.book.periodPreset}">
+                            <button type="button" class="btn btn-outline-secondary" data-preset="thisMonth" th:text="#{gl.book.preset.thisMonth}">今月</button>
+                            <button type="button" class="btn btn-outline-secondary" data-preset="lastMonth" th:text="#{gl.book.preset.lastMonth}">先月</button>
+                            <button type="button" class="btn btn-outline-secondary" data-preset="currentPeriod" th:text="#{gl.book.preset.currentPeriod}">今期</button>
+                        </div>
                     </div>
-                    <div class="form-check gl-check">
-                        <input class="form-check-input" type="checkbox" id="bkLateOnly">
-                        <label class="form-check-label small" for="bkLateOnly" th:text="#{gl.book.lateOnly}">遅入力のみ</label>
+                    <div class="col-md-2" data-book-filter="journal subledger"><label for="bkPartner" class="form-label small" th:text="#{gl.entry.partner}">取引先</label><input type="text" id="bkPartner" class="form-control form-control-sm"></div>
+                    <div class="col-md-2" data-book-filter="journal ledger"><label for="bkAccount" class="form-label small" th:text="#{gl.entry.account}">科目</label><select id="bkAccount" class="form-select form-select-sm"></select></div>
+                    <div class="col-md-2 d-flex flex-wrap gap-1">
+                        <button type="submit" class="btn btn-sm btn-primary" th:text="#{common.search}">検索</button>
+                        <button type="button" class="btn btn-sm btn-outline-secondary" id="bkReset" th:text="#{common.reset}">クリア</button>
+                        <button type="button" class="btn btn-sm btn-outline-secondary" id="bkDetailToggle" data-bs-toggle="collapse" data-bs-target="#bkDetailFilters" aria-expanded="false" aria-controls="bkDetailFilters">
+                            <span th:text="#{gl.book.detailFilters}">詳細条件</span>
+                            <span class="badge text-bg-primary d-none" id="bkDetailBadge"></span>
+                        </button>
                     </div>
                 </div>
-                <div class="col-md-2 d-flex gap-1">
-                    <button type="submit" class="btn btn-sm btn-primary" th:text="#{common.search}">検索</button>
-                    <button type="button" class="btn btn-sm btn-outline-secondary" id="bkReset" th:text="#{common.reset}">クリア</button>
+                <div class="collapse" id="bkDetailFilters">
+                    <div class="row g-2 align-items-end mt-1">
+                        <div class="col-md-2" data-book-filter="journal"><label for="bkMinAmt" class="form-label small" th:text="#{gl.book.minAmount}">金額下限</label><input type="number" id="bkMinAmt" class="form-control form-control-sm"></div>
+                        <div class="col-md-2" data-book-filter="journal"><label for="bkMaxAmt" class="form-label small" th:text="#{gl.book.maxAmount}">金額上限</label><input type="number" id="bkMaxAmt" class="form-control form-control-sm"></div>
+                        <div class="col-md-2" data-book-filter="journal"><label for="bkSummary" class="form-label small" th:text="#{gl.entry.summary}">摘要</label><input type="text" id="bkSummary" class="form-control form-control-sm"></div>
+                        <div class="col-md-2" data-book-filter="journal"><label for="bkEntryNo" class="form-label small" th:text="#{gl.entry.number}">仕訳番号</label><input type="number" id="bkEntryNo" class="form-control form-control-sm"></div>
+                        <div class="col-md-2" data-book-filter="journal"><label for="bkEnteredFrom" class="form-label small" th:text="#{gl.book.enteredFrom}">入力日開始</label><input type="date" id="bkEnteredFrom" class="form-control form-control-sm"></div>
+                        <div class="col-md-2" data-book-filter="journal"><label for="bkEnteredTo" class="form-label small" th:text="#{gl.book.enteredTo}">入力日終了</label><input type="date" id="bkEnteredTo" class="form-control form-control-sm"></div>
+                        <div class="col-md-2" data-book-filter="journal ledger tb">
+                            <div class="form-check gl-check">
+                                <input class="form-check-input" type="checkbox" id="bkIncludeClosing" checked>
+                                <label class="form-check-label small" for="bkIncludeClosing" th:text="#{gl.book.includeClosing}">決算整理を含む</label>
+                            </div>
+                        </div>
+                        <div class="col-md-2" data-book-filter="journal">
+                            <div class="form-check gl-check">
+                                <input class="form-check-input" type="checkbox" id="bkLateOnly">
+                                <label class="form-check-label small" for="bkLateOnly" th:text="#{gl.book.lateOnly}">遅入力のみ</label>
+                            </div>
+                        </div>
+                    </div>
                 </div>
             </form>
         </div>
@@ -63,10 +84,12 @@
 
     <div class="tab-content">
         <div class="tab-pane fade show active" id="tab-journal">
-            <div class="d-flex justify-content-end gap-2 mb-2">
-                <a class="btn btn-sm btn-outline-success" id="btnCsvUtf8" href="#"><i class="bi bi-download me-1"></i><span th:text="#{gl.book.csvUtf8}">CSV (UTF-8 BOM)</span></a>
-                <a class="btn btn-sm btn-outline-success" id="btnCsvSjis" href="#"><i class="bi bi-download me-1"></i><span th:text="#{gl.book.csvSjis}">CSV (Shift-JIS)</span></a>
-                <a class="btn btn-sm btn-outline-secondary" id="btnPdfJournal" href="#" target="_blank"><i class="bi bi-file-pdf me-1"></i><span th:text="#{gl.book.pdf}">印刷用PDF</span></a>
+            <div class="d-flex justify-content-end mb-2">
+                <div class="btn-group btn-group-sm" role="group">
+                    <a class="btn btn-outline-success" id="btnCsvUtf8" href="#"><i class="bi bi-download me-1"></i><span th:text="#{gl.book.csvUtf8}">CSV (UTF-8 BOM)</span></a>
+                    <a class="btn btn-outline-success" id="btnCsvSjis" href="#"><i class="bi bi-download me-1"></i><span th:text="#{gl.book.csvSjis}">CSV (Shift-JIS)</span></a>
+                    <a class="btn btn-outline-secondary" id="btnPdfJournal" href="#" target="_blank"><i class="bi bi-file-pdf me-1"></i><span th:text="#{gl.book.pdf}">印刷用PDF</span></a>
+                </div>
             </div>
             <div class="card"><div class="card-body table-responsive p-0">
                 <table class="table table-sm table-hover mb-0 gl-stack">

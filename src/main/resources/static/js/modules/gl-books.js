@@ -10,7 +10,67 @@ $(function () {
     let queryTaxCode = null;
     let initialFrom = null;
     let initialTo = null;
+    let periodsCache = {};
     const JOURNAL_PAGE_SIZE = 50;
+
+    /* タブで効く条件だけ出す（#1729）。効かない条件は値が残っていても各APIが無視するので、
+       タブを戻したときに前の条件がそのまま使えるよう値は消さない。 */
+    function applyBookFilters() {
+        $('[data-book-filter]').each(function () {
+            const books = String($(this).data('book-filter')).split(' ');
+            $(this).toggleClass('d-none', books.indexOf(currentBook) === -1);
+        });
+        updateDetailBadge();
+    }
+
+    /* 畳んだ詳細条件が効いている件数。畳んだまま忘れると「明細が無い」と誤解するため件数を出す。 */
+    function updateDetailBadge() {
+        let count = 0;
+        if (currentBook === 'journal') {
+            ['#bkMinAmt', '#bkMaxAmt', '#bkSummary', '#bkEntryNo', '#bkEnteredFrom', '#bkEnteredTo']
+                .forEach(function (sel) { if ($(sel).val()) count++; });
+            if ($('#bkLateOnly').is(':checked')) count++;
+        }
+        if (currentBook !== 'subledger' && !$('#bkIncludeClosing').is(':checked')) count++;
+        $('#bkDetailBadge').text(count).toggleClass('d-none', count === 0);
+    }
+
+    function formatDate(d) {
+        return d.getFullYear() + '-' + String(d.getMonth() + 1).padStart(2, '0')
+            + '-' + String(d.getDate()).padStart(2, '0');
+    }
+
+    function applyPreset(preset) {
+        const now = new Date();
+        if (preset === 'thisMonth' || preset === 'lastMonth') {
+            const offset = preset === 'thisMonth' ? 0 : -1;
+            $('#bkFrom').val(formatDate(new Date(now.getFullYear(), now.getMonth() + offset, 1)));
+            $('#bkTo').val(formatDate(new Date(now.getFullYear(), now.getMonth() + offset + 1, 0)));
+            journalPage = 1;
+            refreshCurrent();
+            return;
+        }
+        if (preset === 'currentPeriod' && entityId) {
+            const cached = periodsCache[entityId];
+            const load = cached ? $.Deferred().resolve(cached).promise()
+                : GL.api('/api/general-ledger/periods?legalEntityId=' + entityId);
+            load.then(function (list) {
+                periodsCache[entityId] = list || [];
+                const today = GL.today();
+                const period = (list || []).filter(function (p) {
+                    return p.startDate <= today && today <= p.endDate;
+                })[0];
+                if (!period) {
+                    GL.notifyWarn(t('gl.book.presetNoPeriod'));
+                    return;
+                }
+                $('#bkFrom').val(period.startDate);
+                $('#bkTo').val(period.endDate);
+                journalPage = 1;
+                refreshCurrent();
+            }).fail(GL.notifyError);
+        }
+    }
 
     function filterParams() {
         const p = new URLSearchParams();
@@ -207,6 +267,7 @@ $(function () {
     }
 
     function refreshCurrent() {
+        updateDetailBadge();
         updateExportLinks();
         loadDiagnostics();
         if (currentBook === 'journal') loadJournal();
@@ -217,8 +278,11 @@ $(function () {
 
     $('button[data-book]').on('shown.bs.tab', function () {
         currentBook = $(this).data('book');
+        applyBookFilters();
         refreshCurrent();
     });
+    $('button[data-preset]').on('click', function () { applyPreset($(this).data('preset')); });
+    $('#bkDetailFilters').on('input change', 'input', updateDetailBadge);
     $(document).on('click', '.btn-open-ledger', function (e) {
         e.preventDefault();
         $('#bkAccount').val(String($(this).data('acct')));
@@ -252,6 +316,7 @@ $(function () {
     initialTo = query.get('dateTo') || GL.today();
     $('#bkFrom').val(initialFrom);
     $('#bkTo').val(initialTo);
+    applyBookFilters();
     function applyQueryAccount() {
         if (query.get('accountId')) {
             $('#bkAccount').val(query.get('accountId'));

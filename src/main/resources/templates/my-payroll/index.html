@@ -87,16 +87,18 @@
                 </div>
                 <div class="modal-body">
                     <div class="mb-3" id="statementSummary"></div>
-                    <table class="table table-sm table-bordered">
-                        <thead>
-                        <tr>
-                            <th th:text="#{my.payroll.detail.category}">区分</th>
-                            <th th:text="#{my.payroll.detail.name}">項目</th>
-                            <th class="text-end" th:text="#{my.payroll.detail.amount}">金額</th>
-                        </tr>
-                        </thead>
-                        <tbody id="statementItems"></tbody>
-                    </table>
+                    <div class="table-responsive">
+                        <table class="table table-sm table-bordered">
+                            <thead>
+                            <tr>
+                                <th th:text="#{my.payroll.detail.category}">区分</th>
+                                <th th:text="#{my.payroll.detail.name}">項目</th>
+                                <th class="text-end" th:text="#{my.payroll.detail.amount}">金額</th>
+                            </tr>
+                            </thead>
+                            <tbody id="statementItems"></tbody>
+                        </table>
+                    </div>
                 </div>
                 <div class="modal-footer">
                     <button type="button" class="btn btn-outline-secondary" data-bs-dismiss="modal" th:text="#{common.close}">閉じる</button>
