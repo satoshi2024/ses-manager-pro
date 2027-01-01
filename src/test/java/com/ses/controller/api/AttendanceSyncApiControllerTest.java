@@ -1,6 +1,7 @@
 package com.ses.controller.api;
 
 import com.ses.dto.attendance.sync.AttendanceSyncResultDto;
+import com.ses.dto.attendance.sync.AttendanceSyncRunDto;
 import com.ses.entity.Menu;
 import com.ses.service.MenuCacheService;
 import com.ses.service.attendance.AttendanceSyncService;
@@ -86,7 +87,8 @@ class AttendanceSyncApiControllerTest {
         mockMvc.perform(post("/api/work-records/attendance/sync/run")
                         .param("month", "2026-08").param("direction", "push").with(csrf()))
                 .andExpect(status().isForbidden());
-        verify(attendanceSyncService, never()).syncPush(anyString());
+        verify(attendanceSyncService, never()).enqueue(anyString(), anyString(),
+                org.mockito.ArgumentMatchers.anyBoolean());
 
         mockMvc.perform(get("/api/work-records/attendance/sync/status"))
                 .andExpect(status().isOk())
@@ -95,19 +97,22 @@ class AttendanceSyncApiControllerTest {
 
     @Test
     @WithMockUser(roles = "管理者")
-    void 管理者はrunを実行できる() throws Exception {
-        AttendanceSyncResultDto result = AttendanceSyncResultDto.empty();
-        result.setProvider("mock");
-        result.setPushedCount(1);
-        result.setSuccess(true);
-        when(attendanceSyncService.syncPush("2026-08")).thenReturn(result);
+    void 管理者はrunを受け付けてすぐ返る_1715() throws Exception {
+        // #1715: 画面のリクエストの中で全員分を送らず、受付（裏ジョブ登録）だけをして返る
+        AttendanceSyncRunDto run = AttendanceSyncRunDto.builder()
+                .runId(1L).workMonth("2026-08").direction("push").status("PENDING")
+                .totalCount(100).doneCount(0).successCount(0).failedCount(0).build();
+        when(attendanceSyncService.enqueue("2026-08", "push", false))
+                .thenReturn(java.util.List.of(run));
 
         mockMvc.perform(post("/api/work-records/attendance/sync/run")
                         .param("month", "2026-08").param("direction", "push").with(csrf()))
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.code").value(200))
-                .andExpect(jsonPath("$.data.pushedCount").value(1));
-        verify(attendanceSyncService).syncPush("2026-08");
+                .andExpect(jsonPath("$.data[0].status").value("PENDING"))
+                .andExpect(jsonPath("$.data[0].totalCount").value(100));
+        verify(attendanceSyncService).enqueue("2026-08", "push", false);
+        verify(attendanceSyncService, never()).syncPush(anyString());
     }
 
     @Test
@@ -117,7 +122,8 @@ class AttendanceSyncApiControllerTest {
                         .param("month", "2026-08").param("direction", "bogus").with(csrf()))
                 .andExpect(status().isBadRequest())
                 .andExpect(jsonPath("$.code").value(400));
-        verify(attendanceSyncService, never()).syncPush(anyString());
+        verify(attendanceSyncService, never()).enqueue(anyString(), anyString(),
+                org.mockito.ArgumentMatchers.anyBoolean());
     }
 
     @Test
@@ -131,16 +137,35 @@ class AttendanceSyncApiControllerTest {
     @Test
     @WithMockUser(roles = "HR")
     void HRはrunとCSV出力ができる() throws Exception {
-        when(attendanceSyncService.syncAll("2026-08")).thenReturn(AttendanceSyncResultDto.empty());
+        when(attendanceSyncService.enqueue("2026-08", "all", false)).thenReturn(java.util.List.of());
         mockMvc.perform(post("/api/work-records/attendance/sync/run")
                         .param("month", "2026-08").param("direction", "all").with(csrf()))
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.code").value(200));
-        verify(attendanceSyncService).syncAll("2026-08");
+        verify(attendanceSyncService).enqueue("2026-08", "all", false);
 
         mockMvc.perform(get("/api/work-records/attendance/sync/export-csv").param("month", "2026-08"))
                 .andExpect(status().isOk())
                 .andExpect(org.springframework.test.web.servlet.result.MockMvcResultMatchers
                         .header().string("Content-Disposition", org.hamcrest.Matchers.containsString("filename*=UTF-8''")));
+    }
+
+    @Test
+    @WithMockUser(roles = "マネージャー")
+    void マネージャーは人ごと結果と進み具合を見られるが_再送受付は拒否される() throws Exception {
+        when(attendanceSyncService.persons("2026-08", "push")).thenReturn(java.util.List.of());
+        when(attendanceSyncService.latestRuns("2026-08")).thenReturn(java.util.List.of());
+        mockMvc.perform(get("/api/work-records/attendance/sync/persons")
+                        .param("month", "2026-08").param("direction", "push"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.code").value(200));
+        mockMvc.perform(get("/api/work-records/attendance/sync/runs").param("month", "2026-08"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.code").value(200));
+        mockMvc.perform(post("/api/work-records/attendance/sync/retry-failed")
+                        .param("month", "2026-08").param("direction", "push").with(csrf()))
+                .andExpect(status().isForbidden());
+        verify(attendanceSyncService, never()).enqueue(anyString(), anyString(),
+                org.mockito.ArgumentMatchers.anyBoolean());
     }
 }

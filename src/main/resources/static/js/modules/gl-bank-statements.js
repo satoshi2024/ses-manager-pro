@@ -190,7 +190,8 @@
                 var detailText = detail ? '（' + GL.esc(detail) + '）' : '';
                 if (c.type === 'INVOICE') {
                     actions += '<button type="button" data-gl-write class="btn btn-sm btn-outline-primary me-1 mb-1 btn-match-invoice" data-line="'
-                        + line.lineId + '" data-invoice="' + c.targetId + '">'
+                        + line.lineId + '" data-invoice="' + c.targetId + '" data-balance="' + GL.esc(c.amount || 0)
+                        + '" data-line-amount="' + GL.esc(line.amount || 0) + '">'
                         + GL.esc(t('gl.bank.matchInvoice', '請求書へ対応づける')) + ' ' + GL.esc(c.label || '') + ' ' + GL.yen(c.amount) + detailText + '</button>';
                 } else if (c.type === 'INVOICE_PAYMENT') {
                     actions += '<button type="button" data-gl-write class="btn btn-sm btn-outline-primary me-1 mb-1 btn-match-existing" data-line="'
@@ -450,7 +451,9 @@
         $(document).on('click', '.btn-match-invoice', function () {
             var lineId = $(this).data('line');
             var invoiceId = $(this).data('invoice');
-            askAmount(t('gl.bank.fee', '差し引かれた振込手数料')).then(function (fee) {
+            // 手数料欄の初期値は残高との差（#1709）。人が確かめてから対応づける
+            var defaultFee = Math.max(0, Number($(this).data('balance') || 0) - Number($(this).data('line-amount') || 0));
+            askAmount(t('gl.bank.fee', '差し引かれた振込手数料'), defaultFee).then(function (fee) {
                 if (fee === null) return;
                 GL.api('/api/general-ledger/bank-statements/lines/' + lineId + '/match-invoice', {
                     method: 'POST', json: { invoiceId: invoiceId, fee: fee }

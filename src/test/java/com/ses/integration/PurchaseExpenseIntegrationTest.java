@@ -660,6 +660,133 @@ class PurchaseExpenseIntegrationTest {
         IntegrationJob failedJob = jobService.getById(expJob.getId());
         assertThat(failedJob.getStatus()).isEqualTo("FAILED");
         assertThat(failedJob.getErrorCode()).isEqualTo("CAS_CONFLICT");
+        // #1713: 申請状態が変わっていても、作成されたfreee取引IDがジョブに残る
+        assertThat(failedJob.getExternalId()).isEqualTo("889900");
+
+        // #1713: 再試行は作成済み取引を採用して再POSTしない（取引は1件のまま）
+        mockServer.reset();
+        jobService.resetForManualRetry(expJob.getId());
+        mockServer.expect(requestTo(org.hamcrest.Matchers.containsString("/api/1/deals?")))
+                .andExpect(method(HttpMethod.GET))
+                .andRespond(withSuccess("{\"deals\": [{\"id\": 889900, \"company_id\": 99001, \"amount\": 15000, "
+                        + "\"ref_number\": \"EX-CAS-001\"}]}", MediaType.APPLICATION_JSON));
+        purchaseIntegrationService.processExpenseJob(expJob.getId());
+        mockServer.verify();
+        IntegrationJob retried = jobService.getById(expJob.getId());
+        assertThat(retried.getStatus()).isEqualTo("FAILED");
+        assertThat(retried.getErrorCode()).isEqualTo("CAS_CONFLICT");
+        assertThat(retried.getExternalId()).isEqualTo("889900");
+    }
+
+
+    @Test
+    @DisplayName("#1713: BP仕入の金額不一致でもfreee取引IDが残り、再試行しても取引は1件だけ")
+    void processBpPurchaseJob_amountMismatch_keepsDealIdAndRetryDoesNotPost() {
+        IntegrationJob job = purchaseIntegrationService.triggerBpPurchaseSync(bpPayment.getId(), 1L);
+        mockServer.expect(requestTo("https://api.freee.co.jp/api/1/deals"))
+                .andExpect(method(HttpMethod.POST))
+                .andRespond(withSuccess("{\"deal\": {\"id\": 88890, \"company_id\": 99001, \"amount\": 879999}}",
+                        MediaType.APPLICATION_JSON));
+        purchaseIntegrationService.processBpPurchaseJob(job.getId());
+        mockServer.verify();
+        IntegrationJob failed = jobService.getById(job.getId());
+        assertThat(failed.getStatus()).isEqualTo("FAILED");
+        assertThat(failed.getErrorCode()).isEqualTo("AMOUNT_MISMATCH");
+        assertThat(failed.getExternalId()).isEqualTo("88890");
+
+        mockServer.reset();
+        jobService.resetForManualRetry(job.getId());
+        mockServer.expect(requestTo(org.hamcrest.Matchers.containsString("/api/1/deals?")))
+                .andExpect(method(HttpMethod.GET))
+                .andRespond(withSuccess("{\"deals\": [{\"id\": 88890, \"company_id\": 99001, \"amount\": 879999, "
+                        + "\"ref_number\": \"BP-" + bpPayment.getId() + "\"}]}", MediaType.APPLICATION_JSON));
+        purchaseIntegrationService.processBpPurchaseJob(job.getId());
+        mockServer.verify(); // POSTは期待していない
+        IntegrationJob retried = jobService.getById(job.getId());
+        assertThat(retried.getStatus()).isEqualTo("FAILED");
+        assertThat(retried.getErrorCode()).isEqualTo("EXISTING_DEAL_FOUND");
+        assertThat(retried.getExternalId()).isEqualTo("88890");
+    }
+
+    /** 経費連携のマッピングと承認済経費を用意する（#1713の各ケース用）。 */
+    private ExpenseRequest expenseReadyForSync(String expenseNo, String amount) {
+        ExternalMapping expAccount = new ExternalMapping();
+        expAccount.setConnectionId(connection.getId());
+        expAccount.setObjectType("ACCOUNT_EXPENSE");
+        expAccount.setInternalCode("EXPENSE_DEFAULT");
+        expAccount.setExternalId("2201");
+        mappingService.saveOrUpdateMapping(expAccount);
+        mappingService.verifyMapping(mappingService.getMapping(connection.getId(), "ACCOUNT_EXPENSE", "EXPENSE_DEFAULT").getId(), "{\"verified\":true}");
+        ExternalMapping taxMap = new ExternalMapping();
+        taxMap.setConnectionId(connection.getId());
+        taxMap.setObjectType("TAX_PURCHASE_10");
+        taxMap.setInternalCode("TAX_PURCHASE_10");
+        taxMap.setExternalId("108");
+        mappingService.saveOrUpdateMapping(taxMap);
+        mappingService.verifyMapping(mappingService.getMapping(connection.getId(), "TAX_PURCHASE_10", "TAX_PURCHASE_10").getId(), "{\"verified\":true}");
+        ExpenseRequest exp = new ExpenseRequest();
+        exp.setEngineerId(1L);
+        exp.setExpenseNo(expenseNo);
+        exp.setExpenseDate(LocalDate.of(2026, 8, 10));
+        exp.setCategory("交通費");
+        exp.setAmount(new BigDecimal(amount));
+        exp.setStatus("承認済");
+        expenseRequestMapper.insert(exp);
+        return exp;
+    }
+
+    @Test
+    @DisplayName("#1713: 経費の金額不一致でもfreee取引IDがジョブに残る")
+    void processExpenseJob_amountMismatch_keepsDealId() {
+        ExpenseRequest exp = expenseReadyForSync("EX-1713-AMT", "12500");
+        IntegrationJob job = purchaseIntegrationService.triggerExpenseSync(exp.getId(), 1L);
+        mockServer.expect(requestTo("https://api.freee.co.jp/api/1/deals"))
+                .andExpect(method(HttpMethod.POST))
+                .andRespond(withSuccess("{\"deal\": {\"id\": 77721, \"company_id\": 99001, \"amount\": 12499}}",
+                        MediaType.APPLICATION_JSON));
+        purchaseIntegrationService.processExpenseJob(job.getId());
+        mockServer.verify();
+        IntegrationJob failed = jobService.getById(job.getId());
+        assertThat(failed.getStatus()).isEqualTo("FAILED");
+        assertThat(failed.getErrorCode()).isEqualTo("AMOUNT_MISMATCH");
+        assertThat(failed.getExternalId()).isEqualTo("77721");
+    }
+
+    @Test
+    @DisplayName("#1713: 経費の作成後に月が締まっていてもfreee取引IDが残り、再試行しても取引は1件だけ")
+    void processExpenseJob_monthClosedAfterCreate_keepsDealIdAndRetryDoesNotPost() {
+        ExpenseRequest exp = expenseReadyForSync("EX-1713-CLOSE", "12500");
+        IntegrationJob job = purchaseIntegrationService.triggerExpenseSync(exp.getId(), 1L);
+        // 送信ジョブ登録後に経費月（2026-08）を締める
+        monthlyClosingMapper.ensureRow("default", "2026-08");
+        var row = monthlyClosingMapper.selectByTenantAndMonth("default", "2026-08");
+        if (row.getConfirmedAt() == null) {
+            monthlyClosingMapper.confirmCas("default", "2026-08", 1L,
+                    java.time.LocalDateTime.of(2026, 9, 1, 0, 0), row.getVersion());
+        }
+        mockServer.expect(requestTo("https://api.freee.co.jp/api/1/deals"))
+                .andExpect(method(HttpMethod.POST))
+                .andRespond(withSuccess("{\"deal\": {\"id\": 77722, \"company_id\": 99001, \"amount\": 12500}}",
+                        MediaType.APPLICATION_JSON));
+        purchaseIntegrationService.processExpenseJob(job.getId());
+        mockServer.verify();
+        IntegrationJob failed = jobService.getById(job.getId());
+        assertThat(failed.getStatus()).isEqualTo("RETRYABLE");
+        assertThat(failed.getErrorCode()).isEqualTo("EXPENSE_JOB_EXCEPTION");
+        assertThat(failed.getExternalId()).isEqualTo("77722");
+
+        // 再試行は作成済み取引を採用して再POSTしない（月が締まったままなので再び再試行待ち）
+        mockServer.reset();
+        jdbcTemplate.update("UPDATE t_integration_job SET next_retry_at = NULL WHERE id = ?", job.getId());
+        mockServer.expect(requestTo(org.hamcrest.Matchers.containsString("/api/1/deals?")))
+                .andExpect(method(HttpMethod.GET))
+                .andRespond(withSuccess("{\"deals\": [{\"id\": 77722, \"company_id\": 99001, \"amount\": 12500, "
+                        + "\"ref_number\": \"EX-1713-CLOSE\"}]}", MediaType.APPLICATION_JSON));
+        purchaseIntegrationService.processExpenseJob(job.getId());
+        mockServer.verify(); // POSTは期待していない
+        IntegrationJob retried = jobService.getById(job.getId());
+        assertThat(retried.getStatus()).isEqualTo("RETRYABLE");
+        assertThat(retried.getExternalId()).isEqualTo("77722");
     }
 
     @Test
@@ -801,6 +928,8 @@ class PurchaseExpenseIntegrationTest {
         assertThat(updatedSync.getErrorCode()).isEqualTo("AMOUNT_MISMATCH");
         assertThat(updatedSync.getErrorMessageSafe())
                 .isEqualTo("error.accounting.paymentSyncTaxExclusiveLegacy");
+        // #1713: 支払同期の金額不一致でも対象のfreee取引IDがジョブに残る
+        assertThat(updatedSync.getExternalId()).isEqualTo("88901");
         assertThat(bpPaymentMapper.selectById(bpPayment.getId()).getStatus()).isEqualTo("未払");
     }
 

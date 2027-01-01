@@ -42,9 +42,16 @@ public interface IntegrationJobMapper extends BaseMapper<IntegrationJob> {
                               @Param("providerOperationId") String providerOperationId,
                               @Param("sentAt") LocalDateTime sentAt);
 
-    /** プロバイダ応答をローカル状態更新より先に記録し、照合可能にする。 */
-    @Update("UPDATE t_integration_job SET external_id = #{externalId}, provider_request_id = #{providerRequestId}, " +
-            "provider_operation_id = #{providerOperationId}, updated_at = NOW() WHERE id = #{id} AND deleted_flag = 0")
+    /**
+     * プロバイダ応答をローカル状態更新より先に記録し、照合可能にする（#1713）。
+     * 後続の業務確認（月次締め・状態CAS・金額照合）で失敗してもfreee取引IDが残るよう、
+     * 状態遷移とは別に先に保存する。nullの項目は既存値を消さない（再試行でIDを失わない）。
+     * versionは進めないため、後続の状態遷移CASには影響しない。
+     */
+    @Update("UPDATE t_integration_job SET external_id = COALESCE(#{externalId}, external_id), " +
+            "provider_request_id = COALESCE(#{providerRequestId}, provider_request_id), " +
+            "provider_operation_id = COALESCE(#{providerOperationId}, provider_operation_id), " +
+            "updated_at = NOW() WHERE id = #{id} AND deleted_flag = 0")
     int updateProviderMetadata(@Param("id") Long id,
                                @Param("externalId") String externalId,
                                @Param("providerRequestId") String providerRequestId,
@@ -56,14 +63,32 @@ public interface IntegrationJobMapper extends BaseMapper<IntegrationJob> {
      */
     @Update("UPDATE t_integration_job " +
             "SET status = 'RETRYABLE', error_code = #{errorCode}, error_category = #{errorCategory}, error_message_safe = #{safeMessage}, " +
-            "    next_retry_at = #{nextRetryAt}, version = version + 1, updated_at = NOW() " +
+            "    next_retry_at = #{nextRetryAt}, " +
+            "    attempt_count = CASE WHEN attempt_count + #{attemptDelta} < 0 THEN 0 ELSE attempt_count + #{attemptDelta} END, " +
+            "    send_wait_started_at = #{sendWaitStartedAt}, " +
+            "    version = version + 1, updated_at = NOW() " +
             "WHERE id = #{id} AND version = #{version} AND status = 'RUNNING' AND deleted_flag = 0")
     int updateStatusToRetryable(@Param("id") Long id,
                                 @Param("version") int version,
                                 @Param("errorCode") String errorCode,
                                 @Param("errorCategory") String errorCategory,
                                 @Param("safeMessage") String safeMessage,
-                                @Param("nextRetryAt") LocalDateTime nextRetryAt);
+                                @Param("nextRetryAt") LocalDateTime nextRetryAt,
+                                @Param("attemptDelta") int attemptDelta,
+                                @Param("sendWaitStartedAt") LocalDateTime sendWaitStartedAt);
+
+    /**
+     * due なジョブのうち、接続が送信抑制中（利用制限・レート制限）でないもの（#1711）。
+     * 抑制中の接続のジョブで枠を埋めず、ほかの接続のジョブを進める。
+     */
+    @Select("SELECT j.* FROM t_integration_job j "
+            + "LEFT JOIN m_integration_connection c ON c.id = j.connection_id AND c.deleted_flag = 0 "
+            + "WHERE j.status IN ('PENDING', 'RETRYABLE') "
+            + "AND (j.next_retry_at IS NULL OR j.next_retry_at <= #{now}) "
+            + "AND (c.id IS NULL OR c.send_suspended_until IS NULL OR c.send_suspended_until <= #{now}) "
+            + "AND j.deleted_flag = 0 ORDER BY j.id ASC LIMIT #{limit}")
+    java.util.List<IntegrationJob> selectDueJobsExcludingSuspended(@Param("now") LocalDateTime now,
+                                                                   @Param("limit") int limit);
 
     /**
      * バージョン CAS で FAILED へ遷移する (fromStatus 指定)。
@@ -79,6 +104,22 @@ public interface IntegrationJobMapper extends BaseMapper<IntegrationJob> {
                            @Param("errorCode") String errorCode,
                            @Param("errorCategory") String errorCategory,
                            @Param("safeMessage") String safeMessage);
+
+    /**
+     * 利用制限の待機上限超過で FAILED へ遷移する。待機の試行は試行回数に数えないため、
+     * claimで増えた分を戻す（試行回数は待機以外の試行だけを表す）。
+     */
+    @Update("UPDATE t_integration_job " +
+            "SET status = 'FAILED', error_code = #{errorCode}, error_category = #{errorCategory}, " +
+            "    error_message_safe = #{safeMessage}, send_wait_started_at = NULL, " +
+            "    attempt_count = CASE WHEN attempt_count > 0 THEN attempt_count - 1 ELSE 0 END, " +
+            "    version = version + 1, updated_at = NOW() " +
+            "WHERE id = #{id} AND version = #{version} AND status = 'RUNNING' AND deleted_flag = 0")
+    int transitionRateLimitWaitExceeded(@Param("id") Long id,
+                                        @Param("version") int version,
+                                        @Param("errorCode") String errorCode,
+                                        @Param("errorCategory") String errorCategory,
+                                        @Param("safeMessage") String safeMessage);
 
     /**
      * FAILED から CANCELLED へのバージョン CAS 遷移（取引作成系の送信ジョブだけ。呼出側で種別を確認する）。
@@ -145,7 +186,7 @@ public interface IntegrationJobMapper extends BaseMapper<IntegrationJob> {
      * RETRYABLE または FAILED から PENDING への手動リセット (バージョン CAS)。
      */
     @Update("UPDATE t_integration_job " +
-            "SET status = 'PENDING', next_retry_at = NULL, error_code = NULL, error_category = NULL, error_message_safe = NULL, " +
+            "SET status = 'PENDING', next_retry_at = NULL, send_wait_started_at = NULL, error_code = NULL, error_category = NULL, error_message_safe = NULL, " +
             "    version = version + 1, updated_at = NOW() " +
             "WHERE id = #{id} AND version = #{version} AND status IN ('RETRYABLE', 'FAILED') AND deleted_flag = 0")
     int transitionToManualRetry(@Param("id") Long id,

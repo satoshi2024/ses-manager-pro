@@ -27,6 +27,8 @@ public class AttendanceSyncResultDto {
     private Integer duplicateSkippedCount;
     /** push対象外: 外部の従業員と対応付けされていない要員（BP・業務委託など外部で給与計算しない要員）の件数 */
     private Integer notLinkedSkippedCount;
+    /** push対象外: 承認/締め済みでなくなったため送らなかった件数（#1714） */
+    private Integer skippedCount;
     /** pull取得レコード件数 */
     private Integer pulledCount;
     /** pullで登録した件数（source='freee'行） */
@@ -67,6 +69,7 @@ public class AttendanceSyncResultDto {
                 .pushedCount(0)
                 .duplicateSkippedCount(0)
                 .notLinkedSkippedCount(0)
+                .skippedCount(0)
                 .pulledCount(0)
                 .registeredCount(0)
                 .rejectedCount(0)

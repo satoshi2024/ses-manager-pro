@@ -105,32 +105,58 @@ public class FreeeAttendanceProvider implements AttendanceProvider {
     }
 
     @Override
-    public List<ExternalAttendanceRecord> fetchForMonth(YearMonth month, String cursor) {
+    public List<Long> pullTargetEngineerIds() {
         FreeeIntegrationService service = service();
         long companyId = companyId(service);
-        List<FreeeEmployeeLink> links = freeeEmployeeLinkMapper.selectList(new LambdaQueryWrapper<FreeeEmployeeLink>()
-                .eq(FreeeEmployeeLink::getFreeeCompanyId, companyId));
+        return freeeEmployeeLinkMapper.selectList(new LambdaQueryWrapper<FreeeEmployeeLink>()
+                        .eq(FreeeEmployeeLink::getFreeeCompanyId, companyId))
+                .stream()
+                .filter(link -> link.getFreeeEmployeeId() != null && link.getEngineerId() != null)
+                .map(FreeeEmployeeLink::getEngineerId)
+                .distinct()
+                .toList();
+    }
+
+    /**
+     * 要員1人分だけ取得する（#1714）。途中の1人が500等で失敗しても、ほかの人の分は
+     * 保存できるよう、同期serviceはこの単位で呼ぶ。対象月のサマリを持たない従業員
+     * （入社前・退職後等）は照合対象なしとして空を返す。
+     */
+    @Override
+    public List<ExternalAttendanceRecord> fetchForMonthEngineer(YearMonth month, String cursor, Long engineerId) {
+        FreeeIntegrationService service = service();
+        long companyId = companyId(service);
+        FreeeEmployeeLink link = freeeEmployeeLinkMapper.selectOne(new LambdaQueryWrapper<FreeeEmployeeLink>()
+                .eq(FreeeEmployeeLink::getEngineerId, engineerId)
+                .eq(FreeeEmployeeLink::getFreeeCompanyId, companyId)
+                .last("LIMIT 1"));
+        if (link == null || link.getFreeeEmployeeId() == null) {
+            return List.of();
+        }
+        Summary summary;
+        try {
+            summary = findSummary(service, companyId, link.getFreeeEmployeeId(), month, true);
+        } catch (BusinessException e) {
+            if (PERIOD_MISMATCH_KEY.equals(e.getMessage())) {
+                return List.of();
+            }
+            throw e;
+        }
         List<ExternalAttendanceRecord> records = new ArrayList<>();
-        for (FreeeEmployeeLink link : links) {
-            if (link.getFreeeEmployeeId() == null || link.getEngineerId() == null) {
-                continue;
+        for (JsonNode day : summary.node().path("work_records")) {
+            ExternalAttendanceRecord record = dailyRecord(link, day);
+            if (record != null && YearMonth.from(record.getWorkDate()).equals(month)) {
+                records.add(record);
             }
-            Summary summary;
-            try {
-                summary = findSummary(service, companyId, link.getFreeeEmployeeId(), month, true);
-            } catch (BusinessException e) {
-                if (PERIOD_MISMATCH_KEY.equals(e.getMessage())) {
-                    // この従業員は対象月のサマリを持たない（入社前・退職後等）。照合対象なし
-                    continue;
-                }
-                throw e;
-            }
-            for (JsonNode day : summary.node().path("work_records")) {
-                ExternalAttendanceRecord record = dailyRecord(link, day);
-                if (record != null && YearMonth.from(record.getWorkDate()).equals(month)) {
-                    records.add(record);
-                }
-            }
+        }
+        return records;
+    }
+
+    @Override
+    public List<ExternalAttendanceRecord> fetchForMonth(YearMonth month, String cursor) {
+        List<ExternalAttendanceRecord> records = new ArrayList<>();
+        for (Long engineerId : pullTargetEngineerIds()) {
+            records.addAll(fetchForMonthEngineer(month, cursor, engineerId));
         }
         return records;
     }

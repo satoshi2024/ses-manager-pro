@@ -149,6 +149,14 @@ public class GlBankStatementServiceImpl implements GlBankStatementService {
     @org.springframework.beans.factory.annotation.Autowired(required = false)
     private ApprovalRequestMapper approvalRequestMapper;
 
+    /** 振込名義の学習（#1712。テスト互換のため任意注入）。 */
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    private com.ses.mapper.PayerNameAliasMapper payerNameAliasMapper;
+
+    /** 手数料候補の上限設定（入金消込と共通。テスト互換のため任意注入）。 */
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    private com.ses.service.SystemConfigService systemConfigService;
+
     /** 対応づける相手（請求書・入金・BP支払・経費）の行 lock 用（GL-R15・R23）。 */
     @org.springframework.beans.factory.annotation.Autowired
     private com.ses.mapper.gl.GlPostingRequestMapper postingRequestMapper;
@@ -639,6 +647,10 @@ public class GlBankStatementServiceImpl implements GlBankStatementService {
         private List<Map<String, Object>> expenseCandidates;
         private List<BankStatementLine> transferPool;
         private final Map<String, List<Map<String, Object>>> existingGlCandidates = new HashMap<>();
+        /** 学習済み振込名義（正規化名義 → 顧客ID集合。#1712）。 */
+        private final Map<String, Set<Long>> learnedAliases = new HashMap<>();
+        /** 手数料候補の上限（システム設定。入金消込と同じ値を使う）。 */
+        private BigDecimal feeLimit;
 
         private CandidateContext(String tenantId, IssuerBankAccount account, LocalDate minDate, LocalDate maxDate) {
             this.tenantId = tenantId;
@@ -670,6 +682,13 @@ public class GlBankStatementServiceImpl implements GlBankStatementService {
 
         private String cachedAccountName(String code) {
             return accountNames.computeIfAbsent(code, c -> accountName(tenantId, entityId, c));
+        }
+
+        private BigDecimal feeLimit() {
+            if (feeLimit == null) {
+                feeLimit = PaymentReconciliationServiceImpl.configuredFeeLimit(systemConfigService);
+            }
+            return feeLimit;
         }
 
         private List<InvoiceBalanceDto> outstandingInvoices() {
@@ -788,8 +807,12 @@ public class GlBankStatementServiceImpl implements GlBankStatementService {
             probe.setDepositDate(txDate);
             probe.setAmount(amount);
             probe.setPayerName(counterparty != null ? counterparty : description);
+            Set<Long> learnedCustomerIds = learnedCustomerIds(ctx, probe.getPayerName());
             for (InvoiceBalanceDto inv : ctx.outstandingInvoices()) {
-                ReconciliationCandidateDto scored = PaymentReconciliationServiceImpl.score(probe, inv);
+                // 手数料上限は入金消込と同じシステム設定値を使う（既定値固定にしない）
+                ReconciliationCandidateDto scored = PaymentReconciliationServiceImpl.score(probe, inv,
+                        ctx.feeLimit(),
+                        inv.getCustomerId() != null && learnedCustomerIds.contains(inv.getCustomerId()));
                 if (scored == null) {
                     continue;
                 }
@@ -802,7 +825,7 @@ public class GlBankStatementServiceImpl implements GlBankStatementService {
                 c.setTargetMonth(inv.getBillingMonth());
                 c.setScore(scored.getScore());
                 c.setAmountMatch(scored.isAmountMatch());
-                c.setNameMatch(scored.isNameMatch());
+                c.setNameMatch(scored.isNameMatch() || scored.isLearnedNameMatch());
                 candidates.add(c);
             }
             // 既に登録済みの未対応入金（t_invoice_payment）はリンクだけを作る候補に出す
@@ -1087,7 +1110,61 @@ public class GlBankStatementServiceImpl implements GlBankStatementService {
                 .set("matched_payment_id", payment.getId()));
         insertLink(line, BankStatementLineLink.INVOICE_PAYMENT, payment.getId(), line.getAmount(), fee, null, true);
         markPosted(line, null);
+        learnPayerNameAlias(line, request.getInvoiceId());
         return toLineView(reloadLine(line.getId()), account, true);
+    }
+
+    /** 学習済み振込名義に対応する顧客ID集合（#1712。候補算出の文脈でキャッシュする）。 */
+    private Set<Long> learnedCustomerIds(CandidateContext ctx, String payerName) {
+        if (payerNameAliasMapper == null || payerName == null) {
+            return Set.of();
+        }
+        String aliasKey = PaymentReconciliationServiceImpl.payerAliasKey(payerName);
+        if (aliasKey.isEmpty()) {
+            return Set.of();
+        }
+        return ctx.learnedAliases.computeIfAbsent(aliasKey, key -> {
+            Set<Long> customerIds = new HashSet<>();
+            List<com.ses.entity.PayerNameAlias> rows = payerNameAliasMapper.selectList(
+                    new LambdaQueryWrapper<com.ses.entity.PayerNameAlias>()
+                            .eq(com.ses.entity.PayerNameAlias::getTenantId, ctx.tenantId)
+                            .eq(com.ses.entity.PayerNameAlias::getAliasKey, key));
+            for (com.ses.entity.PayerNameAlias alias
+                    : rows == null ? List.<com.ses.entity.PayerNameAlias>of() : rows) {
+                customerIds.add(alias.getCustomerId());
+            }
+            return customerIds;
+        });
+    }
+
+    /** 人が対応づけた振込名義を顧客ごとに覚える（#1712）。 */
+    private void learnPayerNameAlias(BankStatementLine line, Long invoiceId) {
+        if (payerNameAliasMapper == null) {
+            return;
+        }
+        String payerName = line.getCounterpartyName() != null && !line.getCounterpartyName().isBlank()
+                ? line.getCounterpartyName() : line.getDescription();
+        if (payerName == null || payerName.isBlank()) {
+            return;
+        }
+        String aliasKey = PaymentReconciliationServiceImpl.payerAliasKey(payerName);
+        if (aliasKey.isEmpty()) {
+            return;
+        }
+        com.ses.entity.Invoice invoice = invoiceService.getById(invoiceId);
+        if (invoice == null || invoice.getCustomerId() == null) {
+            return;
+        }
+        com.ses.entity.PayerNameAlias alias = new com.ses.entity.PayerNameAlias();
+        alias.setTenantId(line.getTenantId());
+        alias.setCustomerId(invoice.getCustomerId());
+        alias.setAliasKey(aliasKey);
+        alias.setPayerName(payerName);
+        try {
+            payerNameAliasMapper.insert(alias);
+        } catch (DuplicateKeyException ignored) {
+            // 既に学習済み（冪等）
+        }
     }
 
     @Override

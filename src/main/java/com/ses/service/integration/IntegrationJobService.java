@@ -9,6 +9,13 @@ import java.util.List;
 public interface IntegrationJobService extends IService<IntegrationJob> {
 
     /**
+     * 結果不明の試行（タイムアウト・5xx等で外部へ反映されたか確定できない試行）を
+     * ジョブイベントに残すときの種別。最後のエラーコードが待機超過等で上書きされても、
+     * 結果不明の試行があったことを区別できるようにする。
+     */
+    String RESULT_UNKNOWN_EVENT = "RESULT_UNKNOWN";
+
+    /**
      * 新規ジョブを登録する（Outboxパターン）。
      * 同一 idempotency_key で同一 payload_hash の再送は既存ジョブを返却。
      * 同一 idempotency_key で異なる payload_hash は拒否 (BusinessException)。

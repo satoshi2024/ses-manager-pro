@@ -64,6 +64,9 @@ class PaymentReconciliationServiceImplTest {
     @Mock
     private com.ses.service.security.LegalEntityContextService legalEntityContextService;
 
+    @Mock
+    private com.ses.mapper.PayerNameAliasMapper payerNameAliasMapper;
+
     @InjectMocks
     private PaymentReconciliationServiceImpl service;
 
@@ -74,6 +77,9 @@ class PaymentReconciliationServiceImplTest {
         // ApplicationContext#getBean が自分自身を返すようにする（既存のFreeeIntegrationServiceImpl#refresh呼び出しと同じ手法）。
         org.springframework.test.util.ReflectionTestUtils.setField(
                 service, "legalEntityContextService", legalEntityContextService);
+        org.springframework.test.util.ReflectionTestUtils.setField(
+                service, "payerNameAliasMapper", payerNameAliasMapper);
+        lenient().when(payerNameAliasMapper.selectList(any())).thenReturn(List.of());
         lenient().when(applicationContext.getBean(PaymentReconciliationService.class)).thenReturn(service);
         lenient().when(legalEntityContextService.resolveLegalEntityIdForRead()).thenReturn(1L);
         lenient().when(legalEntityContextService.isSingleLegalEntityTenant()).thenReturn(true);
@@ -274,7 +280,7 @@ class PaymentReconciliationServiceImplTest {
 
         service.apply(1L, 10L);
 
-        verify(salesInvoiceIntegrationService).enqueueDepositReconcile(1L, "2542342002", 10L, 43L, new BigDecimal("889900"));
+        verify(salesInvoiceIntegrationService).enqueueDepositReconcile(1L, "2542342002", 10L, 43L, new BigDecimal("889900"), BigDecimal.ZERO);
     }
 
     @Test
@@ -289,7 +295,7 @@ class PaymentReconciliationServiceImplTest {
         when(bankDepositMapper.update(isNull(), any())).thenReturn(1);
         when(salesInvoiceIntegration.getIfAvailable()).thenReturn(salesInvoiceIntegrationService);
         // 以前はここで409が外へ出て、SESの消込（入金登録・入金明細の消込済み）ごと巻き戻っていた
-        when(salesInvoiceIntegrationService.enqueueDepositReconcile(any(), any(), any(), any(), any()))
+        when(salesInvoiceIntegrationService.enqueueDepositReconcile(any(), any(), any(), any(), any(), any()))
                 .thenThrow(new BusinessException(409, "同一の冪等性キーに対して異なるペイロードでの再送は拒否されます"));
 
         assertDoesNotThrow(() -> service.apply(1L, 10L));
@@ -321,7 +327,7 @@ class PaymentReconciliationServiceImplTest {
 
         verify(invoiceService).addPayment(eq(10L), any());
         verify(salesInvoiceIntegrationService, never())
-                .enqueueDepositReconcile(any(), any(), any(), any(), any());
+                .enqueueDepositReconcile(any(), any(), any(), any(), any(), any());
         verify(auditLogService, never()).record(any(), any(), any(), anyInt(), any(), anyBoolean());
     }
 
@@ -336,7 +342,7 @@ class PaymentReconciliationServiceImplTest {
         when(invoiceService.addPayment(eq(10L), any())).thenReturn(resp);
         when(bankDepositMapper.update(isNull(), any())).thenReturn(1);
         when(salesInvoiceIntegration.getIfAvailable()).thenReturn(salesInvoiceIntegrationService);
-        when(salesInvoiceIntegrationService.enqueueDepositReconcile(any(), any(), any(), any(), any()))
+        when(salesInvoiceIntegrationService.enqueueDepositReconcile(any(), any(), any(), any(), any(), any()))
                 .thenThrow(BusinessException.of(409, "error.gl.switch.freeeStopped"));
 
         assertDoesNotThrow(() -> service.apply(1L, 10L));
@@ -354,7 +360,7 @@ class PaymentReconciliationServiceImplTest {
 
         assertThrows(BusinessException.class, () -> service.apply(1L, 10L));
 
-        verify(salesInvoiceIntegrationService, never()).enqueueDepositReconcile(any(), any(), any(), any(), any());
+        verify(salesInvoiceIntegrationService, never()).enqueueDepositReconcile(any(), any(), any(), any(), any(), any());
     }
 
     @Test
@@ -453,7 +459,7 @@ class PaymentReconciliationServiceImplTest {
         InvoiceBalanceDto inv = invoiceBalance(1L, "INV-1", 1L, "株式会社サンプル商事", new BigDecimal("330000"), LocalDate.of(2026, 1, 31));
         inv.setCustomerNameKana("サンプルショウジ");
 
-        ReconciliationCandidateDto candidate = PaymentReconciliationServiceImpl.score(deposit, inv);
+        ReconciliationCandidateDto candidate = PaymentReconciliationServiceImpl.score(deposit, inv, PaymentReconciliationServiceImpl.configuredFeeLimit(null));
 
         assertTrue(candidate.isNameMatch(), "漢字の顧客名でも会社名カナで振込名義と一致する");
         assertTrue(candidate.isAmountMatch());
@@ -463,7 +469,7 @@ class PaymentReconciliationServiceImplTest {
     void score_returnsNullWhenNoFactorMatches() {
         BankDeposit deposit = depositEntity(1L, LocalDate.of(2026, 1, 1), new BigDecimal("1"), "不明", "未消込");
         InvoiceBalanceDto inv = invoiceBalance(1L, "INV-1", 1L, "関係ない会社", new BigDecimal("999999999"), LocalDate.of(2000, 1, 1));
-        assertNull(PaymentReconciliationServiceImpl.score(deposit, inv));
+        assertNull(PaymentReconciliationServiceImpl.score(deposit, inv, PaymentReconciliationServiceImpl.configuredFeeLimit(null)));
     }
 
     @Test
@@ -471,7 +477,7 @@ class PaymentReconciliationServiceImplTest {
         // #421: 金額も名義も一致しない他社請求書が一致度20で候補を占めないこと
         BankDeposit deposit = depositEntity(1L, LocalDate.of(2026, 7, 20), new BigDecimal("401500"), "架空青葉商事カ）", "未消込");
         InvoiceBalanceDto inv = invoiceBalance(1L, "INV-1", 1L, "全く関係ない会社", new BigDecimal("999999"), LocalDate.of(2026, 7, 25));
-        assertNull(PaymentReconciliationServiceImpl.score(deposit, inv));
+        assertNull(PaymentReconciliationServiceImpl.score(deposit, inv, PaymentReconciliationServiceImpl.configuredFeeLimit(null)));
     }
 
     @Test
@@ -543,5 +549,289 @@ class PaymentReconciliationServiceImplTest {
         BusinessException unwired = assertThrows(BusinessException.class, () -> service.listInvoiceOptions());
         assertEquals(403, unwired.getCode());
         assertEquals("LEGAL_ENTITY_CONTEXT_REQUIRED", unwired.getMessageKey());
+    }
+
+    // ===== #1709: 振込手数料を引かれた入金 =====
+    @Test
+    void score_名義が合い差が上限以下なら手数料候補として差額を提示する() {
+        LocalDate date = LocalDate.of(2026, 7, 20);
+        BankDeposit deposit = depositEntity(1L, date, new BigDecimal("549560"), "ｶ)ｻﾝﾌﾟﾙｼﾖｳｼﾞ", "未消込");
+        InvoiceBalanceDto inv = invoiceBalance(1L, "INV-1", 1L, "株式会社サンプル商事",
+                new BigDecimal("550000"), date);
+        inv.setCustomerNameKana("サンプルショウジ");
+
+        ReconciliationCandidateDto candidate = PaymentReconciliationServiceImpl.score(deposit, inv, PaymentReconciliationServiceImpl.configuredFeeLimit(null));
+
+        assertNotNull(candidate);
+        assertFalse(candidate.isAmountMatch());
+        assertTrue(candidate.isNameMatch());
+        assertTrue(candidate.isFeeCandidate());
+        assertEquals(new BigDecimal("440"), candidate.getSuggestedFee());
+    }
+
+    @Test
+    void score_差が上限を超える場合と名義が合わない場合は手数料候補にしない() {
+        LocalDate date = LocalDate.of(2026, 7, 20);
+        InvoiceBalanceDto inv = invoiceBalance(1L, "INV-1", 1L, "株式会社サンプル商事",
+                new BigDecimal("550000"), date);
+        inv.setCustomerNameKana("サンプルショウジ");
+
+        // 差1001円（上限1000円超）
+        ReconciliationCandidateDto overLimit = PaymentReconciliationServiceImpl.score(
+                depositEntity(1L, date, new BigDecimal("548999"), "ｶ)ｻﾝﾌﾟﾙｼﾖｳｼﾞ", "未消込"), inv,
+                PaymentReconciliationServiceImpl.configuredFeeLimit(null));
+        assertNotNull(overLimit);
+        assertFalse(overLimit.isFeeCandidate());
+        assertEquals(BigDecimal.ZERO, overLimit.getSuggestedFee());
+
+        // 名義不一致（金額も不一致のため候補自体にならない）
+        assertNull(PaymentReconciliationServiceImpl.score(
+                depositEntity(2L, date, new BigDecimal("549560"), "ｶ)ﾍﾞﾂﾉｶｲｼﾔ", "未消込"), inv,
+                PaymentReconciliationServiceImpl.configuredFeeLimit(null)));
+    }
+
+    @Test
+    void configuredFeeLimit_システム設定値を返し未配線は既定値負は0に倒す() {
+        // 銀行明細画面もこの取得方法を使う（設定を変えたら両画面の候補が同じ上限で出る）
+        com.ses.service.SystemConfigService config = mock(com.ses.service.SystemConfigService.class);
+        when(config.getInt("reconciliation.fee-limit-yen", 1000)).thenReturn(2000);
+        assertEquals(new BigDecimal("2000"), PaymentReconciliationServiceImpl.configuredFeeLimit(config));
+
+        when(config.getInt("reconciliation.fee-limit-yen", 1000)).thenReturn(-500);
+        assertEquals(BigDecimal.ZERO, PaymentReconciliationServiceImpl.configuredFeeLimit(config));
+
+        assertEquals(new BigDecimal("1000"), PaymentReconciliationServiceImpl.configuredFeeLimit(null));
+    }
+
+    @Test
+    void fetchAndReconcile_手数料候補は自動消込しない() {
+        LocalDate date = LocalDate.of(2026, 7, 20);
+        when(bankDepositSource.fetch(any(), any())).thenReturn(List.of(
+                depositDto("D-FEE", date, new BigDecimal("549560"), "サンプル商事株式会社")));
+        when(bankDepositMapper.insert(any(BankDeposit.class))).thenReturn(1);
+        BankDeposit unresolved = depositEntity(1L, date, new BigDecimal("549560"), "サンプル商事株式会社", "未消込");
+        when(bankDepositMapper.selectList(any())).thenReturn(List.of(unresolved));
+        when(invoiceMapper.selectOutstandingBalancesForTenant(any(), any())).thenReturn(List.of(
+                invoiceBalance(55L, "INV-55", 9L, "サンプル商事", new BigDecimal("550000"), date)));
+        when(bankDepositMapper.selectCount(any())).thenReturn(1L);
+
+        ReconciliationFetchResultDto result = service.fetchAndReconcile(date.minusDays(1), date);
+
+        assertEquals(0, result.getAutoMatchedCount());
+        verify(invoiceService, never()).addPayment(any(), any());
+    }
+
+    @Test
+    void apply_手数料を指定すると入金登録とfreee反映ジョブへ手数料を渡す() {
+        LocalDate date = LocalDate.of(2026, 7, 20);
+        BankDeposit unresolved = depositEntity(1L, date, new BigDecimal("549560"), "サンプル商事株式会社", "未消込");
+        unresolved.setFreeeDepositId("2542342010");
+        when(bankDepositMapper.selectOne(any())).thenReturn(unresolved);
+        InvoicePaymentResponse resp = new InvoicePaymentResponse();
+        resp.setId(47L);
+        when(invoiceService.addPayment(eq(55L), any())).thenReturn(resp);
+        when(bankDepositMapper.update(isNull(), any())).thenReturn(1);
+        when(salesInvoiceIntegration.getIfAvailable()).thenReturn(salesInvoiceIntegrationService);
+
+        service.apply(1L, 55L, new BigDecimal("440"));
+
+        ArgumentCaptor<InvoicePaymentCreateRequest> captor =
+                ArgumentCaptor.forClass(InvoicePaymentCreateRequest.class);
+        verify(invoiceService).addPayment(eq(55L), captor.capture());
+        assertEquals(new BigDecimal("549560"), captor.getValue().getAmount());
+        assertEquals(new BigDecimal("440"), captor.getValue().getFee());
+        verify(salesInvoiceIntegrationService).enqueueDepositReconcile(
+                1L, "2542342010", 55L, 47L, new BigDecimal("549560"), new BigDecimal("440"));
+    }
+
+    @Test
+    void apply_手数料が負または小数の場合は拒否する() {
+        BusinessException negative = assertThrows(BusinessException.class,
+                () -> service.apply(1L, 55L, new BigDecimal("-1")));
+        assertEquals(400, negative.getCode());
+        assertEquals("error.reconciliation.feeInvalid", negative.getMessageKey());
+
+        BusinessException decimal = assertThrows(BusinessException.class,
+                () -> service.apply(1L, 55L, new BigDecimal("440.5")));
+        assertEquals(400, decimal.getCode());
+        verify(invoiceService, never()).addPayment(any(), any());
+    }
+
+    @Test
+    void 複数法人環境でも手数料を引かれた自法人の入金は一覧に出て消し込める() {
+        when(legalEntityContextService.isSingleLegalEntityTenant()).thenReturn(false);
+        LocalDate date = LocalDate.of(2026, 7, 20);
+        BankDeposit ownFeeDeposit = depositEntity(1L, date, new BigDecimal("549560"), "サンプル商事株式会社", "未消込");
+        BankDeposit otherLegalDeposit = depositEntity(2L, date, new BigDecimal("549560"), "他法人顧客株式会社", "未消込");
+        when(bankDepositMapper.selectList(any())).thenReturn(List.of(ownFeeDeposit, otherLegalDeposit));
+        when(invoiceMapper.selectOutstandingBalancesForTenant(eq("default"), eq(1L))).thenReturn(List.of(
+                invoiceBalance(55L, "INV-55", 9L, "サンプル商事", new BigDecimal("550000"), date)));
+
+        List<PendingDepositDto> pending = service.listPending();
+        assertEquals(1, pending.size());
+        assertEquals(1L, pending.get(0).getDepositId());
+        assertTrue(pending.get(0).getCandidates().get(0).isFeeCandidate());
+        assertEquals(new BigDecimal("440"), pending.get(0).getCandidates().get(0).getSuggestedFee());
+
+        // 自法人の手数料候補は消し込める
+        when(bankDepositMapper.selectOne(any())).thenReturn(ownFeeDeposit);
+        InvoicePaymentResponse resp = new InvoicePaymentResponse();
+        resp.setId(48L);
+        when(invoiceService.addPayment(eq(55L), any())).thenReturn(resp);
+        when(bankDepositMapper.update(isNull(), any())).thenReturn(1);
+        assertDoesNotThrow(() -> service.apply(1L, 55L, new BigDecimal("440")));
+
+        // 他法人の入金は apply も404のまま
+        when(bankDepositMapper.selectOne(any())).thenReturn(otherLegalDeposit);
+        BusinessException ex = assertThrows(BusinessException.class,
+                () -> service.apply(2L, 55L, new BigDecimal("440")));
+        assertEquals(404, ex.getCode());
+    }
+
+    // ===== #1712: 振込名義の照合と学習 =====
+    @Test
+    void 名義照合_issueの表のとおりに一致する() {
+        // 一致する行
+        assertTrue(nameMatches("株式会社エスイーエス", "カブシキガイシャエスイーエス", "ｶ)ｴｽｲｰｴｽ"));
+        assertTrue(nameMatches("株式会社エスイーエス", "エスイーエス", "ｴｽｲｰｴｽ(ｶ"));
+        assertTrue(nameMatches("株式会社山田商事", "ヤマダショウジ", "ｶ)ﾔﾏﾀﾞｼﾖｳｼﾞ"));
+        assertTrue(nameMatches("株式会社ABCシステム", "ABCシステム", "ｶ)ABCｼｽﾃﾑ"), "英数字を含むカナ");
+        assertTrue(nameMatches("株式会社山田商事", "ヤマダショウジ", "振込 ｶ)ﾔﾏﾀﾞｼﾖｳｼﾞ"), "前置き「振込」");
+        assertTrue(nameMatches("株式会社山田商事", "ヤマダショウジ", "ﾌﾘｺﾐ ｶ)ﾔﾏﾀﾞｼﾖｳｼﾞ"), "前置き「ﾌﾘｺﾐ」");
+        assertTrue(nameMatches("合資会社山田", "ゴウシガイシャヤマダ", "ｼ)ﾔﾏﾀﾞ"), "合資会社の略号");
+        // 一致しない行
+        assertFalse(nameMatches("株式会社山田商事", null, "ｶ)ﾔﾏﾀﾞｼﾖｳｼﾞ"), "会社名カナ未登録");
+        assertFalse(nameMatches("株式会社エス", "エス", "エスイーエス"), "短い会社名の部分一致");
+        assertFalse(nameMatches("東", "ヒガシ", "東京商事"), "1文字の会社名の部分一致");
+    }
+
+    private boolean nameMatches(String customerName, String customerKana, String payerName) {
+        return PaymentReconciliationServiceImpl.isNameMatch(customerName, payerName)
+                || PaymentReconciliationServiceImpl.isKanaNameMatch(customerKana, payerName);
+    }
+
+    @Test
+    void isNameMatch_全角半角と大小文字をそろえ短い名前は完全一致だけにする() {
+        assertTrue(PaymentReconciliationServiceImpl.isNameMatch("株式会社ＡＢＣシステム", "abcシステム"));
+        assertTrue(PaymentReconciliationServiceImpl.isNameMatch("東", "東"));
+        assertFalse(PaymentReconciliationServiceImpl.isNameMatch("東", "東京商事"));
+        assertFalse(PaymentReconciliationServiceImpl.isNameMatch("株式会社エス", "エスイーエス"));
+    }
+
+    @Test
+    void fetchAndReconcile_短い会社名が別の会社の名義に含まれるだけでは自動消込しない() {
+        LocalDate date = LocalDate.of(2026, 7, 20);
+        when(bankDepositSource.fetch(any(), any())).thenReturn(List.of(
+                depositDto("D-SHORT", date, new BigDecimal("550000"), "東京商事")));
+        when(bankDepositMapper.insert(any(BankDeposit.class))).thenReturn(1);
+        BankDeposit unresolved = depositEntity(1L, date, new BigDecimal("550000"), "東京商事", "未消込");
+        when(bankDepositMapper.selectList(any())).thenReturn(List.of(unresolved));
+        InvoiceBalanceDto inv = invoiceBalance(55L, "INV-55", 9L, "東", new BigDecimal("550000"), date);
+        inv.setCustomerNameKana("ヒガシ");
+        when(invoiceMapper.selectOutstandingBalancesForTenant(any(), any())).thenReturn(List.of(inv));
+        when(bankDepositMapper.selectCount(any())).thenReturn(1L);
+
+        ReconciliationFetchResultDto result = service.fetchAndReconcile(date.minusDays(1), date);
+
+        assertEquals(0, result.getAutoMatchedCount());
+        verify(invoiceService, never()).addPayment(any(), any());
+    }
+
+    @Test
+    void 複数法人環境で名義に振込の前置きがある自法人の入金が一覧に出る() {
+        when(legalEntityContextService.isSingleLegalEntityTenant()).thenReturn(false);
+        LocalDate date = LocalDate.of(2026, 7, 20);
+        BankDeposit own = depositEntity(1L, date, new BigDecimal("550000"), "振込 ｶ)ﾔﾏﾀﾞｼﾖｳｼﾞ", "未消込");
+        BankDeposit other = depositEntity(2L, date, new BigDecimal("550000"), "振込 ｶ)ﾀﾎｳｼﾞﾝ", "未消込");
+        when(bankDepositMapper.selectList(any())).thenReturn(List.of(own, other));
+        InvoiceBalanceDto inv = invoiceBalance(55L, "INV-55", 9L, "株式会社山田商事",
+                new BigDecimal("550000"), date);
+        inv.setCustomerNameKana("ヤマダショウジ");
+        when(invoiceMapper.selectOutstandingBalancesForTenant(eq("default"), eq(1L)))
+                .thenReturn(List.of(inv));
+
+        List<PendingDepositDto> pending = service.listPending();
+
+        assertEquals(1, pending.size());
+        assertEquals(1L, pending.get(0).getDepositId());
+        assertTrue(pending.get(0).getCandidates().get(0).isNameMatch());
+    }
+
+    @Test
+    void 会社名カナ未登録の顧客が候補と手動選択肢で分かる() {
+        LocalDate date = LocalDate.of(2026, 7, 20);
+        BankDeposit unresolved = depositEntity(1L, date, new BigDecimal("550000"), "山田商事株式会社", "未消込");
+        when(bankDepositMapper.selectList(any())).thenReturn(List.of(unresolved));
+        InvoiceBalanceDto inv = invoiceBalance(55L, "INV-55", 9L, "株式会社山田商事",
+                new BigDecimal("550000"), date);
+        // customerNameKana は未登録（null）
+        when(invoiceMapper.selectOutstandingBalancesForTenant(any(), any())).thenReturn(List.of(inv));
+
+        List<PendingDepositDto> pending = service.listPending();
+        assertTrue(pending.get(0).getCandidates().get(0).isCustomerNameKanaMissing());
+        assertTrue(service.listInvoiceOptions().get(0).customerNameKanaMissing());
+    }
+
+    @Test
+    void apply_手動で対応づけた振込名義を顧客ごとに覚える() {
+        LocalDate date = LocalDate.of(2026, 7, 20);
+        BankDeposit unresolved = depositEntity(1L, date, new BigDecimal("550000"), "振込 ｶ)ﾔﾏﾀﾞｼﾖｳｼﾞ", "未消込");
+        when(bankDepositMapper.selectOne(any())).thenReturn(unresolved);
+        InvoicePaymentResponse resp = new InvoicePaymentResponse();
+        resp.setId(49L);
+        when(invoiceService.addPayment(eq(55L), any())).thenReturn(resp);
+        when(bankDepositMapper.update(isNull(), any())).thenReturn(1);
+        com.ses.entity.Invoice invoice = new com.ses.entity.Invoice();
+        invoice.setId(55L);
+        invoice.setCustomerId(9L);
+        when(invoiceService.getById(55L)).thenReturn(invoice);
+
+        service.apply(1L, 55L);
+
+        ArgumentCaptor<com.ses.entity.PayerNameAlias> captor =
+                ArgumentCaptor.forClass(com.ses.entity.PayerNameAlias.class);
+        verify(payerNameAliasMapper).insert(captor.capture());
+        assertEquals("default", captor.getValue().getTenantId());
+        assertEquals(9L, captor.getValue().getCustomerId());
+        assertEquals("ヤマダシヨウジ", captor.getValue().getAliasKey());
+    }
+
+    @Test
+    void applyAutomatically_自動消込では振込名義を覚えない() {
+        LocalDate date = LocalDate.of(2026, 7, 20);
+        BankDeposit unresolved = depositEntity(1L, date, new BigDecimal("550000"), "山田商事株式会社", "未消込");
+        when(bankDepositMapper.selectOne(any())).thenReturn(unresolved);
+        InvoicePaymentResponse resp = new InvoicePaymentResponse();
+        resp.setId(50L);
+        when(invoiceService.addPayment(eq(55L), any())).thenReturn(resp);
+        when(bankDepositMapper.update(isNull(), any())).thenReturn(1);
+
+        service.applyAutomatically(1L, 55L);
+
+        verify(payerNameAliasMapper, never()).insert(any(com.ses.entity.PayerNameAlias.class));
+    }
+
+    @Test
+    void listPending_学習済みの振込名義は次から候補になるが自動消込の根拠にはしない() {
+        LocalDate date = LocalDate.of(2026, 7, 20);
+        BankDeposit unresolved = depositEntity(1L, date, new BigDecimal("550000"), "ｶ)ﾔﾏﾀﾞｼﾖｳｼﾞ", "未消込");
+        when(bankDepositMapper.selectList(any())).thenReturn(List.of(unresolved));
+        // 会社名カナ未登録で名義照合では合わない顧客
+        InvoiceBalanceDto inv = invoiceBalance(55L, "INV-55", 9L, "株式会社山田商事",
+                new BigDecimal("550000"), date);
+        when(invoiceMapper.selectOutstandingBalancesForTenant(any(), any())).thenReturn(List.of(inv));
+        com.ses.entity.PayerNameAlias alias = new com.ses.entity.PayerNameAlias();
+        alias.setTenantId("default");
+        alias.setCustomerId(9L);
+        alias.setAliasKey("ヤマダシヨウジ");
+        when(payerNameAliasMapper.selectList(any())).thenReturn(List.of(alias));
+
+        List<PendingDepositDto> pending = service.listPending();
+
+        assertEquals(1, pending.size());
+        ReconciliationCandidateDto candidate = pending.get(0).getCandidates().get(0);
+        assertFalse(candidate.isNameMatch());
+        assertTrue(candidate.isLearnedNameMatch());
+        assertTrue(candidate.isAmountMatch());
     }
 }

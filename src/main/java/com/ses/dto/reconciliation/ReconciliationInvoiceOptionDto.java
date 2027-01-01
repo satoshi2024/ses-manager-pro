@@ -14,5 +14,7 @@ public record ReconciliationInvoiceOptionDto(
         String billingMonth,
         String status,
         BigDecimal balance,
-        LocalDate dueDate) {
+        LocalDate dueDate,
+        /** 顧客の会社名カナが未登録か（#1712。振込名義と照合できないことを画面で知らせる） */
+        boolean customerNameKanaMissing) {
 }

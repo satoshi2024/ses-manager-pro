@@ -45,13 +45,25 @@ public class PaymentReconciliationServiceImpl implements PaymentReconciliationSe
     // スコア配分: 金額一致(高)・名義一致(中)・時期近傍(低)。高信頼(自動消込)は「金額一致＋名義一致」のみで判定し、
     // 時期は候補順位付けの補助情報として扱う（design 2章）。
     static final int WEIGHT_AMOUNT = 50;
+    /** 手数料候補（名義一致＋差が上限以下）の順位付け。金額完全一致より下に置く（#1709）。 */
+    static final int WEIGHT_FEE_CANDIDATE = 40;
     static final int WEIGHT_NAME = 30;
     static final int WEIGHT_DATE = 20;
+    /** 手数料候補とみなす差額の上限（円）のシステム設定キー（#1709）。 */
+    static final String FEE_LIMIT_CONFIG_KEY = "reconciliation.fee-limit-yen";
+    /** 設定が無い場合の手数料候補の上限（円）。 */
+    static final long DEFAULT_FEE_LIMIT_YEN = 1000L;
     static final long DATE_WINDOW_DAYS = 45;
     private static final int MAX_CANDIDATES = 5;
     private static final List<String> CORPORATE_SUFFIXES = List.of(
             "株式会社", "（株）", "(株)", "有限会社", "（有）", "(有)", "合同会社",
-            "一般社団法人", "公益社団法人", "特定非営利活動法人");
+            "合資会社", "（資）", "(資)", "合名会社", "（名）", "(名)",
+            "一般社団法人", "公益社団法人", "一般財団法人", "公益財団法人", "特定非営利活動法人");
+    /** 摘要・振込名義の前置き（#1712）。freeeの口座明細の摘要に付くことがある。 */
+    private static final List<String> PAYER_PREFIXES = List.of(
+            "振込", "フリコミ", "振替", "フリカエ", "入金", "ニユウキン");
+    /** 部分一致を認める最小文字数（短い会社名が別の会社の名義に含まれるだけで一致にしない。#1712）。 */
+    static final int NAME_PARTIAL_MIN_LENGTH = 4;
 
     private final BankDepositMapper bankDepositMapper;
     private final InvoiceMapper invoiceMapper;
@@ -93,6 +105,32 @@ public class PaymentReconciliationServiceImpl implements PaymentReconciliationSe
     /** 自社帳簿への切り替え状態（#1574 段8。テストslice互換のため任意注入）。 */
     @org.springframework.beans.factory.annotation.Autowired(required = false)
     private com.ses.service.gl.GlLedgerSwitchService glLedgerSwitchService;
+
+    /** 振込名義の学習（#1712。テストslice互換のため任意注入）。 */
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    private com.ses.mapper.PayerNameAliasMapper payerNameAliasMapper;
+
+    /** 手数料候補の上限設定（#1709。テストslice互換のため任意注入）。 */
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    private com.ses.service.SystemConfigService systemConfigService;
+
+    /** 手数料候補とみなす差額の上限（円）。設定が無ければ {@value #DEFAULT_FEE_LIMIT_YEN} 円、負の設定は0に倒す。 */
+    private BigDecimal feeLimit() {
+        return configuredFeeLimit(systemConfigService);
+    }
+
+    /**
+     * システム設定 {@code reconciliation.fee-limit-yen} の手数料上限（円）。
+     * 銀行明細画面の候補計算も入金消込と同じ上限を使うため、取得方法をここに一本化する
+     * （画面ごとに既定値へ倒すと、設定を変えた時に候補の出方が食い違う）。
+     * 設定サービスが無い（テストslice等）場合は既定値、負の設定は0に倒す。
+     */
+    public static BigDecimal configuredFeeLimit(com.ses.service.SystemConfigService systemConfigService) {
+        int configured = systemConfigService == null
+                ? (int) DEFAULT_FEE_LIMIT_YEN
+                : systemConfigService.getInt(FEE_LIMIT_CONFIG_KEY, (int) DEFAULT_FEE_LIMIT_YEN);
+        return BigDecimal.valueOf(Math.max(0, configured));
+    }
 
     private boolean viewerScoped() {
         return com.ses.service.security.EffectiveScopeIds.isScoped(dataScopeService, organizationScopeService);
@@ -203,9 +241,11 @@ public class PaymentReconciliationServiceImpl implements PaymentReconciliationSe
         // この母集団と強く一致する分だけを数え、他部門・他法人の取得件数を返さない（#638 / #1537）。
         List<InvoiceBalanceDto> balances = restricted || !unresolved.isEmpty()
                 ? outstandingBalances(tenantId, legalEntityId) : List.of();
+        java.util.Map<String, java.util.Set<Long>> learnedAliases = loadLearnedAliases(tenantId,
+                unresolved.stream().map(BankDeposit::getPayerName).toList());
         int autoMatchedCount = 0;
         for (BankDeposit deposit : unresolved) {
-            List<ReconciliationCandidateDto> candidates = scoreCandidates(deposit, balances);
+            List<ReconciliationCandidateDto> candidates = scoreCandidates(deposit, balances, learnedAliases);
             Long autoInvoiceId = resolveAutoMatch(candidates);
             if (autoInvoiceId != null && tryAutoApply(deposit.getId(), autoInvoiceId)) {
                 autoMatchedCount++;
@@ -218,9 +258,12 @@ public class PaymentReconciliationServiceImpl implements PaymentReconciliationSe
             return new ReconciliationFetchResultDto(
                     fetched.size(), newlyPersisted.size(), autoMatchedCount, (int) pendingCount);
         }
+        java.util.Map<String, java.util.Set<Long>> fetchedAliases = loadLearnedAliases(tenantId,
+                fetched.stream().map(BankDepositDto::getPayerName).toList());
         return new ReconciliationFetchResultDto(
-                (int) fetched.stream().filter(d -> stronglyMatchesAny(asDeposit(d), balances)).count(),
-                (int) newlyPersisted.stream().filter(d -> stronglyMatchesAny(asDeposit(d), balances)).count(),
+                (int) fetched.stream().filter(d -> provenMatchesAny(asDeposit(d), balances, fetchedAliases)).count(),
+                (int) newlyPersisted.stream()
+                        .filter(d -> provenMatchesAny(asDeposit(d), balances, fetchedAliases)).count(),
                 autoMatchedCount, listPending().size());
     }
 
@@ -301,6 +344,7 @@ public class PaymentReconciliationServiceImpl implements PaymentReconciliationSe
     /**
      * 自動消込は「候補のうち金額一致＋名義一致」がちょうど1件の場合のみ行う。
      * 複数該当する場合は取り違えを避けるため自動確定せず、候補提示に回す。
+     * 学習済み名義だけの一致（#1712）と手数料候補（#1709）は自動消込しない。
      */
     private Long resolveAutoMatch(List<ReconciliationCandidateDto> candidates) {
         List<ReconciliationCandidateDto> highConfidence = candidates.stream()
@@ -310,16 +354,59 @@ public class PaymentReconciliationServiceImpl implements PaymentReconciliationSe
     }
 
     /**
-     * 入金行を範囲内のものと証明できる強い一致か（#638）。入金行そのものは組織を持たないため、
-     * 自動消込と同じ「金額一致＋名義一致」を帰属の根拠にする。金額だけの一致は他部門の
-     * 振込でも普通に起こるため、名義の表示にも消込にも使わない。
+     * 入金行を範囲内のものと証明できる一致か（#638 / #1709）。入金行そのものは組織を持たないため、
+     * 「金額一致＋名義一致」か、手数料候補（名義一致＋差が上限以下）を帰属の根拠にする。
+     * 金額だけの一致は他部門の振込でも普通に起こるため、名義の表示にも消込にも使わない。
+     * 手数料候補は表示と手動消込の根拠にはなるが、自動消込の根拠にはしない
+     * （本当の不足を手数料として自動で消し込まないため）。
      */
-    private static boolean isStrongMatch(ReconciliationCandidateDto candidate) {
-        return candidate != null && candidate.isAmountMatch() && candidate.isNameMatch();
+    private static boolean isProvenMatch(ReconciliationCandidateDto candidate) {
+        return candidate != null
+                && ((candidate.isAmountMatch()
+                        && (candidate.isNameMatch() || candidate.isLearnedNameMatch()))
+                    || candidate.isFeeCandidate());
     }
 
-    private boolean stronglyMatchesAny(BankDeposit deposit, List<InvoiceBalanceDto> balances) {
-        return balances.stream().anyMatch(inv -> isStrongMatch(score(deposit, inv)));
+    private boolean provenMatchesAny(BankDeposit deposit, List<InvoiceBalanceDto> balances,
+                                     java.util.Map<String, java.util.Set<Long>> learnedAliases) {
+        BigDecimal limit = feeLimit();
+        return balances.stream().anyMatch(inv -> isProvenMatch(
+                score(deposit, inv, limit, isLearnedAlias(deposit.getPayerName(), inv, learnedAliases))));
+    }
+
+    /** 学習済み名義の対応（正規化名義 → 顧客ID集合）を読み込む（#1712）。 */
+    private java.util.Map<String, java.util.Set<Long>> loadLearnedAliases(
+            String tenantId, List<String> payerNames) {
+        if (payerNameAliasMapper == null || payerNames == null || payerNames.isEmpty()) {
+            return java.util.Map.of();
+        }
+        List<String> keys = payerNames.stream()
+                .map(PaymentReconciliationServiceImpl::payerAliasKey)
+                .filter(key -> key != null && !key.isEmpty())
+                .distinct()
+                .toList();
+        if (keys.isEmpty()) {
+            return java.util.Map.of();
+        }
+        java.util.Map<String, java.util.Set<Long>> aliases = new java.util.HashMap<>();
+        List<com.ses.entity.PayerNameAlias> rows = payerNameAliasMapper.selectList(
+                new LambdaQueryWrapper<com.ses.entity.PayerNameAlias>()
+                        .eq(com.ses.entity.PayerNameAlias::getTenantId, tenantId)
+                        .in(com.ses.entity.PayerNameAlias::getAliasKey, keys));
+        for (com.ses.entity.PayerNameAlias alias : rows == null ? List.<com.ses.entity.PayerNameAlias>of() : rows) {
+            aliases.computeIfAbsent(alias.getAliasKey(), k -> new java.util.HashSet<>())
+                    .add(alias.getCustomerId());
+        }
+        return aliases;
+    }
+
+    private static boolean isLearnedAlias(String payerName, InvoiceBalanceDto inv,
+                                          java.util.Map<String, java.util.Set<Long>> learnedAliases) {
+        if (learnedAliases == null || learnedAliases.isEmpty() || inv.getCustomerId() == null) {
+            return false;
+        }
+        java.util.Set<Long> customerIds = learnedAliases.get(payerAliasKey(payerName));
+        return customerIds != null && customerIds.contains(inv.getCustomerId());
     }
 
     private static BankDeposit asDeposit(BankDepositDto dto) {
@@ -333,7 +420,7 @@ public class PaymentReconciliationServiceImpl implements PaymentReconciliationSe
     /** 自動消込を試みる。他の入金との競合等で失敗しても呼び出し元(fetch)全体は継続する。 */
     private boolean tryAutoApply(Long depositId, Long invoiceId) {
         try {
-            applicationContext.getBean(PaymentReconciliationService.class).apply(depositId, invoiceId);
+            applicationContext.getBean(PaymentReconciliationService.class).applyAutomatically(depositId, invoiceId);
             return true;
         } catch (Exception e) {
             log.warn("入金自動消込に失敗しました depositId={} invoiceId={}", depositId, invoiceId, e);
@@ -357,14 +444,16 @@ public class PaymentReconciliationServiceImpl implements PaymentReconciliationSe
         }
 
         List<InvoiceBalanceDto> balances = outstandingBalances(tenantId, legalEntityId);
+        java.util.Map<String, java.util.Set<Long>> learnedAliases = loadLearnedAliases(tenantId,
+                unresolved.stream().map(BankDeposit::getPayerName).toList());
         List<PendingDepositDto> out = new ArrayList<>();
         for (BankDeposit deposit : unresolved) {
-            List<ReconciliationCandidateDto> candidates = scoreCandidates(deposit, balances);
+            List<ReconciliationCandidateDto> candidates = scoreCandidates(deposit, balances, learnedAliases);
             List<ReconciliationCandidateDto> top = candidates.stream().limit(MAX_CANDIDATES).toList();
             // 入金行そのものは組織・法人を持たない。scope中または複数法人環境では範囲内の請求書と
             // 強く一致する入金だけを見せ、金額が同じだけの他部門・他法人の振込名義・金額を返さない（#638 / #1537）。
             if (restricted && candidates.stream().noneMatch(
-                    PaymentReconciliationServiceImpl::isStrongMatch)) {
+                    PaymentReconciliationServiceImpl::isProvenMatch)) {
                 continue;
             }
 
@@ -389,15 +478,39 @@ public class PaymentReconciliationServiceImpl implements PaymentReconciliationSe
         return outstandingBalances(tenantId, legalEntityId).stream()
                 .map(inv -> new ReconciliationInvoiceOptionDto(
                         inv.getInvoiceId(), inv.getInvoiceNo(), inv.getCustomerName(),
-                        inv.getBillingMonth(), inv.getStatus(), inv.getBalance(), inv.getDueDate()))
+                        inv.getBillingMonth(), inv.getStatus(), inv.getBalance(), inv.getDueDate(),
+                        inv.getCustomerNameKana() == null || inv.getCustomerNameKana().isBlank()))
                 .toList();
     }
 
     @Override
     @Transactional(rollbackFor = Exception.class)
     public void apply(Long depositId, Long invoiceId) {
+        applyInternal(depositId, invoiceId, BigDecimal.ZERO, true);
+    }
+
+    @Override
+    @Transactional(rollbackFor = Exception.class)
+    public void apply(Long depositId, Long invoiceId, BigDecimal fee) {
+        applyInternal(depositId, invoiceId, fee, true);
+    }
+
+    @Override
+    @Transactional(rollbackFor = Exception.class)
+    public void applyAutomatically(Long depositId, Long invoiceId) {
+        // 自動消込では振込名義を学習しない（人が対応づけた名義だけを覚える。#1712）
+        applyInternal(depositId, invoiceId, BigDecimal.ZERO, false);
+    }
+
+    private void applyInternal(Long depositId, Long invoiceId, BigDecimal fee, boolean learnPayerName) {
         if (invoiceId == null) {
             throw BusinessException.of(400, "error.reconciliation.invoiceRequired");
+        }
+        // 手数料は0以上の整数（円）。負・小数は受け付けない（#1709）。
+        // 入金額＋手数料が残高を超える場合は addPayment の過入金検査が拒否する。
+        BigDecimal feeAmount = fee == null ? BigDecimal.ZERO : fee;
+        if (feeAmount.signum() < 0 || feeAmount.stripTrailingZeros().scale() > 0) {
+            throw BusinessException.of(400, "error.reconciliation.feeInvalid");
         }
         String tenantId = com.ses.service.accounting.AccountingTenantContextHolder.requireTenantContext();
         Long legalEntityId = resolveLegalEntityId();
@@ -431,9 +544,14 @@ public class PaymentReconciliationServiceImpl implements PaymentReconciliationSe
             // 請求書側のscope/法人検査（addPayment）だけでは、範囲外・他法人の入金行を範囲内・自法人の請求書へ
             // 消込できてしまう。行ロックを取ったこのトランザクションの中で、入金が対象の
             // 範囲内請求書と強く一致することを証明できない限り、存在しない入金として拒否する（#638 / #1537）。
+            BigDecimal limit = feeLimit();
+            java.util.Map<String, java.util.Set<Long>> learnedAliases =
+                    loadLearnedAliases(tenantId, List.of(deposit.getPayerName() == null
+                            ? "" : deposit.getPayerName()));
             boolean proven = outstandingBalances(tenantId, legalEntityId).stream()
                     .filter(inv -> invoiceId.equals(inv.getInvoiceId()))
-                    .anyMatch(inv -> isStrongMatch(score(deposit, inv)));
+                    .anyMatch(inv -> isProvenMatch(score(deposit, inv, limit,
+                            isLearnedAlias(deposit.getPayerName(), inv, learnedAliases))));
             if (!proven) {
                 throw BusinessException.of(404, "error.reconciliation.depositNotFound");
             }
@@ -443,7 +561,7 @@ public class PaymentReconciliationServiceImpl implements PaymentReconciliationSe
         InvoicePaymentCreateRequest request = new InvoicePaymentCreateRequest();
         request.setPaidDate(deposit.getDepositDate());
         request.setAmount(deposit.getAmount());
-        request.setFee(BigDecimal.ZERO);
+        request.setFee(feeAmount);
         request.setBankAccountId(deposit.getBankAccountId());
         request.setRemarks((csvDeposit ? "入金消込(銀行明細CSV) 摘要: " : "入金消込(freee) 振込名義: ")
                 + (deposit.getPayerName() != null ? deposit.getPayerName() : ""));
@@ -462,11 +580,15 @@ public class PaymentReconciliationServiceImpl implements PaymentReconciliationSe
             throw BusinessException.of(409, "error.reconciliation.alreadyReconciled");
         }
 
+        if (learnPayerName) {
+            learnPayerNameAlias(tenantId, invoiceId, deposit.getPayerName());
+        }
+
         // freee側でも同じ口座明細で取引を消込む（反映しないと月次照合で入金が INTERNAL_ONLY のまま残り締められない）。
         // 外部APIは呼ばず、同じトランザクションで反映ジョブを登録する（入金消込が確定したときだけ送られる）。
         // 登録は savepoint（NESTED）で行う。登録の失敗・競合でSESの消込を巻き戻さない（反映は要対応として残す）
         if (csvDeposit) {
-            markStatementLinePosted(deposit, payment.getId());
+            markStatementLinePosted(deposit, payment.getId(), feeAmount);
         }
         com.ses.service.accounting.SalesInvoiceIntegrationService sync =
                 salesInvoiceIntegration == null ? null : salesInvoiceIntegration.getIfAvailable();
@@ -481,7 +603,7 @@ public class PaymentReconciliationServiceImpl implements PaymentReconciliationSe
         } else if (!csvDeposit && sync != null) {
             try {
                 sync.enqueueDepositReconcile(depositId, deposit.getFreeeDepositId(), invoiceId, payment.getId(),
-                        deposit.getAmount());
+                        deposit.getAmount(), feeAmount);
             } catch (BusinessException e) {
                 if (e.getCode() == 409
                         && com.ses.service.integration.FreeeAccountingJobTypes.STOPPED_MESSAGE_KEY
@@ -502,6 +624,34 @@ public class PaymentReconciliationServiceImpl implements PaymentReconciliationSe
         }
     }
 
+    /**
+     * 人が対応づけた振込名義を顧客ごとに覚える（#1712）。次からその顧客の候補になる。
+     * 既に覚えている名義は重複登録しない。
+     */
+    private void learnPayerNameAlias(String tenantId, Long invoiceId, String payerName) {
+        if (payerNameAliasMapper == null || payerName == null || payerName.isBlank()) {
+            return;
+        }
+        String aliasKey = payerAliasKey(payerName);
+        if (aliasKey.isEmpty()) {
+            return;
+        }
+        com.ses.entity.Invoice invoice = invoiceService.getById(invoiceId);
+        if (invoice == null || invoice.getCustomerId() == null) {
+            return;
+        }
+        com.ses.entity.PayerNameAlias alias = new com.ses.entity.PayerNameAlias();
+        alias.setTenantId(tenantId);
+        alias.setCustomerId(invoice.getCustomerId());
+        alias.setAliasKey(aliasKey);
+        alias.setPayerName(payerName);
+        try {
+            payerNameAliasMapper.insert(alias);
+        } catch (DuplicateKeyException ignored) {
+            // 既に学習済み（冪等）
+        }
+    }
+
     /** CSV由来の入金は、対応する銀行明細が未処理の間だけ未消込一覧・自動消込へ載せる。 */
     private boolean isStatementLineUnprocessedOrFreee(BankDeposit deposit) {
         if (deposit == null || deposit.getStatementLineId() == null || bankStatementLineMapper == null) {
@@ -512,7 +662,7 @@ public class PaymentReconciliationServiceImpl implements PaymentReconciliationSe
     }
 
     /** CSV由来の入金を消し込んだら、銀行明細行も仕訳済にして対応づける（#1573）。 */
-    private void markStatementLinePosted(BankDeposit deposit, Long paymentId) {
+    private void markStatementLinePosted(BankDeposit deposit, Long paymentId, BigDecimal feeAmount) {
         if (bankStatementLineMapper == null || deposit.getStatementLineId() == null) {
             return;
         }
@@ -537,7 +687,7 @@ public class PaymentReconciliationServiceImpl implements PaymentReconciliationSe
                 link.setLinkType(com.ses.entity.gl.BankStatementLineLink.INVOICE_PAYMENT);
                 link.setTargetId(paymentId);
                 link.setAmount(deposit.getAmount());
-                link.setFeeAmount(BigDecimal.ZERO);
+                link.setFeeAmount(feeAmount == null ? BigDecimal.ZERO : feeAmount);
                 link.setCreatedByStatement(1);
                 link.setCreatedAt(java.time.LocalDateTime.now());
                 try {
@@ -558,29 +708,51 @@ public class PaymentReconciliationServiceImpl implements PaymentReconciliationSe
                 "/api/reconciliation/" + depositId + "/apply", 200, "FREEE_RECONCILE_NOT_QUEUED", false);
     }
 
-    private List<ReconciliationCandidateDto> scoreCandidates(BankDeposit deposit, List<InvoiceBalanceDto> balances) {
+    private List<ReconciliationCandidateDto> scoreCandidates(BankDeposit deposit, List<InvoiceBalanceDto> balances,
+                                                             java.util.Map<String, java.util.Set<Long>> learnedAliases) {
+        BigDecimal limit = feeLimit();
         return balances.stream()
-                .map(inv -> score(deposit, inv))
+                .map(inv -> score(deposit, inv, limit,
+                        isLearnedAlias(deposit.getPayerName(), inv, learnedAliases)))
                 .filter(Objects::nonNull)
                 .sorted(Comparator.comparingInt(ReconciliationCandidateDto::getScore).reversed()
                         .thenComparing(c -> c.getDueDate() != null ? c.getDueDate() : LocalDate.MAX))
                 .toList();
     }
 
-    public static ReconciliationCandidateDto score(BankDeposit deposit, InvoiceBalanceDto inv) {
+    /**
+     * 突合候補の算出。名義が合い、残高−入金額が {@code feeLimit} 以下（0より大きい）なら
+     * 手数料候補として差額を提示する（#1709）。手数料候補でも自動消込はしない
+     * （自動消込は金額・名義の完全一致だけ。{@link #resolveAutoMatch}）。
+     */
+    public static ReconciliationCandidateDto score(BankDeposit deposit, InvoiceBalanceDto inv, BigDecimal feeLimit) {
+        return score(deposit, inv, feeLimit, false);
+    }
+
+    /**
+     * 突合候補の算出（学習済み名義つき。#1712）。
+     * 学習済み名義は候補提示・手数料候補・範囲の証明に使うが、自動消込の根拠にはしない。
+     */
+    public static ReconciliationCandidateDto score(BankDeposit deposit, InvoiceBalanceDto inv, BigDecimal feeLimit,
+                                                   boolean learnedNameMatch) {
         boolean amountMatch = inv.getBalance() != null && deposit.getAmount() != null
                 && inv.getBalance().compareTo(deposit.getAmount()) == 0;
         boolean nameMatch = isNameMatch(inv.getCustomerName(), deposit.getPayerName())
                 || isKanaNameMatch(inv.getCustomerNameKana(), deposit.getPayerName());
         boolean dateNear = inv.getDueDate() != null && deposit.getDepositDate() != null
                 && Math.abs(ChronoUnit.DAYS.between(inv.getDueDate(), deposit.getDepositDate())) <= DATE_WINDOW_DAYS;
+        BigDecimal difference = inv.getBalance() != null && deposit.getAmount() != null
+                ? inv.getBalance().subtract(deposit.getAmount()) : null;
+        boolean feeCandidate = (nameMatch || learnedNameMatch) && difference != null && feeLimit != null
+                && difference.signum() > 0 && difference.compareTo(feeLimit) <= 0;
 
         // 期日近傍だけ（金額も名義も不一致）の請求書を候補にしない。無関係な候補が上位5件を占め、
         // 本来の請求書への消込を妨げるため（#421）。時期は金額/名義一致時の順位付け補助に限る。
-        if (!amountMatch && !nameMatch) {
+        if (!amountMatch && !nameMatch && !learnedNameMatch) {
             return null;
         }
-        int score = (amountMatch ? WEIGHT_AMOUNT : 0) + (nameMatch ? WEIGHT_NAME : 0) + (dateNear ? WEIGHT_DATE : 0);
+        int score = (amountMatch ? WEIGHT_AMOUNT : 0) + (feeCandidate ? WEIGHT_FEE_CANDIDATE : 0)
+                + ((nameMatch || learnedNameMatch) ? WEIGHT_NAME : 0) + (dateNear ? WEIGHT_DATE : 0);
 
         ReconciliationCandidateDto dto = new ReconciliationCandidateDto();
         dto.setInvoiceId(inv.getInvoiceId());
@@ -593,21 +765,36 @@ public class PaymentReconciliationServiceImpl implements PaymentReconciliationSe
         dto.setAmountMatch(amountMatch);
         dto.setNameMatch(nameMatch);
         dto.setDateNear(dateNear);
+        dto.setFeeCandidate(feeCandidate);
+        dto.setSuggestedFee(feeCandidate ? difference : BigDecimal.ZERO);
+        dto.setLearnedNameMatch(learnedNameMatch);
+        dto.setCustomerNameKanaMissing(
+                inv.getCustomerNameKana() == null || inv.getCustomerNameKana().isBlank());
         return dto;
     }
 
-    /** 顧客名と振込名義の正規化一致判定（法人格表記・空白を除去した部分一致）。 */
+    /**
+     * 顧客名と振込名義の正規化一致判定（#1712）。
+     * 法人格を外した後の完全一致、または短い方が {@value #NAME_PARTIAL_MIN_LENGTH} 文字以上の
+     * 部分一致を一致とする。1〜3文字の会社名（例「東」「エス」）が別の会社の名義
+     * （例「東京商事」「エスイーエス」）に含まれるだけでは一致にしない（自動消込の取り違え防止）。
+     */
     public static boolean isNameMatch(String customerName, String payerName) {
         String a = normalizeName(customerName);
         String b = normalizeName(payerName);
         if (a.isEmpty() || b.isEmpty()) {
             return false;
         }
-        return a.contains(b) || b.contains(a);
+        if (a.equals(b)) {
+            return true;
+        }
+        String shorter = a.length() <= b.length() ? a : b;
+        String longer = shorter == a ? b : a;
+        return shorter.length() >= NAME_PARTIAL_MIN_LENGTH && longer.contains(shorter);
     }
 
     /** 振込名義（銀行の半角カナ）の法人略号。先頭「ｶ)」・末尾「(ｶ」・途中「(ｶ)」の形で付く。 */
-    private static final String KANA_CORPORATE_ABBREVIATIONS = "カ|ユ|ド|シヤ|ザイ|トクヒ|イ|ガク|ギヨ|ノウ|シユウ|ホ|ゴ|メ";
+    private static final String KANA_CORPORATE_ABBREVIATIONS = "カ|ユ|ド|シヤ|ザイ|トクヒ|イ|ガク|ギヨ|ノウ|シユウ|ホ|ゴ|メ|シ";
     private static final java.util.regex.Pattern KANA_ABBREVIATION_HEAD =
             java.util.regex.Pattern.compile("^[(（]?(?:" + KANA_CORPORATE_ABBREVIATIONS + ")[)）]");
     private static final java.util.regex.Pattern KANA_ABBREVIATION_TAIL =
@@ -617,7 +804,9 @@ public class PaymentReconciliationServiceImpl implements PaymentReconciliationSe
     /** 会社名カナに書かれる法人格（小書き文字は大文字化した後の表記）。 */
     private static final List<String> KANA_CORPORATE_WORDS = List.of(
             "カブシキガイシヤ", "カブシキカイシヤ", "ユウゲンガイシヤ", "ユウゲンカイシヤ", "ゴウドウガイシヤ",
-            "ゴウドウカイシヤ", "イツパンシヤダンホウジン", "コウエキシヤダンホウジン", "トクテイヒエイリカツドウホウジン");
+            "ゴウドウカイシヤ", "ゴウシガイシヤ", "ゴウシカイシヤ", "ゴウメイガイシヤ", "ゴウメイカイシヤ",
+            "イツパンシヤダンホウジン", "コウエキシヤダンホウジン", "イツパンザイダンホウジン",
+            "コウエキザイダンホウジン", "トクテイヒエイリカツドウホウジン");
     /** 部分一致を認める最小文字数（短い名義の偶然一致で自動消込しない）。 */
     static final int KANA_PARTIAL_MIN_LENGTH = 4;
 
@@ -629,7 +818,7 @@ public class PaymentReconciliationServiceImpl implements PaymentReconciliationSe
     public static boolean isKanaNameMatch(String customerKana, String payerName) {
         String a = normalizeKana(customerKana);
         String b = normalizeKana(payerName);
-        if (a.isEmpty() || b.isEmpty() || !isKatakanaOnly(a) || !isKatakanaOnly(b)) {
+        if (a.isEmpty() || b.isEmpty() || !isKanaOrAlphanumeric(a) || !isKanaOrAlphanumeric(b)) {
             return false;
         }
         if (a.equals(b)) {
@@ -641,8 +830,9 @@ public class PaymentReconciliationServiceImpl implements PaymentReconciliationSe
     }
 
     /**
-     * カナ表記の正規化: NFKC（半角カナ→全角・濁点合成）、ひらがな→カタカナ、小書き文字→大文字
-     * （銀行は「ショウ」を「シヨウ」と表記する）、長音・ハイフン・空白・記号の除去、法人略号と法人格の除去。
+     * カナ表記の正規化: NFKC（半角カナ→全角・濁点合成・全角英数字→半角）、ひらがな→カタカナ、小書き文字→大文字
+     * （銀行は「ショウ」を「シヨウ」と表記する）、長音・ハイフン・空白・記号の除去、
+     * 「振込」「フリコミ」等の前置きの除去、法人略号と法人格の除去、英字の大文字化（#1712）。
      */
     public static String normalizeKana(String s) {
         if (s == null || s.isBlank()) {
@@ -661,7 +851,8 @@ public class PaymentReconciliationServiceImpl implements PaymentReconciliationSe
                 default -> ch;
             });
         }
-        n = sb.toString().replaceAll("[\\s　ー‐－\\-・.．,，、]", "");
+        n = sb.toString().replaceAll("[\\s　ー‐－\\-・.．,，、]", "").toUpperCase();
+        n = stripPayerPrefixes(n);
         n = KANA_ABBREVIATION_HEAD.matcher(n).replaceFirst("");
         n = KANA_ABBREVIATION_TAIL.matcher(n).replaceFirst("");
         n = KANA_ABBREVIATION_MIDDLE.matcher(n).replaceAll("");
@@ -671,18 +862,54 @@ public class PaymentReconciliationServiceImpl implements PaymentReconciliationSe
         return n;
     }
 
-    private static boolean isKatakanaOnly(String s) {
-        return s.chars().allMatch(c -> (c >= 'ァ' && c <= 'ヺ') || c == 'ヽ' || c == 'ヾ');
+    /** カタカナと英数字だけか（英数字を含む会社名カナ・振込名義も照合する。#1712）。漢字は対象外。 */
+    private static boolean isKanaOrAlphanumeric(String s) {
+        return s.chars().allMatch(c -> (c >= 'ァ' && c <= 'ヺ') || c == 'ヽ' || c == 'ヾ'
+                || (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9'));
     }
 
+    /** 「振込」「フリコミ」等の前置きを外す（繰り返し付いていても外す）。 */
+    private static String stripPayerPrefixes(String n) {
+        boolean stripped = true;
+        while (stripped) {
+            stripped = false;
+            for (String prefix : PAYER_PREFIXES) {
+                if (n.startsWith(prefix) && n.length() > prefix.length()) {
+                    n = n.substring(prefix.length());
+                    stripped = true;
+                }
+            }
+        }
+        return n;
+    }
+
+    /**
+     * 顧客名・振込名義の正規化: NFKC（全角・半角の英数字と半角カナをそろえる）、空白の除去、
+     * 「振込」等の前置きの除去、法人格の除去、英字の小文字化（#1712）。
+     */
     static String normalizeName(String s) {
         if (s == null) {
             return "";
         }
-        String n = s.replaceAll("[\\s　]+", "");
+        String n = java.text.Normalizer.normalize(s, java.text.Normalizer.Form.NFKC)
+                .replaceAll("[\\s　]+", "");
+        n = stripPayerPrefixes(n.toUpperCase());
         for (String suffix : CORPORATE_SUFFIXES) {
             n = n.replace(suffix, "");
         }
         return n.toLowerCase();
+    }
+
+    /**
+     * 学習（#1712）のキーになる正規化した振込名義。
+     * カナ・英数字の名義はカナ正規化、それ以外は名前正規化を使う。
+     * 法人格・略号・前置きの表記ゆれを吸収し、同じ会社の名義は同じキーになる。
+     */
+    public static String payerAliasKey(String payerName) {
+        String kana = normalizeKana(payerName);
+        if (!kana.isEmpty() && isKanaOrAlphanumeric(kana)) {
+            return kana;
+        }
+        return normalizeName(payerName);
     }
 }

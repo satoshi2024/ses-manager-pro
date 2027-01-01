@@ -86,6 +86,32 @@ public class IntegrationConnection {
      */
     private LocalDateTime refreshLeaseExpiresAt;
 
+    /**
+     * 接続ごとの送信抑制期限（#1711）。freeeの利用制限（403）やレート制限（429）を
+     * 受けたら、この時刻までこの接続の送信を止める。NULL = 抑制なし。
+     */
+    private LocalDateTime sendSuspendedUntil;
+
+    /**
+     * 送信抑制の種別（#1711）: FORBIDDEN_SUSPECT（読み取りの403が利用制限の可能性。
+     * 期限後に1件だけ試し、再び403なら権限誤りと確定する）/ FORBIDDEN_SUSPECT_WRITE
+     * （書き込みの403。同上だが読み取りの成功では消えず、書き込みの成功でだけ消える）/
+     * FORBIDDEN_CONFIRMED（読み取りの権限確定。GET成功で消える）/
+     * FORBIDDEN_CONFIRMED_WRITE（書き込みの権限確定。書き込みの成功でだけ消える）/
+     * RATE_LIMITED（429）。NULL = 抑制なし。
+     */
+    private String sendSuspensionKind;
+
+    /** API呼び出し回数の集計日（#1716）。 */
+    private java.time.LocalDate apiCallDate;
+
+    /** 集計日のAPI呼び出し回数（#1716）。日次上限の接近を管理者へ知らせるために数える。 */
+    @Builder.Default
+    private Integer apiCallCount = 0;
+
+    /** 日次上限の通知を出した日（#1716。1日1回まで）。 */
+    private java.time.LocalDate apiDailyLimitAlertedDate;
+
     private LocalDateTime createdAt;
     private LocalDateTime updatedAt;
 

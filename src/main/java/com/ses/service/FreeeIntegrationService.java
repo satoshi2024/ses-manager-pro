@@ -54,6 +54,11 @@ public interface FreeeIntegrationService {
      */
     void refreshForced();
     /**
+     * 401になったトークンの版（token_version）を渡す強制refresh（#1717）。
+     * DBの版が観測版より新しければ、他スレッド／他ノードが更新済みなので外部refreshしない。
+     */
+    void refreshForced(Integer observedTokenVersion);
+    /**
      * OAuth/refresh共通基盤を使う認証付きGET。401時はrefreshを1回だけ実行して再試行し、
      * 429はexponential backoff、timeout/5xxは503 BusinessExceptionへ変換する。
      * 秘密情報（access/refresh token）はログへ出力しない。

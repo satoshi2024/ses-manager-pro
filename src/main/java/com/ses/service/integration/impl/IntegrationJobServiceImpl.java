@@ -45,6 +45,34 @@ public class IntegrationJobServiceImpl extends ServiceImpl<IntegrationJobMapper,
     private GlLedgerSwitchService glLedgerSwitchService;
 
     /**
+     * 接続ごとの送信抑制（#1711）の参照・解除用。既存テストslice互換のため任意注入で、
+     * 未配線の間は抑制判定を通さない（抑制を設定する側も同じ配線で動く）。
+     */
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    private com.ses.mapper.IntegrationConnectionMapper integrationConnectionMapper;
+
+    /** 利用制限による待機の合計上限（時間）。試行回数に数えない代わりの歯止め（#1711）。 */
+    static final int SEND_WAIT_MAX_HOURS = 72;
+
+    /** 試行回数に数えない待機になるエラーコード（利用制限の可能性・レート制限。#1711/#1716）。 */
+    private static boolean isRateLimitWait(String errorCode) {
+        return "RATE_LIMIT_SUSPECTED".equals(errorCode) || "RATE_LIMITED".equals(errorCode);
+    }
+
+    /**
+     * 外部へ反映されたか確定できない結果不明の試行のエラーコード。最後のエラーコードが
+     * 待機超過（RATE_LIMIT_WAIT_EXCEEDED）等で上書きされても区別できるよう、
+     * {@link IntegrationJobService#RESULT_UNKNOWN_EVENT} イベントとして残す。
+     */
+    private static final java.util.Set<String> RESULT_UNKNOWN_ERROR_CODES = java.util.Set.of(
+            "TIMEOUT", "SERVER_ERROR", "UNKNOWN_ERROR", "EXTERNAL_API_ERROR", "UNAUTHORIZED",
+            "JOB_EXECUTION_EXCEPTION", "EXPENSE_JOB_EXCEPTION", "PAYMENT_SYNC_EXCEPTION", "STALE_LEASE");
+
+    private static boolean isResultUnknown(String errorCode) {
+        return errorCode != null && RESULT_UNKNOWN_ERROR_CODES.contains(errorCode);
+    }
+
+    /**
      * 切り替え済み法人の freee会計送信ジョブを新規に作らせない（#1574 段8）。
      *
      * <p>法人IDが無い会計ジョブはここでは止めない。作成経路は
@@ -150,6 +178,16 @@ public class IntegrationJobServiceImpl extends ServiceImpl<IntegrationJobMapper,
         if (job.getNextRetryAt() != null && job.getNextRetryAt().isAfter(LocalDateTime.now())) {
             return null;
         }
+        // #1711: 接続が送信抑制中（利用制限・レート制限）はclaimしない。
+        // 試行回数も増やさず、ほかの接続のジョブだけを進める。
+        if (integrationConnectionMapper != null && job.getConnectionId() != null) {
+            com.ses.entity.IntegrationConnection conn =
+                    integrationConnectionMapper.selectById(job.getConnectionId());
+            if (conn != null && conn.getSendSuspendedUntil() != null
+                    && conn.getSendSuspendedUntil().isAfter(LocalDateTime.now())) {
+                return null;
+            }
+        }
 
         String fromStatus = job.getStatus();
         LocalDateTime now = LocalDateTime.now();
@@ -189,6 +227,10 @@ public class IntegrationJobServiceImpl extends ServiceImpl<IntegrationJobMapper,
             return;
         }
 
+        // #1711: ここでは接続の送信抑制を解かない。ジョブの成功には、既存取引の
+        // 採用・取消済みの確認など読み取りだけで終わる成功も含まれるため、無条件に
+        // 解くと書き込みの403の印・権限確定まで消えてしまう。実際に書き込みが
+        // 成功した場合はProvider側（executeWith401Recovery）が書き込みの印を消す。
         recordEvent(jobId, fromStatus, "SUCCEEDED", SafeErrorPolicy.safeJobMessage("SUCCESS", safeDetail));
     }
 
@@ -210,16 +252,44 @@ public class IntegrationJobServiceImpl extends ServiceImpl<IntegrationJobMapper,
             return;
         }
 
-        if (job.getAttemptCount() >= job.getMaxAttempts()) {
+        boolean rateLimitWait = isRateLimitWait(errorCode);
+        LocalDateTime now = LocalDateTime.now();
+        if (isResultUnknown(errorCode)) {
+            // 試行上限超過で最後のコードが上書きされても、結果不明の試行を区別して残す
+            recordEvent(jobId, job.getStatus(), RESULT_UNKNOWN_EVENT,
+                    SafeErrorPolicy.safeJobMessage(errorCode, errorMessageSafe));
+        }
+        if (rateLimitWait) {
+            // #1711: 利用制限の待機は試行回数に数えない。代わりに合計待機時間で上限を置く
+            LocalDateTime waitStartedAt = job.getSendWaitStartedAt() != null
+                    ? job.getSendWaitStartedAt() : now;
+            if (waitStartedAt.plusHours(SEND_WAIT_MAX_HOURS).isBefore(now)) {
+                failRateLimitWaitExceeded(job);
+                return;
+            }
+        } else if (job.getAttemptCount() >= job.getMaxAttempts()) {
             markFailed(jobId, "MAX_ATTEMPTS_EXCEEDED", "error.integration.maxAttemptsExceeded");
             return;
         }
 
+        // #1716: 5xx・タイムアウトの待機は試行ごとに延ばす（30秒→60秒→120秒…上限30分）
+        int effectiveBackoff = backoffSeconds;
+        if ("SERVER_ERROR".equals(errorCode) || "TIMEOUT".equals(errorCode)) {
+            int attempt = job.getAttemptCount() != null ? job.getAttemptCount() : 1;
+            int exponential = 30 << Math.min(Math.max(attempt - 1, 0), 6);
+            effectiveBackoff = Math.max(backoffSeconds, Math.min(exponential, 1800));
+        }
         String fromStatus = job.getStatus();
-        LocalDateTime nextRetry = LocalDateTime.now().plusSeconds(Math.max(1, backoffSeconds));
+        LocalDateTime nextRetry = now.plusSeconds(Math.max(1, effectiveBackoff));
         int updated = baseMapper.updateStatusToRetryable(
                 jobId, job.getVersion(), SafeErrorPolicy.safeErrorCode(errorCode),
-                SafeErrorPolicy.errorCategory(errorCode), SafeErrorPolicy.safeJobMessage(errorCode, errorMessageSafe), nextRetry);
+                SafeErrorPolicy.errorCategory(errorCode), SafeErrorPolicy.safeJobMessage(errorCode, errorMessageSafe),
+                nextRetry,
+                // claimで増えた試行回数を、利用制限の待機では戻す
+                rateLimitWait ? -1 : 0,
+                rateLimitWait
+                        ? (job.getSendWaitStartedAt() != null ? job.getSendWaitStartedAt() : now)
+                        : null);
         if (updated == 0) {
             log.warn("連携ジョブ再試行遷移のCASに失敗: jobId={}", jobId);
             return;
@@ -227,6 +297,21 @@ public class IntegrationJobServiceImpl extends ServiceImpl<IntegrationJobMapper,
 
         recordEvent(jobId, fromStatus, "RETRYABLE",
                 SafeErrorPolicy.safeJobMessage(errorCode, errorMessageSafe));
+    }
+
+    /** 待機上限超過の失敗。待機の試行は試行回数に数えず、結果不明の試行の有無はイベントで区別する。 */
+    private void failRateLimitWaitExceeded(IntegrationJob job) {
+        String errorCode = "RATE_LIMIT_WAIT_EXCEEDED";
+        String safeMessage = "error.accounting.freeeRateLimitWaitExceeded";
+        int updated = baseMapper.transitionRateLimitWaitExceeded(job.getId(), job.getVersion(),
+                errorCode, SafeErrorPolicy.errorCategory(errorCode),
+                SafeErrorPolicy.safeJobMessage(errorCode, safeMessage));
+        if (updated == 0) {
+            log.warn("連携ジョブ待機超過遷移のCASに失敗: jobId={}", job.getId());
+            return;
+        }
+        recordEvent(job.getId(), job.getStatus(), "FAILED",
+                SafeErrorPolicy.safeJobMessage(errorCode, safeMessage));
     }
 
     @Override
@@ -248,6 +333,10 @@ public class IntegrationJobServiceImpl extends ServiceImpl<IntegrationJobMapper,
             return;
         }
 
+        if (isResultUnknown(errorCode)) {
+            recordEvent(jobId, fromStatus, RESULT_UNKNOWN_EVENT,
+                    SafeErrorPolicy.safeJobMessage(errorCode, safeMessage));
+        }
         recordEvent(jobId, fromStatus, "FAILED", SafeErrorPolicy.safeJobMessage(errorCode, safeMessage));
     }
 
@@ -392,14 +481,8 @@ public class IntegrationJobServiceImpl extends ServiceImpl<IntegrationJobMapper,
 
     @Override
     public List<IntegrationJob> listDueJobs(int limit) {
-        LocalDateTime now = LocalDateTime.now();
-        return baseMapper.selectList(new LambdaQueryWrapper<IntegrationJob>()
-                .in(IntegrationJob::getStatus, "PENDING", "RETRYABLE")
-                .and(w -> w.isNull(IntegrationJob::getNextRetryAt)
-                        .or().le(IntegrationJob::getNextRetryAt, now))
-                .eq(IntegrationJob::getDeletedFlag, 0)
-                .orderByAsc(IntegrationJob::getId)
-                .last("LIMIT " + Math.min(limit, 100)));
+        // #1711: 送信抑制中の接続のジョブは取らない（ほかの接続は進める）
+        return baseMapper.selectDueJobsExcludingSuspended(LocalDateTime.now(), Math.min(limit, 100));
     }
 
     @Override

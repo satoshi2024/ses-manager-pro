@@ -80,6 +80,10 @@ public class FreeeIntegrationServiceImpl extends ServiceImpl<FreeeConnectionMapp
     private static final int PAGE_SIZE = 100;
     /** 外部待機の総上限（ms）。 */
     private static final long MAX_BACKOFF_MS = 30_000L;
+    /** 利用制限の可能性がある403で送信を止める秒数（#1711。公式仕様: 約10分で再び使える）。 */
+    private static final int FORBIDDEN_SUSPEND_SECONDS = 600;
+    /** 403の印を付けてからこの秒数を超えたら、次の403は初回として扱い直す（#1711）。 */
+    private static final int FORBIDDEN_SUSPECT_STALE_SECONDS = 3600;
 
     /** pagination上限（testで縮小可能なseam。上限到達は空データとして扱わない）。 */
     private int maxPages = MAX_PAGES;
@@ -138,8 +142,16 @@ public class FreeeIntegrationServiceImpl extends ServiceImpl<FreeeConnectionMapp
         return transactionTemplate.execute(status -> action.get());
     }
 
-    /** refresh開始時に短TXで確定するスナップショット（HTTPはTX外）。 */
-    private record RefreshClaim(Long connectionId, String observedRefreshEncrypted, String plainRefreshToken) {
+    /** refresh開始時に確定するスナップショット（HTTPはTX外。#1717で版とリースを持つ）。 */
+    private record RefreshClaim(FreeeConnection connection, int observedTokenVersion, String leaseToken,
+                                String plainRefreshToken) {
+        Long connectionId() {
+            return connection.getId();
+        }
+    }
+
+    private static int tokenVersionOf(FreeeConnection c) {
+        return c == null || c.getTokenVersion() == null ? 1 : c.getTokenVersion();
     }
 
     /** testで実sleepさせないためのseam（design §11）。 */
@@ -170,6 +182,14 @@ public class FreeeIntegrationServiceImpl extends ServiceImpl<FreeeConnectionMapp
 
     @Value("${freee.token-encryption-key:change-me-change-me-change-me-1234}")
     private String encryptionKey;
+
+    /**
+     * 会計接続の暗号鍵の実効値（{@code freee.accounting.token-encryption-key}。#1717）。
+     * 専用鍵（FREEE_ACCOUNTING_TOKEN_ENCRYPTION_KEY）未指定時は共通鍵へ解決される。
+     * 専用鍵が空文字の場合は空のままとなり、起動時検査と暗号化前の検査で止まる。
+     */
+    @Value("${freee.accounting.token-encryption-key:${FREEE_ACCOUNTING_TOKEN_ENCRYPTION_KEY:${freee.token-encryption-key:}}}")
+    private String accountingEncryptionKey;
 
     @Value("${spring.profiles.active:dev}")
     private String activeProfile;
@@ -205,14 +225,25 @@ public class FreeeIntegrationServiceImpl extends ServiceImpl<FreeeConnectionMapp
         validateOfficialBase("oauth", oauthBase, "accounts.secure.freee.co.jp");
         validateOfficialBase("hr-api", hrApiBase, "api.freee.co.jp");
         validateOfficialBase("api", apiBase, "api.freee.co.jp");
+        // #1717: 会計接続の実効鍵が共通鍵と違う（専用鍵を設定した）場合は、その空・長さ・
+        // 開発用値も検査する。共通鍵だけ検査していると、専用鍵が空／短い／開発用値のまま
+        // 会計トークンを暗号化してしまう。専用鍵未指定時は実効鍵＝共通鍵のため二重に止めない
+        // （連携無効時に共通鍵の開発用値だけで起動を止めない）。
+        boolean accountingKeyDiffers = accountingEncryptionKey == null
+                || !accountingEncryptionKey.equals(encryptionKey);
+        if (accountingKeyDiffers && isWeakEncryptionKey(accountingEncryptionKey)) {
+            throw new IllegalStateException("freee.accounting.token-encryption-key（会計接続専用の暗号鍵）は"
+                    + "32文字以上の非開発用値を設定してください（空文字も不可）");
+        }
         if (!enabled) {
             log.info("freee連携は無効です（freee.enabled=false）。client設定の起動時検査を行わず、認可も開始しません");
             return;
         }
         if (isBlank(clientId) || isBlank(clientSecret) || isBlank(redirectUri)
-                || isWeakEncryptionKey()) {
+                || isWeakEncryptionKey() || isWeakEncryptionKey(accountingEncryptionKey)) {
             throw new IllegalStateException("freee連携を有効にする場合（freee.enabled=true）は client-id, client-secret, "
-                    + "redirect-uri(HTTPS), token-encryption-key（32文字以上の非開発用値）を一式設定してください");
+                    + "redirect-uri(HTTPS), token-encryption-key, accounting.token-encryption-key"
+                    + "（いずれも32文字以上の非開発用値）を一式設定してください");
         }
         URI redirect = URI.create(redirectUri);
         if (!"https".equalsIgnoreCase(redirect.getScheme())) {
@@ -255,8 +286,13 @@ public class FreeeIntegrationServiceImpl extends ServiceImpl<FreeeConnectionMapp
 
     /** #1481と同種: 短い鍵・開発用既定値のままprodで接続させない（カレンダー側のフォールバック先でもある）。 */
     private boolean isWeakEncryptionKey() {
-        return encryptionKey == null || encryptionKey.length() < 32
-                || encryptionKey.startsWith("change-me") || encryptionKey.startsWith("dev-only");
+        return isWeakEncryptionKey(encryptionKey);
+    }
+
+    private static boolean isWeakEncryptionKey(String key) {
+        return key == null || key.length() < 32
+                || key.startsWith("change-me") || key.startsWith("dev-only")
+                || key.startsWith("ses-manager-pro-default");
     }
 
     private static boolean isBlank(String value) {
@@ -287,19 +323,31 @@ public class FreeeIntegrationServiceImpl extends ServiceImpl<FreeeConnectionMapp
         UsersMeCompany company = verifyCompanyAdmin(grant.accessToken(), grant.companyId());
 
         FreeeConnection existing = latestActiveRow();
-        FreeeConnection c = existing == null ? new FreeeConnection() : existing;
-        c.setCompanyId(grant.companyId());
-        c.setCompanyName(company.name());
-        c.setAccessTokenEncrypted(encrypt(grant.accessToken()));
-        c.setRefreshTokenEncrypted(encrypt(grant.refreshToken()));
-        c.setTokenExpiresAt(LocalDateTime.now().plusSeconds(grant.expiresIn()));
-        c.setConnectedBy(userId);
-        c.setConnectionStatus(STATUS_CONNECTED);
+        String accessEnc = encrypt(grant.accessToken());
+        String refreshEnc = encrypt(grant.refreshToken());
+        LocalDateTime expiresAt = LocalDateTime.now().plusSeconds(grant.expiresIn());
         inTransaction(() -> {
             if (existing == null) {
+                FreeeConnection c = new FreeeConnection();
+                c.setCompanyId(grant.companyId());
+                c.setCompanyName(company.name());
+                c.setAccessTokenEncrypted(accessEnc);
+                c.setRefreshTokenEncrypted(refreshEnc);
+                c.setTokenExpiresAt(expiresAt);
+                c.setConnectedBy(userId);
+                c.setConnectionStatus(STATUS_CONNECTED);
+                c.setTokenVersion(1);
                 connectionMapper.insert(c);
             } else {
-                connectionMapper.updateById(c);
+                // #1717: 接続し直しは版を進めて更新中リースを消す。途中だった更新の
+                // 確定CASを失敗させ、古い結果で新しいトークンを上書きさせない。
+                // 保存が0件（直前に別の更新が確定）なら成功とせず409にする。
+                int updated = connectionMapper.saveReconnectCas(existing.getId(),
+                        tokenVersionOf(existing), grant.companyId(), company.name(),
+                        accessEnc, refreshEnc, expiresAt, userId, LocalDateTime.now());
+                if (updated == 0) {
+                    throw new BusinessException(409, "接続情報が更新されています。もう一度接続してください。");
+                }
             }
             return null;
         });
@@ -1221,7 +1269,9 @@ public class FreeeIntegrationServiceImpl extends ServiceImpl<FreeeConnectionMapp
      *   <li>401はerror codeを分類: expired_access_token等→refresh 1回＋元GET 1回、
      *       re_authorization_required→REAUTH_REQUIRED、user_do_not_have_permission→403（retryなし）、
      *       未知codeはrefresh 1回の後に失敗（無限refreshしない）</li>
-     *   <li>429はRetry-After/backoffで最大3回</li>
+     *   <li>429はRetry-After/backoffで最大3回。Retry-Afterが内部待機の上限より
+     *       長い場合と再試行を使い切った場合は、接続の送信を止めたうえで待つ秒数を
+     *       例外に載せて呼び出し側に残りを止めさせる</li>
      *   <li>GETの5xx/timeoutはretryServerErrors時のみ最大2回（S11のapiGet/apiPostは従来どおり即503）</li>
      *   <li>403/404/400等はretryしない</li>
      * </ul>
@@ -1247,6 +1297,14 @@ public class FreeeIntegrationServiceImpl extends ServiceImpl<FreeeConnectionMapp
             applicationContext.getBean(FreeeIntegrationService.class).refresh();
             c = latestActiveRow();
         }
+        // #1711: 接続が送信抑制中（利用制限・レート制限）はfreeeへ送らずに待たせる。
+        // 抑制が解けるまでの残り秒数を例外に載せ、呼び出し側がその時刻まで
+        // 一度で待てるようにする（短い間隔で空振りさせない）。
+        if (c.getSendSuspendedUntil() != null && c.getSendSuspendedUntil().isAfter(LocalDateTime.now())) {
+            throw BusinessException.rateLimited("RATE_LIMITED".equals(c.getSendSuspensionKind())
+                    ? "error.payroll.rateLimited" : "error.payroll.rateLimitSuspected",
+                    remainingSeconds(c.getSendSuspendedUntil()));
+        }
         HttpHeaders h = headers(method, decrypt(c.getAccessTokenEncrypted()), idempotencyKey, correlation);
         // 401はrefresh 1回に限定する（platform-invariants §7: 無限refreshしない）。
         boolean refreshed = false;
@@ -1255,12 +1313,35 @@ public class FreeeIntegrationServiceImpl extends ServiceImpl<FreeeConnectionMapp
         while (true) {
             try {
                 HttpEntity<?> entity = body == null ? new HttpEntity<>(h) : new HttpEntity<>(body, h);
-                return restTemplate.exchange(baseUrl + path, method, entity, JsonNode.class).getBody();
+                JsonNode result = restTemplate.exchange(baseUrl + path, method, entity, JsonNode.class).getBody();
+                // #1711: 成功したら送信抑制（利用制限の疑い等）を解く。ただし書き込みの403の印
+                // （FORBIDDEN_SUSPECT_WRITE / FORBIDDEN_CONFIRMED_WRITE）は、読み取りの成功では
+                // 消さない。読み取り権限だけある接続では、送信前のGET成功で印が消えると送信403が
+                // 毎回「初めての403」になり、権限不足と確定しないまま待機を繰り返すため。
+                // 読み取りの権限確定（FORBIDDEN_CONFIRMED）は、GET成功で権限が直ったと言える
+                // ため消す（残すと後日の一時的な403まで権限不足として即時失敗させる）。
+                if (c.getSendSuspensionKind() != null) {
+                    if (isWriteMethod(method)) {
+                        connectionMapper.clearSendSuspension(c.getId(), LocalDateTime.now());
+                        c.setSendSuspensionKind(null);
+                        c.setSendSuspendedUntil(null);
+                    } else if ("FORBIDDEN_SUSPECT".equals(c.getSendSuspensionKind())
+                            || "FORBIDDEN_CONFIRMED".equals(c.getSendSuspensionKind())
+                            || "RATE_LIMITED".equals(c.getSendSuspensionKind())) {
+                        connectionMapper.clearReadSendSuspension(c.getId(), LocalDateTime.now());
+                        c.setSendSuspensionKind(null);
+                        c.setSendSuspendedUntil(null);
+                    }
+                }
+                return result;
             } catch (org.springframework.web.client.HttpClientErrorException.Unauthorized ex) {
                 String code = errorCode(ex.getResponseBodyAsByteArray());
                 if ("re_authorization_required".equals(code)) {
-                    // REV-009: entity全体ではなくconnection_statusだけをtargeted UPDATEする
-                    connectionMapper.updateConnectionStatus(c.getId(), STATUS_REAUTH_REQUIRED);
+                    // REV-009: entity全体ではなくconnection_statusだけをtargeted UPDATEする。
+                    // #1717: 401になったトークンの版のままのときだけ遷移し、接続し直し後の
+                    // 新しい接続を古い401で再認証必要にしない。
+                    connectionMapper.updateConnectionStatusCas(c.getId(), tokenVersionOf(c),
+                            STATUS_REAUTH_REQUIRED);
                     throw BusinessException.of("error.payroll.reauthRequired");
                 }
                 if ("user_do_not_have_permission".equals(code)) {
@@ -1273,16 +1354,35 @@ public class FreeeIntegrationServiceImpl extends ServiceImpl<FreeeConnectionMapp
                     // reauthRequired と同様に業務エラーとして 400 を返す。
                     throw BusinessException.of(400, "error.payroll.tokenError");
                 }
-                applicationContext.getBean(FreeeIntegrationService.class).refreshForced();
+                // #1717: 401になったトークンの版を渡し、既に更新済みなら外部refreshしない
+                applicationContext.getBean(FreeeIntegrationService.class).refreshForced(tokenVersionOf(c));
                 c = latestActiveRow();
                 h = headers(method, decrypt(c.getAccessTokenEncrypted()), idempotencyKey, correlation);
                 refreshed = true;
             } catch (org.springframework.web.client.HttpClientErrorException.TooManyRequests ex) {
                 rateLimitAttempts++;
-                if (rateLimitAttempts >= 3) {
-                    log.warn("freee API rate limit exceeded: status=429 requestId={} correlationId={}",
-                            requestId(ex), correlation);
-                    throw BusinessException.of(429, "error.payroll.rateLimited");
+                Integer retryAfterSeconds = retryAfterSeconds(ex);
+                // Retry-Afterが内部待機の上限より長い場合は、指示に反して早く
+                // 再試行しない。再試行を使い切った場合も含め、接続の送信を
+                // Retry-Afterの間止めたうえで（#1716）、待つ秒数を例外に載せて
+                // 呼び出し側（裏ジョブ）に残りを止めて待たせる（#1715）。
+                if (rateLimitAttempts >= 3
+                        || (retryAfterSeconds != null && retryAfterSeconds * 1000L > MAX_BACKOFF_MS)) {
+                    long waitMs = retryAfterMillis(ex);
+                    int waitSeconds = (int) Math.max(1, waitMs / 1000);
+                    // 書き込み403の印・権限確定の印は429で上書きしない（#1711）。
+                    // RATE_LIMITEDに変わると読み取りの成功で消え、送信403が再び
+                    // 「初めての403」になって権限確定が遅れるため、期限だけ延ばす。
+                    String suspensionKind = "FORBIDDEN_SUSPECT_WRITE".equals(c.getSendSuspensionKind())
+                            || "FORBIDDEN_CONFIRMED".equals(c.getSendSuspensionKind())
+                            || "FORBIDDEN_CONFIRMED_WRITE".equals(c.getSendSuspensionKind())
+                            ? c.getSendSuspensionKind() : "RATE_LIMITED";
+                    connectionMapper.suspendSending(c.getId(), suspensionKind,
+                            LocalDateTime.now().plusSeconds(waitSeconds),
+                            LocalDateTime.now());
+                    log.warn("freee API rate limit exceeded: status=429 retryAfterSeconds={} requestId={} correlationId={}",
+                            retryAfterSeconds, requestId(ex), correlation);
+                    throw BusinessException.rateLimited("error.payroll.rateLimited", waitSeconds);
                 }
                 sleepBackoff(rateLimitAttempts, ex, correlation);
             } catch (HttpServerErrorException ex) {
@@ -1306,9 +1406,20 @@ public class FreeeIntegrationServiceImpl extends ServiceImpl<FreeeConnectionMapp
             } catch (HttpClientErrorException ex) {
                 // 4xxはretryしない（人手修正待ち）
                 if (ex.getStatusCode().value() == 403) {
-                    log.warn("freee API permission denied: status=403 requestId={} correlationId={}",
-                            requestId(ex), correlation);
-                    throw BusinessException.of(403, "error.payroll.permissionDenied");
+                    // #1711: freeeの利用制限は403で返り約10分で回復する。初めての403は
+                    // 利用制限の可能性として接続の送信を止め、待った後も403なら権限誤りとする。
+                    // エラーの種別だけを秘密を除いてログに残す。
+                    String code = errorCode(ex.getResponseBodyAsByteArray());
+                    Integer suspectWaitSeconds = registerForbidden(c, code, method);
+                    log.warn("freee API forbidden: status=403 error_type={} confirmed={} requestId={} correlationId={}",
+                            safeCode(code), suspectWaitSeconds == null, requestId(ex), correlation);
+                    if (suspectWaitSeconds == null) {
+                        throw BusinessException.of(403, "error.payroll.permissionDenied");
+                    }
+                    // 抑制が解けるまでの残り秒数を載せ、呼び出し側が約10分を
+                    // 一度で待てるようにする（60秒刻みの空振りをしない）。
+                    throw BusinessException.rateLimited(
+                            "error.payroll.rateLimitSuspected", suspectWaitSeconds);
                 }
                 if (ex.getStatusCode().value() == 404) {
                     log.warn("freee API not found: status=404 requestId={} correlationId={}",
@@ -1326,6 +1437,78 @@ public class FreeeIntegrationServiceImpl extends ServiceImpl<FreeeConnectionMapp
         }
     }
 
+    /** 書き込み系のHTTPメソッドか（403の印の付け方・消し方を読み取りと分ける。#1711）。 */
+    private static boolean isWriteMethod(HttpMethod method) {
+        return method != null && !HttpMethod.GET.equals(method) && !HttpMethod.HEAD.equals(method);
+    }
+
+    /**
+     * 403の記録（#1711）。権限誤りと確定したら null、利用制限の可能性として
+     * 接続の送信を約10分止めたら、抑制が解けるまでの残り秒数を返す。
+     *
+     * <p>印は読み取りの403（FORBIDDEN_SUSPECT / FORBIDDEN_CONFIRMED）と書き込みの403
+     * （FORBIDDEN_SUSPECT_WRITE / FORBIDDEN_CONFIRMED_WRITE）を分ける。書き込みの印は
+     * 書き込みの成功でだけ消えるため、送信前のGETが成功しても残り、待機明けの送信403で
+     * 権限不足と確定する。書き込みの疑いの印がある接続で読み取りの403が確定しても、
+     * 読み取り確定へ落とさず書き込み確定へ寄せる（読み取り確定にするとGET成功で消え、
+     * 書き込みの印まで失われるため。会計側 IntegrationConnectionServiceImpl と同じ）。
+     * 読み取りの確定印はGET成功で消えるため、権限を直した後の
+     * 一時的な403は初回として待つ。印を付けてから1時間を超えた後の403は、待機直後の
+     * 試行ではないため初回として扱い直す（会計側 IntegrationConnectionServiceImpl と
+     * 同じ考え方）。</p>
+     */
+    private Integer registerForbidden(FreeeConnection c, String code, HttpMethod method) {
+        LocalDateTime now = LocalDateTime.now();
+        boolean write = isWriteMethod(method);
+        // 確定の印は、今回の403が読み取りでも、書き込みの疑いの印が既にあれば
+        // 書き込み確定へ寄せて印を落とさない（下の待機明け確定と
+        // user_do_not_have_permission の即時確定の両方に効く）。
+        String confirmedKind = write || "FORBIDDEN_SUSPECT_WRITE".equals(c.getSendSuspensionKind())
+                ? "FORBIDDEN_CONFIRMED_WRITE" : "FORBIDDEN_CONFIRMED";
+        if ("FORBIDDEN_CONFIRMED".equals(c.getSendSuspensionKind())
+                || "FORBIDDEN_CONFIRMED_WRITE".equals(c.getSendSuspensionKind())) {
+            // 既に権限不足と確定している。反対側の403で印を上書きしない
+            // （書き込み確定を読み取り確定へ落とすとGET成功で消え、送信403が
+            // 再び初回扱いになって確定が遅れるため）。期限だけ確定状態に戻す。
+            connectionMapper.suspendSending(c.getId(), c.getSendSuspensionKind(), null, now);
+            return null;
+        }
+        if ("user_do_not_have_permission".equals(code)) {
+            connectionMapper.suspendSending(c.getId(), confirmedKind, null, now);
+            return null;
+        }
+        String suspectKind = write ? "FORBIDDEN_SUSPECT_WRITE" : "FORBIDDEN_SUSPECT";
+        if ("FORBIDDEN_SUSPECT".equals(c.getSendSuspensionKind())
+                || "FORBIDDEN_SUSPECT_WRITE".equals(c.getSendSuspensionKind())) {
+            if (c.getSendSuspendedUntil() != null && c.getSendSuspendedUntil().isAfter(now)) {
+                // 抑制中にもう一度403が返った場合（競合等）は残り時間だけ待たせる
+                return remainingSeconds(c.getSendSuspendedUntil());
+            }
+            if (c.getSendSuspendedUntil() != null
+                    && c.getSendSuspendedUntil()
+                            .plusSeconds(FORBIDDEN_SUSPECT_STALE_SECONDS - FORBIDDEN_SUSPEND_SECONDS)
+                            .isBefore(now)) {
+                // 印を付けてから1時間を超えている。前回の403と結び付けて権限誤りと
+                // 確定せず、今回の403を初回として扱い直す。
+                connectionMapper.suspendSending(c.getId(), suspectKind,
+                        now.plusSeconds(FORBIDDEN_SUSPEND_SECONDS), now);
+                return FORBIDDEN_SUSPEND_SECONDS;
+            }
+            // 約10分待った後の試行でも403。権限誤りと確定する
+            connectionMapper.suspendSending(c.getId(), confirmedKind, null, now);
+            return null;
+        }
+        connectionMapper.suspendSending(c.getId(), suspectKind,
+                now.plusSeconds(FORBIDDEN_SUSPEND_SECONDS), now);
+        return FORBIDDEN_SUSPEND_SECONDS;
+    }
+
+    /** 抑制解除までの残り秒数（切り上げ、最低1秒）。 */
+    private int remainingSeconds(LocalDateTime suspendedUntil) {
+        long millis = java.time.Duration.between(LocalDateTime.now(), suspendedUntil).toMillis();
+        return (int) Math.max(1, (millis + 999) / 1000);
+    }
+
     /** 公式X-Request-Id（障害調査用の非秘密識別子）。無ければ「-」。 */
     private String requestId(org.springframework.web.client.HttpStatusCodeException ex) {
         if (ex.getResponseHeaders() == null) {
@@ -1333,6 +1516,36 @@ public class FreeeIntegrationServiceImpl extends ServiceImpl<FreeeConnectionMapp
         }
         String rid = ex.getResponseHeaders().getFirst("X-Request-Id");
         return rid == null || rid.isBlank() ? "-" : rid;
+    }
+
+    /** Retry-After（秒）をミリ秒へ。無ければ既定の待機30秒、上限1時間（送信抑制用）。 */
+    private long retryAfterMillis(HttpClientErrorException ex) {
+        String retryAfter = ex.getResponseHeaders() == null ? null
+                : ex.getResponseHeaders().getFirst("Retry-After");
+        if (retryAfter != null) {
+            try {
+                long seconds = Long.parseLong(retryAfter.trim());
+                return Math.min(3600L, Math.max(1L, seconds)) * 1000L;
+            } catch (NumberFormatException ignored) {
+                // headerがRFC準拠でない場合は既定の待機
+            }
+        }
+        return MAX_BACKOFF_MS;
+    }
+
+    /** 429応答のRetry-After（秒）。読めなければnull。 */
+    private Integer retryAfterSeconds(HttpClientErrorException ex) {
+        String retryAfter = ex.getResponseHeaders() == null ? null
+                : ex.getResponseHeaders().getFirst("Retry-After");
+        if (retryAfter == null) {
+            return null;
+        }
+        try {
+            long seconds = Long.parseLong(retryAfter.trim());
+            return seconds < 0 ? null : (int) Math.min(seconds, Integer.MAX_VALUE);
+        } catch (NumberFormatException ignored) {
+            return null;
+        }
     }
 
     /** 429時のexponential backoff + jitter。Retry-After（秒）があればそれを上限内で尊重する。 */
@@ -1421,43 +1634,36 @@ public class FreeeIntegrationServiceImpl extends ServiceImpl<FreeeConnectionMapp
 
     @Override
     public void refresh() {
-        refreshInternal(false);
+        refreshInternal(false, null);
     }
 
     @Override
     public void refreshForced() {
-        refreshInternal(true);
+        refreshInternal(true, null);
+    }
+
+    @Override
+    public void refreshForced(Integer observedTokenVersion) {
+        refreshInternal(true, observedTokenVersion);
     }
 
     /**
-     * S15-P1-01: 会計連携と同型の refresh 手順。
+     * トークン更新（#1717: 会計接続と同じリース＋token_version方式。複数台でも守られる）。
      * <ol>
-     *   <li>短TX: SELECT FOR UPDATE で要否判定と refresh token スナップショット取得</li>
+     *   <li>リース獲得CAS: token_version が観測版と一致しリースが空いている台だけが進む。
+     *       敗者は待って版の進行を見れば、外部refreshせずに新しいトークンで続ける</li>
      *   <li>TX外: tokenEndpointPost（ロックをHTTP中に保持しない）</li>
-     *   <li>短TX: 観測した refresh ciphertext が変わっていなければ CAS 書戻し</li>
+     *   <li>確定Fencing CAS: 版とリースが開始時のままのときだけ保存する。
+     *       接続し直しが先に確定していたら結果を捨てる</li>
      * </ol>
+     * invalid_grant でも、DBの版が進んでいれば（他台が更新済み／接続し直し済み）
+     * REAUTH_REQUIREDにせず処理を続ける。本当に失効しているときだけ遷移する。
      * S15-P1-02: 応答に refresh_token が無い場合は旧tokenへフォールバックせず REAUTH。
      */
-    private void refreshInternal(boolean force) {
+    private void refreshInternal(boolean force, Integer observedTokenVersionArg) {
         refreshLock.lock();
         try {
-            RefreshClaim claim = inTransaction(() -> {
-                FreeeConnection c = connectionMapper.selectLatestForUpdate();
-                if (c == null) {
-                    throw BusinessException.of("error.payroll.notConnected");
-                }
-                // lock取得後にDBを再確認。別threadが更新済みで有効期限に余裕があれば外部refreshしない。
-                // 401経路（force）はローカル期限に依らず必ず行う。
-                if (!force && c.getTokenExpiresAt() != null
-                        && c.getTokenExpiresAt().isAfter(LocalDateTime.now().plusMinutes(1))) {
-                    return null;
-                }
-                if (isBlank(c.getRefreshTokenEncrypted())) {
-                    throw BusinessException.of("error.payroll.notConnected");
-                }
-                return new RefreshClaim(c.getId(), c.getRefreshTokenEncrypted(),
-                        decrypt(c.getRefreshTokenEncrypted()));
-            });
+            RefreshClaim claim = claimRefreshLease(force, observedTokenVersionArg);
             if (claim == null) {
                 return;
             }
@@ -1474,14 +1680,24 @@ public class FreeeIntegrationServiceImpl extends ServiceImpl<FreeeConnectionMapp
                 String code = errorCode(ex.getResponseBodyAsByteArray());
                 if ("invalid_grant".equals(code) || "re_authorization_required".equals(code)) {
                     // 失効はREAUTH_REQUIREDへ記録し、無限refreshしない（R03-4）。
-                    // HTTPはTX外のため、ここでの更新はrollbackされない（S15-P1-01）。
-                    persistReauthRequired(claim.connectionId());
+                    // ただし版・リースが変わっていたら（他台の更新／接続し直しが先に確定）
+                    // 遷移せず、新しいトークンで処理を続ける（#1717）。
+                    if (persistReauthRequiredCas(claim) == 0) {
+                        log.info("freeeトークン更新: DBのトークンが既に新しいため再認証必要にしません");
+                        return;
+                    }
                     throw BusinessException.of("error.payroll.reauthRequired");
                 }
+                connectionMapper.releaseRefreshLeaseCas(claim.connectionId(), claim.leaseToken(),
+                        LocalDateTime.now());
                 throw BusinessException.of("error.payroll.oauthFailed");
             } catch (BusinessException ex) {
+                connectionMapper.releaseRefreshLeaseCas(claim.connectionId(), claim.leaseToken(),
+                        LocalDateTime.now());
                 throw ex;
             } catch (Exception e) {
+                connectionMapper.releaseRefreshLeaseCas(claim.connectionId(), claim.leaseToken(),
+                        LocalDateTime.now());
                 throw BusinessException.of("error.payroll.tokenError");
             }
 
@@ -1489,11 +1705,15 @@ public class FreeeIntegrationServiceImpl extends ServiceImpl<FreeeConnectionMapp
             // refresh tokenの新値は必須。欠落時に旧tokenを再利用しない（R03-3 / S15-P1-02）。
             String newRefreshToken = n == null ? "" : n.path("refresh_token").asText("");
             if (newRefreshToken.isBlank()) {
-                persistReauthRequired(claim.connectionId());
+                if (persistReauthRequiredCas(claim) == 0) {
+                    return;
+                }
                 throw BusinessException.of("error.payroll.reauthRequired");
             }
             long expiresIn = n.path("expires_in").asLong(0);
             if (expiresIn <= 0) {
+                connectionMapper.releaseRefreshLeaseCas(claim.connectionId(), claim.leaseToken(),
+                        LocalDateTime.now());
                 throw BusinessException.of("error.payroll.oauthFailed");
             }
 
@@ -1501,53 +1721,102 @@ public class FreeeIntegrationServiceImpl extends ServiceImpl<FreeeConnectionMapp
             String refreshEnc = encrypt(newRefreshToken);
             LocalDateTime expiresAt = LocalDateTime.now().plusSeconds(expiresIn);
 
-            inTransaction(() -> {
-                FreeeConnection c = connectionMapper.selectLatestForUpdate();
-                if (c == null || !Objects.equals(c.getId(), claim.connectionId())) {
-                    return null;
-                }
-                // CAS: 観測した refresh ciphertext と一致するときだけ書戻し（他者が先にrotation済みなら破棄）
-                if (!Objects.equals(c.getRefreshTokenEncrypted(), claim.observedRefreshEncrypted())) {
-                    return null;
-                }
-                c.setAccessTokenEncrypted(accessEnc);
-                c.setRefreshTokenEncrypted(refreshEnc);
-                c.setTokenExpiresAt(expiresAt);
-                c.setConnectionStatus(STATUS_CONNECTED);
-                connectionMapper.updateById(c);
-                return null;
-            });
+            int committed = inTransaction(() -> connectionMapper.commitRefreshTokenCas(
+                    claim.connectionId(), claim.observedTokenVersion(), claim.leaseToken(),
+                    accessEnc, refreshEnc, expiresAt, LocalDateTime.now()));
+            if (committed == 0) {
+                // 接続し直し／他台の更新が先に確定した。自分の結果は捨て、DBの新しいトークンで続ける
+                log.info("freeeトークン更新: 確定CASが競合したため結果を捨てます");
+                return;
+            }
+            // 同一オブジェクトを再読込する呼出側（unit testのmock等）にも新しい値を反映する
+            claim.connection().setAccessTokenEncrypted(accessEnc);
+            claim.connection().setRefreshTokenEncrypted(refreshEnc);
+            claim.connection().setTokenExpiresAt(expiresAt);
+            claim.connection().setConnectionStatus(STATUS_CONNECTED);
+            claim.connection().setTokenVersion(claim.observedTokenVersion() + 1);
+            claim.connection().setRefreshLeaseToken(null);
+            claim.connection().setRefreshLeaseExpiresAt(null);
         } finally {
             refreshLock.unlock();
         }
     }
 
     /**
-     * REAUTH_REQUIREDの永続化（REV-002 / S15-P1-01）。
-     * refresh HTTPはTX外のため、独立REQUIRES_NEW（{@link FreeeReauthMarker}）または
-     * unit test用の直接UPDATEで即コミットする。afterCompletionは不要。
+     * リース獲得（#1717）。更新が不要（期限に余裕／観測版よりDBが新しい／敗者が勝者の
+     * 完了を見た）なら null を返し、呼出側は外部refreshせずに続ける。
      */
-    private void persistReauthRequired(Long connectionId) {
-        if (connectionId == null) {
-            return;
+    private RefreshClaim claimRefreshLease(boolean force, Integer observedTokenVersionArg) {
+        FreeeConnection c = latestActiveRow();
+        if (c == null) {
+            throw BusinessException.of("error.payroll.notConnected");
         }
-        FreeeConnection stub = new FreeeConnection();
-        stub.setId(connectionId);
-        if (reauthMarker != null) {
-            reauthMarker.markReauthRequired(stub);
-            return;
+        int observedVersion = tokenVersionOf(c);
+        // 401になった版よりDBが新しければ、既に更新済みなので外部refreshしない（#1717）
+        if (observedTokenVersionArg != null && observedVersion > observedTokenVersionArg) {
+            return null;
         }
-        // unit test（proxy無し・reauthMarker null）のフォールバック
-        markReauthRequired(stub);
+        // 別thread／別台が更新済みで有効期限に余裕があれば外部refreshしない。
+        // 401経路（force）はローカル期限に依らず必ず行う。
+        if (!force && c.getTokenExpiresAt() != null
+                && c.getTokenExpiresAt().isAfter(LocalDateTime.now().plusMinutes(1))) {
+            return null;
+        }
+        if (isBlank(c.getRefreshTokenEncrypted())) {
+            throw BusinessException.of("error.payroll.notConnected");
+        }
+        String leaseToken = UUID.randomUUID().toString();
+        LocalDateTime now = LocalDateTime.now();
+        int claimed = connectionMapper.claimRefreshLeaseCas(
+                c.getId(), observedVersion, leaseToken, now.plusSeconds(45), now);
+        if (claimed == 1) {
+            return new RefreshClaim(c, observedVersion, leaseToken, decrypt(c.getRefreshTokenEncrypted()));
+        }
+        // 敗者: 他台がリース保有中か、既に更新完了している。待って版の進行を見る
+        long[] backoffs = {500, 1000, 2000};
+        for (long sleepMs : backoffs) {
+            sleepInterruptibly(sleepMs);
+            FreeeConnection state = latestActiveRow();
+            if (state == null) {
+                throw BusinessException.of("error.payroll.notConnected");
+            }
+            int currentVersion = tokenVersionOf(state);
+            if (currentVersion > observedVersion) {
+                // 他台が更新完了（または接続し直し済み）。新しいトークンで続ける
+                return null;
+            }
+            if (state.getRefreshLeaseExpiresAt() == null
+                    || state.getRefreshLeaseExpiresAt().isBefore(LocalDateTime.now())) {
+                // リース失効。自分で獲得し直す
+                if (isBlank(state.getRefreshTokenEncrypted())) {
+                    throw BusinessException.of("error.payroll.notConnected");
+                }
+                now = LocalDateTime.now();
+                claimed = connectionMapper.claimRefreshLeaseCas(
+                        state.getId(), currentVersion, leaseToken, now.plusSeconds(45), now);
+                if (claimed == 1) {
+                    return new RefreshClaim(state, currentVersion, leaseToken,
+                            decrypt(state.getRefreshTokenEncrypted()));
+                }
+            }
+        }
+        throw new com.ses.common.exception.TokenRefreshInProgressException(c.getId());
     }
 
     /**
-     * unit test（proxy無し・reauthMarker null）のフォールバック専用の状態更新。
-     * production経路は{@link #persistReauthRequired(Long)}経由のtargeted UPDATEを使う（REV-008/009）。
+     * REAUTH_REQUIREDの永続化（REV-002 / S15-P1-01、#1717で版・リース照合付き）。
+     * refresh HTTPはTX外のため、独立REQUIRES_NEW（{@link FreeeReauthMarker}）または
+     * unit test用の直接UPDATEで即コミットする。遷移したら1、版・リースが変わって
+     * いたら（他台の更新／接続し直しが先に確定）0を返す。
      */
-    private void markReauthRequired(FreeeConnection c) {
-        c.setConnectionStatus(STATUS_REAUTH_REQUIRED);
-        connectionMapper.updateById(c);
+    private int persistReauthRequiredCas(RefreshClaim claim) {
+        if (reauthMarker != null) {
+            return reauthMarker.markReauthRequiredCas(claim.connectionId(),
+                    claim.observedTokenVersion(), claim.leaseToken());
+        }
+        // unit test（proxy無し・reauthMarker null）のフォールバック
+        return connectionMapper.markReauthRequiredCas(claim.connectionId(),
+                claim.observedTokenVersion(), claim.leaseToken(), LocalDateTime.now());
     }
 
     private HttpHeaders headersForm() {

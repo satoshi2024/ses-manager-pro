@@ -75,8 +75,17 @@ public class IntegrationJob {
     /** 次回再試行予定日時 */
     private LocalDateTime nextRetryAt;
 
+    /**
+     * 利用制限（403/429）による待機の開始日時（#1711）。待機は試行回数に数えず、
+     * 代わりにこの時刻からの合計待機時間に上限を置く。NULL = 待機中ではない。
+     */
+    private LocalDateTime sendWaitStartedAt;
+
     /** 外部取引/伝票ID */
     private String externalId;
+
+    /** 入金消込の反映で作られた差額取引（手数料）の外部取引ID（freee の new_deal_id。#1709） */
+    private String adjustmentExternalId;
 
     /** 外部リクエストID (X-Freee-Request-ID等) */
     private String providerRequestId;

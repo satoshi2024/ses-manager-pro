@@ -347,6 +347,15 @@ class ComposedMessageKeyCoverageTest {
                 "SystemConfigServiceImpl の attendance.sync.provider の許可値（AttendanceProvider の source。"
                         + "未設定時は空文字へfallbackする）",
                 "status.provider || ''"));
+        registry.put("attendance-management.js|attendance.sync.status.", Entry.domainWith(
+                Set.of("PENDING", "RUNNING", "SUCCEEDED", "FAILED", "UNKNOWN", "NOT_LINKED", "SKIPPED"),
+                "AttendanceSyncServiceImpl の STATUS_* 定数（t_attendance_sync_person.status の値域、V314）",
+                "person.status || '-'"));
+        registry.put("attendance-management.js|attendance.sync.runStatus.", Entry.domainWith(
+                Set.of("PENDING", "RUNNING", "WAITING", "SUCCEEDED", "PARTIAL", "FAILED", "CANCELLED"),
+                "AttendanceSyncServiceImpl が t_attendance_sync_run.status へ書く値（V314 の値域に"
+                        + "WAITING / PARTIAL / CANCELLED を加えたもの）",
+                "run.status || '-'"));
         // BP会社の3箇所は画面の表にある値だけを連結する（表に無い値は連結せず値そのもの・未確認を出す）ため、表自体が値域の正本。
         registry.put("bp-company.js|bpCompany.compliance.", Entry.domainWith(
                 jsObjectKeys("bp-company.js", "function bpComplianceLabel", "known"),
@@ -428,7 +437,8 @@ class ComposedMessageKeyCoverageTest {
                 "CUSTOMER_PARTNER", "CUSTOMER", "BP_PARTNER", "ACCOUNT_SALES", "ACCOUNT_PURCHASE",
                 "ACCOUNT_EXPENSE", "ACCOUNT_OUTSOURCING", "TAX_SALES_10", "TAX_SALES_8", "TAX_SALES_0",
                 "TAX_PURCHASE_10", "TAX_EXPENSE_10", "SECTION", "COST_CENTER",
-                "TAX_PURCHASE_8", "TAX_PURCHASE_0", "TAX_PURCHASE_10_T80", "TAX_PURCHASE_10_T70", "TAX_PURCHASE_10_T50", "TAX_PURCHASE_10_T30"),
+                "TAX_PURCHASE_8", "TAX_PURCHASE_0", "TAX_PURCHASE_10_T80", "TAX_PURCHASE_10_T70", "TAX_PURCHASE_10_T50", "TAX_PURCHASE_10_T30",
+                "ACCOUNT_BANK_FEE", "TAX_BANK_FEE"),
                 "AccountingMappingType＋旧種別CUSTOMER", "OBJECT_TYPE_LABELS[code] || code"));
         registry.put("accounting-integration.js|accounting.jobType.", Entry.domainWith(Set.of(
                 "SALES_INVOICE_SYNC", "INVOICE_EXPORT", "SALES_INVOICE_CANCEL", "BP_PURCHASE_SYNC",

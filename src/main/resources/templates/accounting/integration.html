@@ -121,6 +121,8 @@
                         <option value="ACCOUNT_SALES" th:text="#{accounting.objectType.ACCOUNT_SALES}">売上勘定科目</option>
                         <option value="ACCOUNT_PURCHASE" th:text="#{accounting.objectType.ACCOUNT_PURCHASE}">仕入勘定科目</option>
                         <option value="ACCOUNT_EXPENSE" th:text="#{accounting.objectType.ACCOUNT_EXPENSE}">経費勘定科目</option>
+                        <option value="ACCOUNT_BANK_FEE" th:text="#{accounting.objectType.ACCOUNT_BANK_FEE}">振込手数料の勘定科目（入金消込の差額）</option>
+                        <option value="TAX_BANK_FEE" th:text="#{accounting.objectType.TAX_BANK_FEE}">振込手数料の税区分（入金消込の差額）</option>
                         <option value="TAX_SALES_10" th:text="#{accounting.objectType.TAX_SALES_10}">売上税区分 (10%)</option>
                         <option value="TAX_SALES_8" th:text="#{accounting.objectType.TAX_SALES_8}">売上税区分 (8%)</option>
                         <option value="TAX_SALES_0" th:text="#{accounting.objectType.TAX_SALES_0}">売上税区分 (0%)</option>
@@ -396,6 +398,8 @@
                                 <option value="ACCOUNT_SALES" th:text="#{accounting.objectType.ACCOUNT_SALES}">売上勘定科目</option>
                                 <option value="ACCOUNT_PURCHASE" th:text="#{accounting.objectType.ACCOUNT_PURCHASE}">仕入勘定科目</option>
                                 <option value="ACCOUNT_EXPENSE" th:text="#{accounting.objectType.ACCOUNT_EXPENSE}">経費勘定科目</option>
+                                <option value="ACCOUNT_BANK_FEE" th:text="#{accounting.objectType.ACCOUNT_BANK_FEE}">振込手数料の勘定科目（入金消込の差額）</option>
+                                <option value="TAX_BANK_FEE" th:text="#{accounting.objectType.TAX_BANK_FEE}">振込手数料の税区分（入金消込の差額）</option>
                                 <option value="TAX_SALES_10" th:text="#{accounting.objectType.TAX_SALES_10}">売上税区分 (10%)</option>
                                 <option value="TAX_SALES_8" th:text="#{accounting.objectType.TAX_SALES_8}">売上税区分 (8%)</option>
                                 <option value="TAX_SALES_0" th:text="#{accounting.objectType.TAX_SALES_0}">売上税区分 (0%)</option>
@@ -516,6 +520,7 @@
          th:data-external-id="#{accounting.detail.externalId}"
          th:data-attempt-count="#{accounting.detail.attemptCount}"
          th:data-safe-message="#{accounting.detail.safeMessage}"
+         th:data-deal-remains-in-freee="#{accounting.detail.dealRemainsInFreee}"
          th:data-no-job-events="#{accounting.msg.noJobEvents}"
          th:data-status="#{accounting.detail.status}"
          th:data-error-code="#{accounting.detail.errorCode}"

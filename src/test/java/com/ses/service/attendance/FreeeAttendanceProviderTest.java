@@ -143,6 +143,8 @@ class FreeeAttendanceProviderTest {
     void 照合取得は出退勤が入力された日次だけを返す() throws Exception {
         FreeeEmployeeLink link = link();
         when(linkMapper.selectList(any())).thenReturn(List.of(link));
+        // fetchForMonth は対象者を列挙した後、1人ずつ selectOne で対応付けを読み直す
+        when(linkMapper.selectOne(any())).thenReturn(link);
         JsonNode node = om.readTree("""
                 {"start_date":"2026-10-01","end_date":"2026-10-31","work_records":[
                   {"date":"2026-10-01","clock_in_at":"2026-10-01T09:00:00.000+09:00",

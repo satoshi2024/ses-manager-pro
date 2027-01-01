@@ -28,4 +28,18 @@ class AccountingJobDetailIssue235UiContractTest {
         assertThat(js).contains("j.errorCode", "localizeJobMessage(j.errorMessageSafe)",
                 "jobStatusLabel(j.status)", "jobTypeLabel(j.jobType)", "j.attemptCount");
     }
+
+    @Test
+    void 失敗ジョブに外部IDがある場合はfreeeに取引が残っていることを詳細に示す() throws Exception {
+        // #1713: 失敗・再試行待ち・取消でも外部IDがあれば、freeeで確かめるよう案内する。
+        String js = read("static/js/modules/accounting-integration.js");
+        String html = read("templates/accounting/integration.html");
+        assertThat(js).contains("j.externalId", "t('dealRemainsInFreee')",
+                "j.status === 'FAILED'", "j.status === 'RETRYABLE'", "j.status === 'CANCELLED'");
+        assertThat(html).contains("th:data-deal-remains-in-freee=\"#{accounting.detail.dealRemainsInFreee}\"");
+        for (String messages : new String[]{"messages.properties", "messages_en.properties",
+                "messages_ko.properties", "messages_zh_CN.properties"}) {
+            assertThat(read(messages)).contains("accounting.detail.dealRemainsInFreee=");
+        }
+    }
 }

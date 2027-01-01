@@ -980,6 +980,9 @@ CREATE TABLE t_freee_connection (
  id BIGINT AUTO_INCREMENT PRIMARY KEY, company_id BIGINT, company_name VARCHAR(200),
  access_token_encrypted TEXT NOT NULL, refresh_token_encrypted TEXT, token_expires_at DATETIME,
  connected_by BIGINT, connection_status VARCHAR(32) NOT NULL DEFAULT 'CONNECTED',
+ token_version INT NOT NULL DEFAULT 1, refresh_lease_token VARCHAR(64),
+ refresh_lease_expires_at DATETIME,
+ send_suspended_until DATETIME, send_suspension_kind VARCHAR(32),
  created_at DATETIME DEFAULT CURRENT_TIMESTAMP, updated_at DATETIME DEFAULT CURRENT_TIMESTAMP,
  deleted_flag TINYINT DEFAULT 0
 );
@@ -3271,6 +3274,11 @@ CREATE TABLE m_integration_connection (
     token_version INT NOT NULL DEFAULT 1,
     refresh_lease_token VARCHAR(64),
     refresh_lease_expires_at DATETIME,
+    send_suspended_until DATETIME,
+    send_suspension_kind VARCHAR(32),
+    api_call_date DATE,
+    api_call_count INT NOT NULL DEFAULT 0,
+    api_daily_limit_alerted_date DATE,
     created_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
     updated_at DATETIME DEFAULT CURRENT_TIMESTAMP,
     deleted_flag INT NOT NULL DEFAULT 0,
@@ -3314,7 +3322,9 @@ CREATE TABLE t_integration_job (
     attempt_count INT NOT NULL DEFAULT 0,
     max_attempts INT NOT NULL DEFAULT 5,
     next_retry_at DATETIME,
+    send_wait_started_at DATETIME,
     external_id VARCHAR(128),
+    adjustment_external_id VARCHAR(128),
     provider_request_id VARCHAR(128),
     correlation_id VARCHAR(100),
     provider_operation_id VARCHAR(128),
@@ -6675,3 +6685,90 @@ ALTER TABLE t_engineer_career ADD COLUMN IF NOT EXISTS version INT NOT NULL DEFA
 ALTER TABLE t_engineer_followup ADD COLUMN IF NOT EXISTS version INT NOT NULL DEFAULT 0;
 ALTER TABLE sys_user ADD COLUMN IF NOT EXISTS version INT NOT NULL DEFAULT 0;
 ALTER TABLE m_skill_tag ADD COLUMN IF NOT EXISTS version INT NOT NULL DEFAULT 0;
+
+-- V310（#1709 / #1712）: 入金消込の振込名義の学習表
+CREATE TABLE IF NOT EXISTS t_payer_name_alias (
+    id BIGINT AUTO_INCREMENT PRIMARY KEY,
+    tenant_id VARCHAR(100) NOT NULL,
+    customer_id BIGINT NOT NULL,
+    alias_key VARCHAR(200) NOT NULL,
+    payer_name VARCHAR(200),
+    created_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    updated_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    CONSTRAINT uk_payer_name_alias UNIQUE (tenant_id, customer_id, alias_key)
+);
+CREATE INDEX IF NOT EXISTS idx_payer_name_alias_key ON t_payer_name_alias (tenant_id, alias_key);
+-- V314（#1714）: 外部勤怠同期の実行・人ごと結果・リース
+CREATE TABLE IF NOT EXISTS t_attendance_sync_run (
+  id BIGINT AUTO_INCREMENT PRIMARY KEY,
+  tenant_id VARCHAR(100) NOT NULL,
+  legal_entity_id BIGINT,
+  work_month VARCHAR(7) NOT NULL,
+  direction VARCHAR(10) NOT NULL,
+  provider VARCHAR(30),
+  status VARCHAR(20) NOT NULL,
+  correlation_id VARCHAR(64),
+  lease_token VARCHAR(64),
+  requested_by BIGINT,
+  total_count INT NOT NULL DEFAULT 0,
+  success_count INT NOT NULL DEFAULT 0,
+  failed_count INT NOT NULL DEFAULT 0,
+  started_at DATETIME,
+  finished_at DATETIME,
+  created_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
+  updated_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
+  deleted_flag TINYINT NOT NULL DEFAULT 0,
+  version INT NOT NULL DEFAULT 0
+);
+CREATE INDEX IF NOT EXISTS idx_attendance_sync_run_month
+  ON t_attendance_sync_run (tenant_id, work_month, direction, status);
+CREATE TABLE IF NOT EXISTS t_attendance_sync_person (
+  id BIGINT AUTO_INCREMENT PRIMARY KEY,
+  tenant_id VARCHAR(100) NOT NULL,
+  run_id BIGINT,
+  legal_entity_id BIGINT,
+  engineer_id BIGINT NOT NULL,
+  work_month VARCHAR(7) NOT NULL,
+  direction VARCHAR(10) NOT NULL,
+  status VARCHAR(20) NOT NULL,
+  outcome VARCHAR(20),
+  payload_hash VARCHAR(100),
+  payload_snapshot TEXT,
+  attempt_count INT NOT NULL DEFAULT 0,
+  error_message VARCHAR(500),
+  pulled_count INT NOT NULL DEFAULT 0,
+  matched_count INT NOT NULL DEFAULT 0,
+  diff_count INT NOT NULL DEFAULT 0,
+  unmatched_count INT NOT NULL DEFAULT 0,
+  rejected_count INT NOT NULL DEFAULT 0,
+  differences_snapshot TEXT,
+  attempted_at DATETIME,
+  sent_at DATETIME,
+  finished_at DATETIME,
+  created_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
+  updated_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
+  deleted_flag TINYINT NOT NULL DEFAULT 0,
+  version INT NOT NULL DEFAULT 0,
+  UNIQUE (tenant_id, engineer_id, work_month, direction)
+);
+CREATE INDEX IF NOT EXISTS idx_attendance_sync_person_run
+  ON t_attendance_sync_person (run_id, status);
+CREATE TABLE IF NOT EXISTS t_attendance_sync_lease (
+  tenant_id VARCHAR(100) NOT NULL,
+  legal_entity_key BIGINT NOT NULL,
+  work_month VARCHAR(7) NOT NULL,
+  direction VARCHAR(10) NOT NULL,
+  run_id BIGINT,
+  lease_token VARCHAR(64) NOT NULL,
+  expires_at DATETIME NOT NULL,
+  created_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
+  updated_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
+  PRIMARY KEY (tenant_id, legal_entity_key, work_month, direction)
+);
+
+-- V315（#1715）: 裏ジョブの再開予定と制限待機回数
+ALTER TABLE t_attendance_sync_run ADD COLUMN IF NOT EXISTS next_attempt_at DATETIME;
+ALTER TABLE t_attendance_sync_run ADD COLUMN IF NOT EXISTS rate_limit_pause_count INT NOT NULL DEFAULT 0;
+-- V316（#1711）: 制限待機の合計上限の起算点
+ALTER TABLE t_attendance_sync_run ADD COLUMN IF NOT EXISTS send_wait_started_at DATETIME;
+ALTER TABLE t_attendance_sync_run ADD COLUMN IF NOT EXISTS scope_snapshot TEXT;

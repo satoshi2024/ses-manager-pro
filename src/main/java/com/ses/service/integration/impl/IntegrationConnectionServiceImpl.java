@@ -40,11 +40,12 @@ public class IntegrationConnectionServiceImpl
     private final Map<Long, ReentrantLock> connectionLocks = new ConcurrentHashMap<>();
 
     /**
-     * 会計接続tokenの暗号鍵。専用キー未指定時は給与接続と同じ {@code freee.token-encryption-key}
-     * （FREEE_TOKEN_ENCRYPTION_KEY）を使う。以前は専用キー名（ドット区切り）が設定ファイルのどこにも無く、
-     * 常にソース内の固定既定値で暗号化される状態だった。
+     * 会計接続tokenの暗号鍵（{@code freee.accounting.token-encryption-key}）。
+     * 専用鍵（FREEE_ACCOUNTING_TOKEN_ENCRYPTION_KEY）未指定時は給与接続と同じ共通鍵
+     * {@code freee.token-encryption-key} を使う。専用鍵が空文字の場合は共通鍵へ戻らず、
+     * {@link #encrypt(String)} が暗号化前に止まる（空鍵のゼロ埋め鍵で暗号化しない）。
      */
-    @Value("${freee.token.encryption-key:${freee.token-encryption-key:ses-manager-pro-default-32byte-key!!}}")
+    @Value("${freee.accounting.token-encryption-key:${FREEE_ACCOUNTING_TOKEN_ENCRYPTION_KEY:${freee.token-encryption-key:}}}")
     private String encryptionKey;
 
     @Override
@@ -95,6 +96,9 @@ public class IntegrationConnectionServiceImpl
         try {
             String json = objectMapper.writeValueAsString(tokens);
             encrypted = encrypt(json);
+        } catch (IllegalStateException e) {
+            // 空の暗号鍵など設定誤りは原因が分かるようそのまま伝える
+            throw e;
         } catch (Exception e) {
             throw new RuntimeException("Tokens JSON serialization / encryption failed", e);
         }
@@ -104,19 +108,41 @@ public class IntegrationConnectionServiceImpl
             expiresAt = LocalDateTime.now().plusSeconds(tokens.getExpiresIn());
         }
 
-        conn.setEncryptedTokens(encrypted);
-        conn.setExpiresAt(expiresAt);
-        conn.setLastRefreshedAt(LocalDateTime.now());
+        // #1710: 接続し直しの保存は、更新中（リース保有中）のトークン更新より優先する。
+        // token_version を進めてリースを消すことで、途中だった更新の確定CAS
+        // （token_version＋リース照合）を必ず失敗させ、古い結果で上書きさせない。
+        // 事業所とトークンも同じUPDATEで切り替えるため、組がずれることはない。
+        // 読んだ version との照合で、保存の直前に別の更新が確定していた場合は
+        // 0件となり、成功と表示せず409で接続し直しを促す。
+        LocalDateTime now = LocalDateTime.now();
+        int observedVersion = conn.getVersion() != null ? conn.getVersion() : 0;
+        int nextTokenVersion = (conn.getTokenVersion() != null ? conn.getTokenVersion() : 1) + 1;
+        LambdaUpdateWrapper<IntegrationConnection> update = new LambdaUpdateWrapper<IntegrationConnection>()
+                .eq(IntegrationConnection::getId, connectionId)
+                .eq(IntegrationConnection::getVersion, observedVersion)
+                .eq(IntegrationConnection::getDeletedFlag, 0)
+                .set(IntegrationConnection::getEncryptedTokens, encrypted)
+                .set(IntegrationConnection::getExpiresAt, expiresAt)
+                .set(IntegrationConnection::getLastRefreshedAt, now)
+                .set(IntegrationConnection::getStatus, "CONNECTED")
+                .set(IntegrationConnection::getConnectedBy, connectedBy)
+                .set(IntegrationConnection::getConnectedAt, now)
+                .set(IntegrationConnection::getTokenVersion, nextTokenVersion)
+                .set(IntegrationConnection::getRefreshLeaseToken, null)
+                .set(IntegrationConnection::getRefreshLeaseExpiresAt, null)
+                // 接続し直したら送信抑制も解く（新しい接続・権限で送り直せる。#1711）
+                .set(IntegrationConnection::getSendSuspendedUntil, null)
+                .set(IntegrationConnection::getSendSuspensionKind, null)
+                .set(IntegrationConnection::getVersion, observedVersion + 1);
         if (companyId != null) {
-            conn.setExternalCompanyId(companyId);
+            update.set(IntegrationConnection::getExternalCompanyId, companyId);
         }
         if (companyName != null && !companyName.isBlank()) {
-            conn.setCompanyName(companyName);
+            update.set(IntegrationConnection::getCompanyName, companyName);
         }
-        conn.setStatus("CONNECTED");
-        conn.setConnectedBy(connectedBy);
-        conn.setConnectedAt(LocalDateTime.now());
-        updateById(conn);
+        if (baseMapper.update(null, update) == 0) {
+            throw new BusinessException(409, "接続情報が更新されています。もう一度接続してください。");
+        }
     }
 
     @Override
@@ -146,10 +172,16 @@ public class IntegrationConnectionServiceImpl
                 String accessToken = decryptLegacyOrPlain(conn.getId(), accessEnc);
                 String refreshToken = decryptLegacyOrPlain(conn.getId(), refreshEnc);
 
-                return IntegrationTokensDto.builder()
+                IntegrationTokensDto tokens = IntegrationTokensDto.builder()
                         .accessToken(accessToken)
                         .refreshToken(refreshToken)
                         .build();
+                // #1717: 平文・旧形式のトークンは、読んだ時点で新形式へ暗号化し直す。
+                // 次の更新まで平文のまま残さない。token_versionとリースは変えず、
+                // 読んだ暗号文（平文）のままのときだけ置き換える（並行する接続し直し・
+                // 更新の結果を上書きしない）。
+                reencryptLegacyTokens(conn, tokens);
+                return tokens;
             } catch (Exception e) {
                 log.warn("Failed to parse/decrypt legacy JSON tokens for connectionId={}: {}", conn.getId(), e.getMessage());
                 markReauthRequired(conn.getId());
@@ -185,6 +217,24 @@ public class IntegrationConnectionServiceImpl
                 .refreshToken(tokens.getRefreshToken())
                 .tokenVersion(conn.getTokenVersion() != null ? conn.getTokenVersion() : 1)
                 .build();
+    }
+
+    /** 旧形式・平文トークンを新形式で暗号化し直す（#1717）。失敗しても読取自体は成功させる。 */
+    private void reencryptLegacyTokens(IntegrationConnection conn, IntegrationTokensDto tokens) {
+        try {
+            String encrypted = encrypt(objectMapper.writeValueAsString(tokens));
+            int updated = baseMapper.update(null, new LambdaUpdateWrapper<IntegrationConnection>()
+                    .eq(IntegrationConnection::getId, conn.getId())
+                    .eq(IntegrationConnection::getEncryptedTokens, conn.getEncryptedTokens())
+                    .eq(IntegrationConnection::getDeletedFlag, 0)
+                    .set(IntegrationConnection::getEncryptedTokens, encrypted));
+            if (updated == 1) {
+                log.info("旧形式・平文の会計トークンを暗号化し直しました: connectionId={}", conn.getId());
+            }
+        } catch (Exception e) {
+            log.warn("旧形式・平文トークンの再暗号化に失敗しました: connectionId={} error_type={}",
+                    conn.getId(), e.getClass().getSimpleName());
+        }
     }
 
     private String decryptLegacyOrPlain(Long connectionId, String cipherOrPlain) {
@@ -323,11 +373,22 @@ public class IntegrationConnectionServiceImpl
                 log.error("Token refresh HTTP call failed for connectionId={}: error_type={}", connectionId, e.getClass().getSimpleName());
                 String msg = e.getMessage();
                 if (msg != null && msg.contains("invalid_grant")) {
-                    baseMapper.markReauthRequired(connectionId, LocalDateTime.now());
+                    // #1710: 更新の途中で接続し直されていたら（token_version／リースが変わっていたら）
+                    // 新しい接続を再認証必要にしない。CASが0件なら接続し直し側が勝っている。
+                    int marked = baseMapper.markReauthRequiredCas(
+                            connectionId, observedTokenVersion, workerUuid, LocalDateTime.now());
+                    if (marked == 0) {
+                        log.info("接続し直しが先に確定していたため再認証必要への遷移を捨てます: connectionId={}", connectionId);
+                        return getDecryptedTokens(connectionId);
+                    }
+                } else {
+                    // 一時的な失敗ではリースを残さず、次の更新がすぐ試せるようにする（自分のリースだけ消す）。
+                    baseMapper.releaseRefreshLeaseCas(connectionId, workerUuid, LocalDateTime.now());
                 }
                 throw new BusinessException(401, "外部連携のトークン更新に失敗しました");
             }
             if (refreshed == null) {
+                baseMapper.releaseRefreshLeaseCas(connectionId, workerUuid, LocalDateTime.now());
                 return current;
             }
 
@@ -390,8 +451,203 @@ public class IntegrationConnectionServiceImpl
                 .set(IntegrationConnection::getLastRefreshedAt, null)
                 .set(IntegrationConnection::getRefreshLeaseToken, null)
                 .set(IntegrationConnection::getRefreshLeaseExpiresAt, null)
+                .set(IntegrationConnection::getSendSuspendedUntil, null)
+                .set(IntegrationConnection::getSendSuspensionKind, null)
                 .set(IntegrationConnection::getTokenVersion, nextVersion)
                 .set(IntegrationConnection::getStatus, "DISCONNECTED"));
+    }
+
+    @Override
+    public String registerForbidden(Long connectionId, boolean write) {
+        IntegrationConnection conn = getById(connectionId);
+        if (conn == null) {
+            return FORBIDDEN_CONFIRMED;
+        }
+        LocalDateTime now = LocalDateTime.now();
+        String kind = conn.getSendSuspensionKind();
+        // 読み取りの403の印と書き込みの403の印を分ける。書き込みの印は読み取りの
+        // 成功では消えないため、送信前のGETが成功しても待機後の送信403で確定できる。
+        String suspectKind = write ? "FORBIDDEN_SUSPECT_WRITE" : "FORBIDDEN_SUSPECT";
+        if ("FORBIDDEN_CONFIRMED".equals(kind) || "FORBIDDEN_CONFIRMED_WRITE".equals(kind)) {
+            // 既に権限不足と確定している。反対側の403で印を上書きしない
+            // （書き込み確定を読み取り確定へ落とすとGET成功で消え、送信403が
+            // 再び初回扱いになって確定が遅れるため）。429で延ばされていた期限だけ戻す。
+            if (conn.getSendSuspendedUntil() != null) {
+                baseMapper.suspendSending(connectionId, kind, null, now);
+            }
+            return FORBIDDEN_CONFIRMED;
+        }
+        if ("FORBIDDEN_SUSPECT".equals(kind) || "FORBIDDEN_SUSPECT_WRITE".equals(kind)) {
+            if (conn.getSendSuspendedUntil() != null && conn.getSendSuspendedUntil().isAfter(now)) {
+                // 既に抑制中（並行するジョブも403を受けた）。期限は延ばさない。
+                // ただし書き込みの403は読み取りの印を書き込みの印へ上げる
+                // （読み取りの成功で消えて、確定が1回分遅れるのを防ぐ）。
+                if (write && "FORBIDDEN_SUSPECT".equals(kind)) {
+                    baseMapper.suspendSending(connectionId, suspectKind,
+                            conn.getSendSuspendedUntil(), now);
+                }
+                return FORBIDDEN_SUSPECTED;
+            }
+            if (conn.getSendSuspendedUntil() != null
+                    && conn.getSendSuspendedUntil()
+                            .plusSeconds(FORBIDDEN_SUSPECT_STALE_SECONDS - FORBIDDEN_SUSPEND_SECONDS)
+                            .isBefore(now)) {
+                // 印を付けてから1時間を超えている。約10分の待機直後の試行ではないため、
+                // 前回の403と結び付けて権限誤りと確定せず、初回の403として扱い直す。
+                baseMapper.suspendSending(connectionId, suspectKind,
+                        now.plusSeconds(FORBIDDEN_SUSPEND_SECONDS), now);
+                log.warn("freee会計の403の印が古いため初回として扱い、送信を{}秒止めます: connectionId={}",
+                        FORBIDDEN_SUSPEND_SECONDS, connectionId);
+                return FORBIDDEN_SUSPECTED;
+            }
+            // 約10分待った後の試行でも403。権限・プラン誤りと確定する。
+            // 確定の印も読み取りと書き込みを分ける。書き込みの疑いの印が付いていた
+            // 接続で読み取りが403になっても、書き込み確定へ寄せて印を落とさない
+            // （読み取り確定にするとGET成功で消え、書き込みの印まで失われるため）。
+            String confirmedKind = write || "FORBIDDEN_SUSPECT_WRITE".equals(kind)
+                    ? "FORBIDDEN_CONFIRMED_WRITE" : "FORBIDDEN_CONFIRMED";
+            baseMapper.suspendSending(connectionId, confirmedKind, null, now);
+            log.warn("freee会計の403が待機後も続くため権限・プラン誤りと確定します: connectionId={}", connectionId);
+            return FORBIDDEN_CONFIRMED;
+        }
+        baseMapper.suspendSending(connectionId, suspectKind,
+                now.plusSeconds(FORBIDDEN_SUSPEND_SECONDS), now);
+        log.warn("freee会計の403を利用制限の可能性として送信を{}秒止めます: connectionId={}",
+                FORBIDDEN_SUSPEND_SECONDS, connectionId);
+        return FORBIDDEN_SUSPECTED;
+    }
+
+    @Override
+    public void registerForbiddenConfirmed(Long connectionId, boolean write) {
+        IntegrationConnection conn = connectionId == null ? null : getById(connectionId);
+        if (conn == null) {
+            return;
+        }
+        // 確定の印も読み取りと書き込みを分ける。書き込みの印（疑い・確定）が既に
+        // ある接続で読み取りの権限不足が確定しても、読み取り確定へ落とさない
+        // （GET成功で書き込みの印まで消えてしまうため）。
+        String kind = conn.getSendSuspensionKind();
+        String confirmedKind = write || "FORBIDDEN_SUSPECT_WRITE".equals(kind)
+                || "FORBIDDEN_CONFIRMED_WRITE".equals(kind)
+                ? "FORBIDDEN_CONFIRMED_WRITE" : "FORBIDDEN_CONFIRMED";
+        baseMapper.suspendSending(connectionId, confirmedKind, null, LocalDateTime.now());
+    }
+
+    @Override
+    public void clearForbiddenSuspect(Long connectionId, boolean write) {
+        if (connectionId == null) {
+            return;
+        }
+        try {
+            // 読み取りの成功では読み取りの印（疑い・確定）だけを消す。書き込みの印は
+            // 書き込みの成功でだけ消す（読み取りの権限があっても書き込みの権限が
+            // 無いことがある）。書き込みの成功でも読み取りの確定は消さない。
+            if (write) {
+                baseMapper.clearWriteForbiddenSending(connectionId, LocalDateTime.now());
+            } else {
+                baseMapper.clearReadForbiddenSending(connectionId, LocalDateTime.now());
+            }
+        } catch (Exception e) {
+            // 取得・送信自体は成功している。印の解除失敗で成功を失敗に変えない
+            // （次の成功で解除し直す。古い印は1時間超で初回扱いになる）。
+            log.warn("freee会計の403の印の解除に失敗しました: connectionId={} error_type={}",
+                    connectionId, e.getClass().getSimpleName());
+        }
+    }
+
+    @Override
+    public LocalDateTime sendSuspendedUntil(Long connectionId) {
+        IntegrationConnection conn = connectionId == null ? null : getById(connectionId);
+        if (conn == null || conn.getSendSuspendedUntil() == null
+                || !conn.getSendSuspendedUntil().isAfter(LocalDateTime.now())) {
+            return null;
+        }
+        return conn.getSendSuspendedUntil();
+    }
+
+    @Override
+    public void registerRateLimited(Long connectionId, int retryAfterSeconds) {
+        IntegrationConnection conn = getById(connectionId);
+        if (conn == null) {
+            return;
+        }
+        LocalDateTime now = LocalDateTime.now();
+        int waitSeconds = Math.max(1, Math.min(retryAfterSeconds, 86_400));
+        LocalDateTime until = now.plusSeconds(waitSeconds);
+        if (conn.getSendSuspendedUntil() != null && conn.getSendSuspendedUntil().isAfter(until)) {
+            return; // 既により長い抑制がかかっている
+        }
+        // 権限確定・書き込みの印は429で上書きしない。RATE_LIMITEDに変わると
+        // 読み取りの成功等で印が消え、送信403が再び「初めての403」になって
+        // 権限確定が遅れるため、印は残して期限だけRetry-Afterまで延ばす。
+        String kind = conn.getSendSuspensionKind();
+        String suspensionKind = "FORBIDDEN_CONFIRMED".equals(kind)
+                || "FORBIDDEN_CONFIRMED_WRITE".equals(kind)
+                || "FORBIDDEN_SUSPECT_WRITE".equals(kind) ? kind : "RATE_LIMITED";
+        baseMapper.suspendSending(connectionId, suspensionKind, until, now);
+        log.warn("freee会計の429で接続の送信を{}秒止めます: connectionId={}", waitSeconds, connectionId);
+    }
+
+    /** 日次上限（事業所とアプリごとに1日3,000回。プランで違うため設定にする。#1716）。 */
+    @Value("${freee.accounting.daily-api-limit:3000}")
+    private int dailyApiLimit = 3000;
+
+    /** 日次上限の何割を超えたら管理者へ知らせるか（#1716）。 */
+    @Value("${freee.accounting.daily-api-limit-alert-ratio:0.8}")
+    private double dailyApiLimitAlertRatio = 0.8;
+
+    /** 管理者通知の発行経路（任意注入。未配線の環境ではログだけ残す。#1716）。 */
+    private com.ses.service.notification.NotificationFallbackPublisher notificationPublisher;
+
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    public void setNotificationPublisher(
+            com.ses.service.notification.NotificationFallbackPublisher notificationPublisher) {
+        this.notificationPublisher = notificationPublisher;
+    }
+
+    @Override
+    public void recordApiCall(Long connectionId) {
+        if (connectionId == null) {
+            return;
+        }
+        java.time.LocalDate today = java.time.LocalDate.now(java.time.ZoneId.of("Asia/Tokyo"));
+        try {
+            if (baseMapper.incrementApiCallCount(connectionId, today, LocalDateTime.now()) == 0) {
+                return;
+            }
+            IntegrationConnection conn = getById(connectionId);
+            if (conn == null || !today.equals(conn.getApiCallDate())
+                    || conn.getApiCallCount() == null || dailyApiLimit <= 0) {
+                return;
+            }
+            int threshold = (int) Math.ceil(dailyApiLimit * dailyApiLimitAlertRatio);
+            if (conn.getApiCallCount() < threshold
+                    || today.equals(conn.getApiDailyLimitAlertedDate())) {
+                return;
+            }
+            if (baseMapper.markDailyLimitAlerted(connectionId, today, LocalDateTime.now()) == 0) {
+                return; // 他ノードが先に通知した
+            }
+            log.warn("freee会計APIの当日の呼び出し回数が上限に近づいています: connectionId={} count={} limit={}",
+                    connectionId, conn.getApiCallCount(), dailyApiLimit);
+            if (notificationPublisher != null) {
+                String tenantId = conn.getTenantId() != null ? conn.getTenantId() : "default";
+                com.ses.service.accounting.AccountingTenantContextHolder.runWithTenant(tenantId, () ->
+                        notificationPublisher.publishToUserOrAdmins(null, "FREEE_DAILY_API_LIMIT",
+                                com.ses.service.notification.NotificationMessageText.keyForm(
+                                        "accounting.freeeDailyLimit.notification.title"),
+                                com.ses.service.notification.NotificationMessageText.keyForm(
+                                        "accounting.freeeDailyLimit.notification.message",
+                                        conn.getApiCallCount(), dailyApiLimit),
+                                com.ses.common.constant.NotificationLinks.ACCOUNTING_INTEGRATION,
+                                "freee-daily-api-limit-" + connectionId + "-" + today,
+                                "accounting-integration"));
+            }
+        } catch (Exception e) {
+            // 回数の記録・通知の失敗で本来のAPI呼び出しを止めない
+            log.warn("freee会計APIの呼び出し回数の記録に失敗しました: connectionId={} error_type={}",
+                    connectionId, e.getClass().getSimpleName());
+        }
     }
 
     @Override
@@ -442,6 +698,10 @@ public class IntegrationConnectionServiceImpl
     // === AES-256 GCM 暗号化 / 復号 ===
 
     private String encrypt(String plainText) throws Exception {
+        if (encryptionKey == null || encryptionKey.isBlank()) {
+            throw new IllegalStateException(
+                    "freee.accounting.token-encryption-key（会計接続の暗号鍵）が空のため暗号化しません");
+        }
         byte[] keyBytes = Arrays.copyOf(encryptionKey.getBytes(StandardCharsets.UTF_8), 32);
         SecretKeySpec keySpec = new SecretKeySpec(keyBytes, "AES");
 

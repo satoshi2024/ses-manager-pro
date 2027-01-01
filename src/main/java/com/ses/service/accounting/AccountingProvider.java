@@ -100,6 +100,25 @@ public interface AccountingProvider {
      */
     default CanonicalDealResult reconcileDeposit(IntegrationConnection connection, String walletTxnId,
                                                  String externalDealId, java.math.BigDecimal amount) {
+        return reconcileDeposit(connection, walletTxnId, externalDealId, amount,
+                java.math.BigDecimal.ZERO, null, null);
+    }
+
+    /**
+     * 振込手数料を差し引かれた入金の消込反映（#1709）。
+     * 取引の決済金額は入金額＋手数料とし、差額は手数料の科目・税区分の差額取引
+     * （freee の {@code adjustment_deal}、金額は負）で相殺して、合計が口座明細の金額と一致させる。
+     * 手数料が0のときは差額取引を送らない。
+     *
+     * @param amount           入金額（口座明細の金額）
+     * @param fee              顧客が差し引いた振込手数料（0以上の整数。null は0）
+     * @param feeAccountItemId 手数料の勘定科目の外部ID（手数料が正のとき必須）
+     * @param feeTaxCode       手数料の税区分の外部ID（手数料が正のとき必須）
+     */
+    default CanonicalDealResult reconcileDeposit(IntegrationConnection connection, String walletTxnId,
+                                                 String externalDealId, java.math.BigDecimal amount,
+                                                 java.math.BigDecimal fee, String feeAccountItemId,
+                                                 String feeTaxCode) {
         return CanonicalDealResult.builder()
                 .success(false)
                 .errorCode("UNSUPPORTED_PROVIDER")

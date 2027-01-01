@@ -43,4 +43,21 @@ public interface PaymentReconciliationService {
 
     /** 入金を指定の請求書へ手動で消込確定する（候補提示からの選択・保留の手動割当の両方に使用）。 */
     void apply(Long depositId, Long invoiceId);
+
+    /**
+     * 顧客が差し引いた振込手数料を指定して手動で消込確定する（#1709）。
+     * 手数料は0以上の整数で、入金額＋手数料が請求書残高を超える場合は拒否する。
+     * fee が null の場合は0円として扱う。
+     */
+    default void apply(Long depositId, Long invoiceId, java.math.BigDecimal fee) {
+        apply(depositId, invoiceId);
+    }
+
+    /**
+     * 自動消込（金額・名義の完全一致が1件だけの場合）。手動消込と違い、
+     * 振込名義の学習（#1712）は行わない。
+     */
+    default void applyAutomatically(Long depositId, Long invoiceId) {
+        apply(depositId, invoiceId);
+    }
 }

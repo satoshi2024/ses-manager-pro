@@ -56,6 +56,19 @@ public interface SalesInvoiceIntegrationService {
                                            java.math.BigDecimal amount);
 
     /**
+     * 振込手数料つきの入金消込反映ジョブを登録する（#1709）。
+     * 手数料は freee 側で差額取引（adjustment_deal）として送る。手数料の科目・税区分の
+     * マッピングが未設定・未検証の場合は、送信時に送らずに設定を促すエラーで失敗させる。
+     *
+     * @param amount 入金額（口座明細の金額）
+     * @param fee    顧客が差し引いた振込手数料（0以上の整数。null は0）
+     */
+    default IntegrationJob enqueueDepositReconcile(Long depositId, String walletTxnId, Long invoiceId, Long paymentId,
+                                                   java.math.BigDecimal amount, java.math.BigDecimal fee) {
+        return enqueueDepositReconcile(depositId, walletTxnId, invoiceId, paymentId, amount);
+    }
+
+    /**
      * 請求書のfreee送信（取引作成）が成功した後に、その請求書へ既に消込済みの入金明細の反映ジョブを登録する
      * （先に消込してから送信した場合・取引を取消して再送信した場合）。savepoint（NESTED）で実行し、失敗しても
      * 呼出側（送信結果の反映）を巻き戻さない。

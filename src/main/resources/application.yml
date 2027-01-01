@@ -651,6 +651,15 @@ freee:
   hr-api-base-url: ${FREEE_HR_API_BASE_URL:https://api.freee.co.jp/hr}
   oauth-base-url: ${FREEE_OAUTH_BASE_URL:https://accounts.secure.freee.co.jp/public_api}
   token-encryption-key: ${FREEE_TOKEN_ENCRYPTION_KEY:change-me-change-me-change-me-1234}
+  accounting:
+    # 会計接続専用の暗号鍵（任意）。未設定時は上の共通鍵を使う。空文字を設定した場合は
+    # 共通鍵へ戻らず、暗号化前に止まる（prodでは起動しない。#1717）。
+    token-encryption-key: ${FREEE_ACCOUNTING_TOKEN_ENCRYPTION_KEY:${freee.token-encryption-key}}
+    # 会計APIの日次上限（事業所とアプリごとに1日3,000回。法人アドバンス5,000回、
+    # 法人エンタープライズ10,000回とプランで違うため設定にする。#1716）
+    daily-api-limit: ${FREEE_ACCOUNTING_DAILY_API_LIMIT:3000}
+    # 日次上限の何割を超えたら管理者へ知らせるか
+    daily-api-limit-alert-ratio: ${FREEE_ACCOUNTING_DAILY_API_LIMIT_ALERT_RATIO:0.8}
 
 # ===== G2外部Review資格credential暗号化（§6.5） =====
 # 値はdeployment secret storeから注入すること。prodプロファイルでは未設定・不正な鍵で起動時にfail-fastする。

@@ -426,6 +426,12 @@ public class AccountingIntegrationApiController {
             case "ACCOUNT_EXPENSE" -> {
                 return ApiResult.success(List.of(new MappingOption("EXPENSE_DEFAULT", "EXPENSE_DEFAULT")));
             }
+            case "ACCOUNT_BANK_FEE" -> {
+                return ApiResult.success(List.of(new MappingOption("BANK_FEE_DEFAULT", "BANK_FEE_DEFAULT")));
+            }
+            case "TAX_BANK_FEE" -> {
+                return ApiResult.success(List.of(new MappingOption("TAX_BANK_FEE", "TAX_BANK_FEE")));
+            }
             case "TAX_SALES_10" -> {
                 return ApiResult.success(List.of(new MappingOption("TAX_10", "TAX_10")));
             }

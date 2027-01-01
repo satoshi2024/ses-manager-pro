@@ -154,10 +154,14 @@ class DepositReconcileSyncTransactionTest {
 
     /** freeeから取り込んだ未消込の入金明細（口座明細IDは他のテストと重ならない数字）。 */
     private BankDeposit insertDeposit() {
+        return insertDeposit(INVOICE_TOTAL);
+    }
+
+    private BankDeposit insertDeposit(BigDecimal amount) {
         BankDeposit deposit = new BankDeposit();
         deposit.setFreeeDepositId(String.valueOf(2_500_000_000L + Math.floorMod(System.nanoTime(), 1_000_000_000L)));
         deposit.setDepositDate(LocalDate.of(2026, 9, 30));
-        deposit.setAmount(INVOICE_TOTAL);
+        deposit.setAmount(amount);
         deposit.setPayerName("ﾆﾕｳｷﾝｼﾖｳｺﾐﾃｽﾄ");
         deposit.setStatus("未消込");
         bankDepositMapper.insert(deposit);
@@ -397,5 +401,85 @@ class DepositReconcileSyncTransactionTest {
         assertThat(jobs.get(0).getIdempotencyKey())
                 .isEqualTo("DEPOSIT_RECONCILE:" + deposit.getId() + ":" + reload(deposit).getMatchedPaymentId() + ":668308");
         assertThat(jobs.get(0).getPayloadSnapshot()).contains("\"externalDealId\":\"668308\"");
+    }
+
+    @Test
+    @DisplayName("#1709: 手数料を引かれた入金は手数料つきで消し込め、freeeへは差額取引つきで反映され差額取引IDを保存する")
+    void 手数料つき消込はfreeeへ差額取引つきで反映される() {
+        markInvoiceSentToFreee("668401");
+        verifiedMapping("ACCOUNT_BANK_FEE", "BANK_FEE_DEFAULT", "2002");
+        verifiedMapping("TAX_BANK_FEE", "TAX_BANK_FEE", "129");
+        BankDeposit deposit = insertDeposit(INVOICE_TOTAL.subtract(new BigDecimal("440")));
+
+        reconciliationService.apply(deposit.getId(), invoice.getId(), new BigDecimal("440"));
+
+        assertThat(reload(deposit).getStatus()).isEqualTo("消込済");
+        assertThat(invoiceService.getById(invoice.getId()).getStatus()).isEqualTo("入金済");
+        IntegrationJob job = reconcileJobs(deposit).get(0);
+        assertThat(job.getPayloadSnapshot()).contains("\"fee\":440");
+
+        mockServer.expect(requestTo(reconcileUrl(deposit)))
+                .andExpect(method(HttpMethod.POST))
+                .andExpect(jsonPath("$.deals[0].deal_id").value(668401))
+                .andExpect(jsonPath("$.deals[0].amount").value(1100000))
+                .andExpect(jsonPath("$.adjustment_deal.deal_lines[0].account_item_id").value(2002))
+                .andExpect(jsonPath("$.adjustment_deal.deal_lines[0].tax_code").value(129))
+                .andExpect(jsonPath("$.adjustment_deal.deal_lines[0].amount").value(-440))
+                .andRespond(withSuccess("{\"wallet_txn_id\": " + deposit.getFreeeDepositId()
+                        + ", \"deal_ids\": [668401], \"new_deal_id\": 668402}", MediaType.APPLICATION_JSON));
+        worker.dispatchJob(jobService.getById(job.getId()));
+        mockServer.verify();
+
+        IntegrationJob done = jobService.getById(job.getId());
+        assertThat(done.getStatus()).isEqualTo("SUCCEEDED");
+        assertThat(done.getAdjustmentExternalId()).isEqualTo("668402");
+    }
+
+    @Test
+    @DisplayName("#1709: 手数料の科目・税区分マッピングが未設定ならfreeeへ送らず、設定を促すエラーで失敗する")
+    void 手数料マッピング未設定ならfreeeへ送らない() {
+        markInvoiceSentToFreee("668403");
+        BankDeposit deposit = insertDeposit(INVOICE_TOTAL.subtract(new BigDecimal("440")));
+        reconciliationService.apply(deposit.getId(), invoice.getId(), new BigDecimal("440"));
+        IntegrationJob job = reconcileJobs(deposit).get(0);
+
+        // freeeへのリクエストは期待していない
+        worker.dispatchJob(jobService.getById(job.getId()));
+        mockServer.verify();
+
+        IntegrationJob failed = jobService.getById(job.getId());
+        assertThat(failed.getStatus()).isEqualTo("FAILED");
+        assertThat(failed.getErrorCode()).isEqualTo("MAPPING_MISSING");
+        assertThat(failed.getErrorMessageSafe()).isEqualTo("error.accounting.bankFeeMappingRequired");
+    }
+
+    @Test
+    @DisplayName("#1709: 請求書をfreeeに送る前に手数料つきで消し込んだ場合も、送信後のジョブに同じ手数料が入る")
+    void 送信前に手数料つきで消し込んだ場合も送信後のジョブに手数料が入る() {
+        BankDeposit deposit = insertDeposit(INVOICE_TOTAL.subtract(new BigDecimal("440")));
+        reconciliationService.apply(deposit.getId(), invoice.getId(), new BigDecimal("440"));
+        assertThat(reconcileJobs(deposit)).isEmpty();
+
+        markInvoiceSentToFreee("668404");
+        assertThat(salesIntegrationService.enqueueDepositReconcilesForInvoice(invoice.getId())).isEqualTo(1);
+
+        IntegrationJob job = reconcileJobs(deposit).get(0);
+        assertThat(job.getPayloadSnapshot()).contains("\"fee\":440");
+    }
+
+    @Test
+    @DisplayName("#1712: 手動で対応づけた振込名義を顧客ごとに覚える")
+    void 手動で対応づけた振込名義を覚える() {
+        BankDeposit deposit = insertDeposit();
+        reconciliationService.apply(deposit.getId(), invoice.getId());
+
+        Integer aliases = jdbcTemplate.queryForObject(
+                "SELECT COUNT(*) FROM t_payer_name_alias WHERE tenant_id = 'default' AND customer_id = ?",
+                Integer.class, invoice.getCustomerId());
+        assertThat(aliases).isEqualTo(1);
+        String aliasKey = jdbcTemplate.queryForObject(
+                "SELECT alias_key FROM t_payer_name_alias WHERE tenant_id = 'default' AND customer_id = ?",
+                String.class, invoice.getCustomerId());
+        assertThat(aliasKey).isEqualTo("シヨウコミテスト"); // 前置き「ニユウキン」は除去される
     }
 }

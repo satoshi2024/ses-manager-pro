@@ -22,6 +22,10 @@ public enum AccountingMappingType {
     ACCOUNT_EXPENSE,
     /** 旧種別。送信経路では未使用だが、既存データの照合のため受け付ける。 */
     ACCOUNT_OUTSOURCING,
+    /** 入金消込の差額取引（顧客が差し引いた振込手数料）の勘定科目。内部キーは {@code BANK_FEE_DEFAULT}（#1709）。 */
+    ACCOUNT_BANK_FEE,
+    /** 入金消込の差額取引（振込手数料）の税区分コード。内部キーは {@code TAX_BANK_FEE}（#1709）。 */
+    TAX_BANK_FEE,
     /** 課税売上10%の税区分コード。内部キーは {@code TAX_10}。 */
     TAX_SALES_10,
     /** 課税売上8%（軽減税率）の税区分コード。内部キーは {@code TAX_8}。税率8%の請求書だけが使う。 */

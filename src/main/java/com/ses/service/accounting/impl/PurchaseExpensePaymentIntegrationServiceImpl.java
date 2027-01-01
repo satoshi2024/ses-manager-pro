@@ -695,6 +695,9 @@ public class PurchaseExpensePaymentIntegrationServiceImpl implements PurchaseExp
                 // 再試行（試行2回目以降）は前回の試行で作成済みの取引を確認してからPOSTする（再POSTで二重に作らない）
                 CanonicalDealResult result = provider.upsertPurchaseDeal(conn, canonical,
                         AccountingProvider.DealCreateGuard.of(canonical.getVerifyNoExistingDeal(), job.getAttemptCount()));
+                // #1713: freeeが取引IDを返したら成否にかかわらず先に保存する。
+                // AMOUNT_MISMATCH等の失敗でも、freeeに残った取引を画面から辿れるようにする。
+                recordDealIdIfPresent(jobId, result);
 
                 if (result.isSuccess()) {
                     if (result.isAdoptedExisting()) {
@@ -756,6 +759,8 @@ public class PurchaseExpensePaymentIntegrationServiceImpl implements PurchaseExp
                     jobService.markFailed(jobId, "DEAL_ID_MISSING_IN_SNAPSHOT", "Snapshotに外部取引IDが含まれていません");
                     return;
                 }
+                // #1713: 対象のfreee取引IDは既知。金額不一致等の失敗でもジョブ詳細で辿れるよう先に保存する。
+                jobService.recordProviderMetadata(jobId, externalDealId, null, null);
 
                 // 税込化（#1565）前に作られた支払同期ジョブは照合額が税抜額のまま残る。
                 // freeeの決済額も税抜額だと「一致」と誤判定して支払済にし、会計帳簿ONでは
@@ -894,6 +899,10 @@ public class PurchaseExpensePaymentIntegrationServiceImpl implements PurchaseExp
                 // 再試行（試行2回目以降）は前回の試行で作成済みの取引を確認してからPOSTする（再POSTで二重に作らない）
                 CanonicalDealResult result = provider.upsertExpenseDeal(conn, canonical,
                         AccountingProvider.DealCreateGuard.of(canonical.getVerifyNoExistingDeal(), job.getAttemptCount()));
+                // #1713: 作成成功後の月次締め確認・申請状態CASより先に取引IDを保存する。
+                // そこで失敗（再試行待ち・CAS_CONFLICT）しても、freeeに残った取引IDがジョブに残る。
+                // AMOUNT_MISMATCH等の失敗結果が持つIDも同様に保存する。
+                recordDealIdIfPresent(jobId, result);
 
                 if (result.isSuccess()) {
                     if (canonical.getExpenseDate() != null) {
@@ -940,6 +949,14 @@ public class PurchaseExpensePaymentIntegrationServiceImpl implements PurchaseExp
                 jobService.markRetryable(jobId, "EXPENSE_JOB_EXCEPTION", "経費取引連携処理中にエラーが発生しました", 60);
             }
         });
+    }
+
+    /** freeeが返した取引IDを、後続の業務確認・状態遷移より先にジョブへ保存する（#1713）。 */
+    private void recordDealIdIfPresent(Long jobId, CanonicalDealResult result) {
+        if (result != null && result.getExternalId() != null && !result.getExternalId().isBlank()) {
+            jobService.recordProviderMetadata(jobId, result.getExternalId(),
+                    result.getProviderRequestId(), null);
+        }
     }
 
     /** 通知の失敗でfreee取引の作成結果（SUCCEEDED）を巻き戻さない。 */
