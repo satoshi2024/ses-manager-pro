@@ -46,13 +46,28 @@ const DispatchMargin = (function () {
             method: 'GET',
             success: function (res) {
                 const select = $('#dm-office');
+                const previous = select.val();
+                const offices = res.data || [];
                 select.empty();
-                (res.data || []).forEach(function (office) {
+                offices.forEach(function (office) {
                     select.append('<option value="' + office.id + '">' + esc(office.name) + '</option>');
                 });
+                // 取り直しても、選んでいた事業所が残っていれば選んだままにする（#1742）。
+                if (offices.some(function (office) { return String(office.id) === previous; })) {
+                    select.val(previous);
+                } else if (previous) {
+                    // 選んでいた事業所が無くなったら、前の事業所の集計のまま別の事業所で確定させない。
+                    lastSummary = null;
+                    $('#dm-confirm-btn').prop('disabled', true);
+                }
             },
             error: function (err) { Toast.error(errorMessage(err)); }
         });
+    }
+
+    // 「派遣元事業所」タブで変わったときに選択肢を取り直す（#1742）。画面に無いタブでは何もしない。
+    function refreshOffices() {
+        if (document.getElementById('dispatch-margin-pane')) loadOffices();
     }
 
     // ------------------------------------------------------------ 賃金月次
@@ -288,7 +303,11 @@ const DispatchMargin = (function () {
     function calculate() {
         const officeId = $('#dm-office').val();
         const fiscalYear = $('#dm-fiscal-year').val();
-        if (!officeId || !fiscalYearValid()) return;
+        if (!officeId) {
+            Toast.warning(t('dispatchReport.validation.officeRequired'));
+            return;
+        }
+        if (!fiscalYearValid()) return;
         $.ajax({
             url: '/api/dispatch-management/margin/summary?officeId=' + officeId
                 + '&fiscalYear=' + fiscalYear
@@ -564,6 +583,7 @@ const DispatchMargin = (function () {
     $(document).ready(init);
 
     return {
+        refreshOffices: refreshOffices,
         loadWages: loadWages,
         openWageModal: openWageModal,
         editWage: editWage,

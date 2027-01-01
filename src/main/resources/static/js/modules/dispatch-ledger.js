@@ -48,18 +48,33 @@ const DispatchLedger = (function () {
         loadList();
     }
 
-    function loadFilterOptions() {
+    function loadOfficeOptions() {
         $.ajax({
             url: '/api/dispatch-management/offices',
             method: 'GET',
             success: function (res) {
                 if (res.code !== 200) return;
                 const select = $('#dl-filter-office');
-                (res.data || []).forEach(function (office) {
+                const previous = select.val();
+                const offices = res.data || [];
+                select.find('option[value!=""]').remove();
+                offices.forEach(function (office) {
                     select.append($('<option>').val(String(office.id)).text(office.name || ''));
                 });
+                if (offices.some(function (office) { return String(office.id) === previous; })) {
+                    select.val(previous);
+                }
             }
         });
+    }
+
+    // 「派遣元事業所」タブで変わったときに選択肢を取り直す（#1742）。台帳をまだ開いていなければ、開いたときに読む。
+    function refreshOffices() {
+        if (loaded) loadOfficeOptions();
+    }
+
+    function loadFilterOptions() {
+        loadOfficeOptions();
         $.ajax({
             url: '/api/dispatch-management/records/options',
             method: 'GET',
@@ -240,5 +255,5 @@ const DispatchLedger = (function () {
 
     $(document).ready(init);
 
-    return { loadList: loadList, current: current, store: store, download: download };
+    return { loadList: loadList, refreshOffices: refreshOffices, current: current, store: store, download: download };
 })();
