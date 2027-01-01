@@ -96,13 +96,13 @@
                     <div class="mb-1 small"><span class="text-muted" th:text="#{contract.renewalCalendar.detail.state}">更新状態</span>: <span id="renewalDetailState">-</span></div>
                 </div>
                 <div class="modal-footer border-dark bg-dark flex-wrap gap-2 justify-content-start">
-                    <button type="button" class="btn btn-outline-primary btn-sm" id="renewalDetailBtnContinue">
+                    <button type="button" class="btn btn-outline-primary btn-sm" id="renewalDetailBtnContinue" th:unless="${deniedActions != null and deniedActions.contains('contract.update')}">
                         <i class="bi bi-check-circle me-1"></i><th:block th:text="#{contract.renewalCalendar.action.continue}">継続確定</th:block>
                     </button>
-                    <button type="button" class="btn btn-outline-secondary btn-sm text-muted hover-text-white border-dark" id="renewalDetailBtnEnd">
+                    <button type="button" class="btn btn-outline-secondary btn-sm text-muted hover-text-white border-dark" id="renewalDetailBtnEnd" th:unless="${deniedActions != null and deniedActions.contains('contract.update')}">
                         <i class="bi bi-x-circle me-1"></i><th:block th:text="#{contract.renewalCalendar.action.end}">更新不要</th:block>
                     </button>
-                    <button type="button" class="btn btn-outline-warning btn-sm" id="renewalDetailBtnReset">
+                    <button type="button" class="btn btn-outline-warning btn-sm" id="renewalDetailBtnReset" th:unless="${deniedActions != null and deniedActions.contains('contract.update')}">
                         <i class="bi bi-arrow-counterclockwise me-1"></i><th:block th:text="#{contract.renewalCalendar.action.reset}">未定に戻す</th:block>
                     </button>
                     <a href="/contract/list" class="btn btn-outline-secondary btn-sm text-muted hover-text-white border-dark ms-auto">

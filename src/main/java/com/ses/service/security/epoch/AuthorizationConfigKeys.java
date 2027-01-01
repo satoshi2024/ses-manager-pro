@@ -21,8 +21,11 @@ public final class AuthorizationConfigKeys {
     /** 営業ロールを担当データだけに絞る設定（{@code DataScopeServiceImpl#isSalesDataScoped}）。 */
     public static final String SALES_OWN_DATA_ONLY = "scope.sales-own-data-only";
 
-    /** 台帳（初期値は {@link #SALES_OWN_DATA_ONLY} だけ）。 */
-    public static final Set<String> KEYS = Set.of(SALES_OWN_DATA_ONLY);
+    /** 営業ロールの集計の数字を本人の担当分だけにする設定（#1770。{@code DataScopeServiceImpl#isSalesFigureScoped}）。 */
+    public static final String SALES_OWN_FIGURES_ONLY = "scope.sales-own-figures-only";
+
+    /** 台帳。 */
+    public static final Set<String> KEYS = Set.of(SALES_OWN_DATA_ONLY, SALES_OWN_FIGURES_ONLY);
 
     private AuthorizationConfigKeys() {
     }

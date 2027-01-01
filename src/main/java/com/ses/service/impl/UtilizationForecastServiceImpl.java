@@ -133,6 +133,14 @@ public class UtilizationForecastServiceImpl implements UtilizationForecastServic
                     .collect(Collectors.toList());
         }
 
+        if (scopeSnapshot == null && dataScopeService.isSalesFigureScoped()) {
+            // 営業は本人の担当要員だけで予測する（#1770）。
+            Set<Long> ownEngineerIds = dataScopeService.ownFigureEngineerIds();
+            allEngineers = allEngineers.stream()
+                    .filter(e -> e.getId() != null && ownEngineerIds.contains(e.getId()))
+                    .collect(Collectors.toList());
+        }
+
         Set<Long> engineerIds = allEngineers.stream()
                 .map(Engineer::getId)
                 .filter(Objects::nonNull)

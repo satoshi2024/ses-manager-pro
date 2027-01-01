@@ -98,4 +98,45 @@ class DataScopeServiceImplTest {
         Set<Long> ids = service.computeProposalIds(9L);
         assertEquals(Set.of(11L), ids);
     }
+
+    /** #1770: 集計の数字の範囲は営業だけに、設定が false でない限り効く（行が無い環境も絞る）。 */
+    @Test
+    void 集計の範囲は営業だけで設定がfalseの時だけ戻る() {
+        when(systemConfigService.getString(anyString(), any())).thenAnswer(call -> call.getArgument(1));
+        try {
+            signIn("営業");
+            assertTrue(service.isSalesFigureScoped(), "既定は本人の担当分だけ");
+            assertFalse(service.isScoped(), "一覧の範囲は変えない");
+            when(systemConfigService.getString("scope.sales-own-figures-only", "true")).thenReturn("false");
+            assertFalse(service.isSalesFigureScoped());
+            when(systemConfigService.getString("scope.sales-own-figures-only", "true")).thenReturn("true");
+            for (String role : List.of("HR", "マネージャー", "管理者", "要員")) {
+                signIn(role);
+                assertFalse(service.isSalesFigureScoped(), role);
+            }
+        } finally {
+            org.springframework.security.core.context.SecurityContextHolder.clearContext();
+        }
+    }
+
+    private static void signIn(String role) {
+        org.springframework.security.core.context.SecurityContextHolder.getContext().setAuthentication(
+                new org.springframework.security.authentication.UsernamePasswordAuthenticationToken("u", null,
+                        List.of(new org.springframework.security.core.authority.SimpleGrantedAuthority("ROLE_" + role))));
+    }
+
+    /** #1770: 集計は一覧の範囲と本人の担当分の重なりになる（範囲を広げない）。 */
+    @Test
+    void 集計の範囲は一覧の範囲を広げない() {
+        com.ses.service.security.DataScopeService scope = org.mockito.Mockito.mock(
+                com.ses.service.security.DataScopeService.class);
+        java.time.LocalDate today = java.time.LocalDate.now();
+        assertNull(com.ses.service.security.EffectiveScopeIds.figureContractIds(scope, null, today), "制限なし");
+        when(scope.isSalesFigureScoped()).thenReturn(true);
+        when(scope.ownFigureContractIds()).thenReturn(Set.of(1L, 2L));
+        assertEquals(Set.of(1L, 2L), com.ses.service.security.EffectiveScopeIds.figureContractIds(scope, null, today));
+        when(scope.isScoped()).thenReturn(true);
+        when(scope.allowedContractIds(today)).thenReturn(Set.of(2L, 3L));
+        assertEquals(Set.of(2L), com.ses.service.security.EffectiveScopeIds.figureContractIds(scope, null, today));
+    }
 }

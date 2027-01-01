@@ -376,8 +376,8 @@ public class DashboardServiceImpl implements DashboardService {
 
         boolean isScoped = scopeSnapshot != null
                 ? !"COMPANY_WIDE".equals(scopeSnapshot.scopeType())
-                : dataScopeService.isScoped() ||
-                (organizationScopeService != null && !organizationScopeService.hasFullAccess());
+                : com.ses.service.security.EffectiveScopeIds
+                        .isFigureScoped(dataScopeService, organizationScopeService);
         String scopeType = isScoped ? "LIMITED" : "COMPANY";
         String scopeDisplayName = isScoped ? "対象範囲" : "全社";
 
@@ -585,8 +585,8 @@ public class DashboardServiceImpl implements DashboardService {
             }
             return contracts == null ? List.of() : contracts.stream().map(Contract::getId).toList();
         }
-        if (!dataScopeService.isScoped()
-                && (organizationScopeService == null || organizationScopeService.hasFullAccess())) {
+        if (!com.ses.service.security.EffectiveScopeIds
+                .isFigureScoped(dataScopeService, organizationScopeService)) {
             return null; // 全件
         }
         if (contracts == null || contracts.isEmpty()) {
@@ -637,13 +637,8 @@ public class DashboardServiceImpl implements DashboardService {
     }
 
     private Set<Long> effectiveContractIds(LocalDate asOf) {
-        Set<Long> dataIds = dataScopeService != null && dataScopeService.isScoped()
-                ? dataScopeService.allowedContractIds(asOf) : null;
-        if (organizationScopeService == null || organizationScopeService.hasFullAccess()) {
-            return dataIds;
-        }
-        return organizationScopeService.intersectWithDataScope(
-                organizationScopeService.allowedContractIds(asOf), dataIds);
+        // 営業は本人の担当分だけを集計する（#1770）。
+        return com.ses.service.security.EffectiveScopeIds.figureContractIds(dataScopeService, organizationScopeService, asOf);
     }
 
     /** 要員の実効母集団。nullは「制限なし」。 */
@@ -659,13 +654,7 @@ public class DashboardServiceImpl implements DashboardService {
         if (scopeSnapshot != null) {
             return scopeSnapshot.engineerIds();
         }
-        Set<Long> dataIds = dataScopeService != null && dataScopeService.isScoped()
-                ? dataScopeService.allowedEngineerIds(asOf) : null;
-        if (organizationScopeService == null || organizationScopeService.hasFullAccess()) {
-            return dataIds;
-        }
-        return organizationScopeService.intersectWithDataScope(
-                organizationScopeService.allowedEngineerIds(asOf), dataIds);
+        return com.ses.service.security.EffectiveScopeIds.figureEngineerIds(dataScopeService, organizationScopeService, asOf);
     }
 
     @Override

@@ -236,7 +236,7 @@ const ContractCompliance = (function () {
         // 発行の可否は API（BpOrderApiController）と同じ原価閲覧権限だけで決める。canEdit は
         // compliance profile の編集権限で、注文書の発行とは別のもの。
         $('#cd-bp-order-card').removeClass('d-none');
-        if (canViewCost()) {
+        if (canViewCost() && (SES.action?.can('contract.create') ?? true)) {
             $('#cd-bp-order-issue-btn').prop('disabled', false);
         } else {
             // 発行は原価閲覧権限必須（#868）。押しても403になるボタンは出さない。
@@ -833,7 +833,9 @@ const ContractCompliance = (function () {
                 $('#cd-bp-inspectionDueDate').val(bpContract.inspectionDueDate || '');
                 $('#cd-bp-paymentMethod').val(bpContract.paymentMethod || '');
                 $('#cd-bp-paymentDueDate').val(bpContract.paymentDueDate || '');
-                const editable = !!(detail && detail.canEdit);
+                // 保存は契約そのものの更新なので、契約を変えられない人（HR等。#1776）は参照だけにする。
+                const editable = !!(detail && detail.canEdit)
+                    && (SES.action?.can('contract.update') ?? true);
                 $('#cd-bp-compliance-card input, #cd-bp-compliance-card textarea')
                     .prop('disabled', !editable);
                 $('#cd-bp-save-btn').prop('disabled', !editable);

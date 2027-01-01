@@ -13,7 +13,7 @@
             <a href="/customer/list" class="text-decoration-none text-muted me-2 hover-text-info" th:aria-label="#{common.back}" aria-label="戻る"><i class="bi bi-arrow-left"></i></a>
             <i class="bi bi-building me-2 text-info"></i><span id="header-company-name" th:text="#{customer.detail}">顧客詳細</span>
         </h2>
-        <button class="btn btn-primary shadow-sm" data-bs-toggle="modal" data-bs-target="#activityModal">
+        <button class="btn btn-primary shadow-sm" data-bs-toggle="modal" data-bs-target="#activityModal" th:unless="${deniedActions != null and deniedActions.contains('customer.create')}">
             <i class="bi bi-plus-lg me-1"></i><th:block th:text="#{customer.activity.add}">活動記録を追加</th:block>
         </button>
     </div>

@@ -22,6 +22,22 @@ public interface DataScopeService {
     /** 営業ロール固有のDataScopeが発動中か。組織scopeは含めない。 */
     boolean isSalesDataScoped();
 
+    /**
+     * 営業ロールの集計の数字（ダッシュボード・営業成績・月次売上Excel）を本人の担当分だけにするか
+     * （#1770。config scope.sales-own-figures-only。既定 true）。一覧・詳細の可視範囲は変えない。
+     * 集計側は {@link EffectiveScopeIds} の figure 系メソッドを通して使う。
+     */
+    default boolean isSalesFigureScoped() { return false; }
+
+    /** 集計の対象にする本人の契約（sales_user_id=自分だけ。未帰属は誰の担当でもないため含めない）。 */
+    default Set<Long> ownFigureContractIds() { return Set.of(); }
+
+    /** 集計の対象にする本人の現任担当要員。 */
+    default Set<Long> ownFigureEngineerIds() { return Set.of(); }
+
+    /** 集計の対象にする本人の提案（本人の提案と担当要員の提案）。 */
+    default Set<Long> ownFigureProposalIds() { return Set.of(); }
+
     /** 現任担当（t_engineer_sales.released_at IS NULL）の要員ID集合。 */
     Set<Long> allowedEngineerIds();
     default Set<Long> allowedEngineerIds(java.time.LocalDate asOf) { return allowedEngineerIds(); }

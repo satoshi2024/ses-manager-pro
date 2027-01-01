@@ -412,7 +412,7 @@ public class ExportApiController {
         boolean canViewCost = com.ses.service.security.ContractCostVisibility
                 .canViewCurrent(authorizationService);
         // 管理者の全社経路は従来どおり一括取得し、組織scope経路だけ月初asOfごとにSQLを発行する。
-        if (organizationScopeService.hasFullAccess() && !dataScopeService.isScoped()) {
+        if (!com.ses.service.security.EffectiveScopeIds.isFigureScoped(dataScopeService, organizationScopeService)) {
             String tenantId = AccountingTenantContextHolder.requireTenantContext();
             List<Contract> allContracts = contractMapper.selectListForTenant(new QueryWrapper<>(), tenantId);
             List<String> monthStrs = targetMonths.stream().map(YearMonth::toString).collect(Collectors.toList());
@@ -430,7 +430,7 @@ public class ExportApiController {
         }
 
         for (YearMonth ym : targetMonths) {
-            java.util.Set<Long> allowedContractIds = effectiveContractIds(ym.atDay(1));
+            java.util.Set<Long> allowedContractIds = effectiveFigureContractIds(ym.atDay(1));
             if (allowedContractIds != null && allowedContractIds.isEmpty()) {
                 rows.add(toMonthlyRevenueRow(ym, List.of(), java.util.Collections.emptyMap(), canViewCost));
                 continue;
@@ -491,6 +491,17 @@ public class ExportApiController {
 
     private java.util.Set<Long> effectiveContractIds() {
         return effectiveContractIds(java.time.LocalDate.now());
+    }
+
+    /** 月次売上の集計の対象。一覧の出力と違い、営業は本人の担当分だけにする（#1770）。 */
+    private java.util.Set<Long> effectiveFigureContractIds(java.time.LocalDate asOf) {
+        java.util.Set<Long> visible = effectiveContractIds(asOf);
+        if (!dataScopeService.isSalesFigureScoped()) {
+            return visible;
+        }
+        java.util.Set<Long> own = new java.util.HashSet<>(dataScopeService.ownFigureContractIds());
+        if (visible != null) own.retainAll(visible);
+        return own;
     }
 
     private java.util.Set<Long> effectiveContractIds(java.time.LocalDate asOf) {

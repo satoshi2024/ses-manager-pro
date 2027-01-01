@@ -202,7 +202,7 @@
                                 <input type="number" id="cont-costPrice" class="form-control form-control-dark bg-secondary text-white border-dark" th:placeholder="#{contract.placeholder.costPrice}" placeholder="例: 600000" min="0" max="9999999999" step="1" required>
                             </div>
                             <div class="col-12" id="priceRevisionArea" style="display:none">
-                                <button type="button" class="btn btn-sm btn-outline-warning" onclick="openPriceRevisionModal()"
+                                <button type="button" class="btn btn-sm btn-outline-warning" onclick="openPriceRevisionModal()" th:unless="${deniedActions != null and deniedActions.contains('contract.update')}"
                                         th:text="#{contract.priceRevision.button}">単価改定</button>
                                 <span class="badge bg-warning text-dark ms-2" id="reservedBadge" style="display:none" th:text="#{contract.priceRevision.reserved}">改定予約あり</span>
                             </div>

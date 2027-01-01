@@ -296,8 +296,9 @@ class Issue1536NavigationRenderingTest {
                 .andExpect(status().isOk());
         // validateBoundSession 1 + allowedMenus 14（20 件 − 要員専用 2 件 − 健康 4 件）
         // + search.view 1 + profile.view 1 + profile.update 1 = 18 回（engineer.create は上の stub で拒否）。
-        // allowedMenus を二重計算していた場合は 32 回になる。
-        org.mockito.Mockito.verify(incidentMapper, org.mockito.Mockito.times(18))
+        // 要員の画面は削除ボタンの可否（engineer.delete。#1770）をもう 1 回判定するので 19 回。
+        // allowedMenus を二重計算していた場合は 33 回になる。
+        org.mockito.Mockito.verify(incidentMapper, org.mockito.Mockito.times(19))
                 .selectByIdAndTenant("default", 10L);
 
         // 全 5 件の .create を拒否したときはボタン自体が出ない

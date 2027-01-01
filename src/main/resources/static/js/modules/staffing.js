@@ -317,7 +317,8 @@ window.SES_staffing = (function () {
 
     function renderBoard(data) {
         // 押すと404になる操作を出さないため、サーバーの判定に合わせてボタンを出し分ける（#1505）
-        const operable = data.operable === true;
+        // 案件を変えられない人には、登録・編集・削除のボタンを出さない（#1776）。
+        const operable = data.operable === true && (SES.action?.can('project.update') ?? true);
         boardAllocatable = data.allocatable === true;
         $('#position-board-add').toggleClass('d-none', !operable);
         boardColumns = (data.columns || []).map(function (col) {

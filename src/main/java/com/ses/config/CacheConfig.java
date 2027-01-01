@@ -80,8 +80,10 @@ public class CacheConfig {
             OrganizationScopeService orgScope = orgScopeProvider.getIfAvailable();
             boolean dataScopeActive = dataScope != null && dataScope.isScoped();
             boolean orgScopeActive = orgScope != null && !orgScope.hasFullAccess();
+            // 営業の集計は本人の担当分だけになる（#1770）。共有キーのままだと他人・全社の数字が返る。
+            boolean figureScopeActive = dataScope != null && dataScope.isSalesFigureScoped();
             String scopeKey;
-            if (dataScopeActive || orgScopeActive) {
+            if (dataScopeActive || orgScopeActive || figureScopeActive) {
                 Long uid = SecurityUtils.currentUserId();
                 if (uid != null) {
                     scopeKey = "U" + uid;
@@ -106,7 +108,7 @@ public class CacheConfig {
             // 同一ユーザーでも所属・組織階層・DataScope・担当が変わればキーを変える。
             // これが無いと権限縮小後もTTLが切れるまで旧scopeの集計が返る。
             String role = SecurityUtils.currentRole();
-            scopeKey += ":ROLE-" + (role == null || role.isBlank() ? "-" : role)
+            scopeKey += (figureScopeActive ? ":FIG" : "") + ":ROLE-" + (role == null || role.isBlank() ? "-" : role)
                     + ":C" + (com.ses.service.security.ContractCostVisibility
                             .canViewCurrentAggregate(authorizationService) ? "1" : "0");
             com.ses.service.security.ScopeVersionRegistry scopeVersion = scopeVersionProvider.getIfAvailable();

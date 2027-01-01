@@ -568,7 +568,7 @@ function renderEngineers(records) {
 <div class="d-flex flex-wrap justify-content-end align-items-center gap-1"><div class="btn-group btn-group-sm" role="group">
                         <a href="/engineer/detail?id=${eng.id}" class="btn btn-outline-secondary text-light border-secondary"><i class="bi bi-eye"></i></a>
                         <button type="button" class="btn btn-outline-info text-info border-info" onclick="editEngineer(${eng.id})"><i class="bi bi-pencil"></i></button>
-                        <button type="button" class="btn btn-outline-danger text-danger border-danger" onclick="deleteEngineer(${eng.id}, ${eng.version != null ? eng.version : 1})"><i class="bi bi-trash"></i></button>
+                        ${(SES.action?.can('engineer.delete') ?? true) ? `<button type="button" class="btn btn-outline-danger text-danger border-danger" onclick="deleteEngineer(${eng.id}, ${eng.version != null ? eng.version : 1})"><i class="bi bi-trash"></i></button>` : ''}
                     </div>
                 </div>
 </td>

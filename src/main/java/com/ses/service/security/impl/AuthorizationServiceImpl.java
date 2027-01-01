@@ -25,6 +25,18 @@ public class AuthorizationServiceImpl implements AuthorizationService {
 
     private static final String ROLE_ADMIN = "管理者";
     private static final String ROLE_HR = "HR";
+    private static final String ROLE_SALES = "営業";
+
+    /** group未割当の営業が使えない操作（#1770。V317の営業（標準）の拒否指定と同じ）。 */
+    static final Set<String> SALES_DENIED_ACTIONS =
+            Set.of("engineer.delete", "email.create", "email.update", "email.delete");
+
+    /** group未割当のHRが使えない操作（#1776。V317のHR（標準）の拒否指定と同じ）。 */
+    static final Set<String> HR_DENIED_ACTIONS = Set.of(
+            "customer.create", "customer.update", "customer.delete",
+            "project.create", "project.update", "project.delete",
+            "proposal.create", "proposal.update", "proposal.delete",
+            "contract.create", "contract.update", "contract.delete");
     private static final String ROLE_MANAGER = "マネージャー";
     private static final String ROLE_MEMBER = "要員";
     /** 既知inventoryのactionを旧menuとの積集合で維持するrole。 */
@@ -227,6 +239,11 @@ public class AuthorizationServiceImpl implements AuthorizationService {
         // 営業のgroupにはseedしない。groupの無い利用者もここで営業を拒む。
         if (actionKey.startsWith("labor-condition.")) {
             return ROLE_HR.equals(role) || ROLE_MANAGER.equals(role);
+        }
+        // #1770・#1776: 標準group（V317の拒否指定）と同じ結論にする。
+        if (ROLE_SALES.equals(role) && SALES_DENIED_ACTIONS.contains(actionKey)
+                || ROLE_HR.equals(role) && HR_DENIED_ACTIONS.contains(actionKey)) {
+            return false;
         }
         // R3.3の原価マスキング。HRは原価を参照しない。
         if (actionKey.equals("contract.cost.view")) {

@@ -1,3 +1,8 @@
+// 権限の無い操作のボタンは出さない（#1776）。サーバー側の403は別に効く。
+function canWriteCustomerActivity(operation) {
+    return SES.action?.can('customer.' + operation) ?? true;
+}
+
 let customerId = null;
 let currentActivities = [];
 
@@ -212,7 +217,9 @@ function renderActivities(records) {
         }
 
         let completeBtn = '';
-        if (isOverdue) {
+        if (!canWriteCustomerActivity('update')) {
+            // 参照だけの人には完了ボタンを出さない
+        } else if (isOverdue) {
             completeBtn = `<button class="btn btn-sm btn-success" onclick="completeActivity(${act.id}, ${act.version || 1})"><i class="bi bi-check-lg me-1"></i>${SES.i18n.t('customer.activity.markCompleted')}</button>`;
         } else if (act.completedFlag === 0 && act.nextActionDate) {
             completeBtn = `<button class="btn btn-sm btn-outline-success" onclick="completeActivity(${act.id}, ${act.version || 1})"><i class="bi bi-check-lg me-1"></i>${SES.i18n.t('customer.activity.markCompleted')}</button>`;
@@ -235,8 +242,8 @@ function renderActivities(records) {
                             </div>
                             <div class="d-flex flex-wrap justify-content-end align-items-center gap-1">
                                 ${completeBtn}
-                                <button type="button" class="btn btn-outline-info text-info" title="${SES.i18n.t('common.edit', '編集')}" aria-label="${SES.i18n.t('common.edit', '編集')}" onclick="editActivity(${act.id})"><i class="bi bi-pencil" aria-hidden="true"></i></button>
-                                <button type="button" class="btn btn-outline-danger text-danger" title="${SES.i18n.t('common.delete', '削除')}" aria-label="${SES.i18n.t('common.delete', '削除')}" onclick="deleteActivity(${act.id}, ${act.version || 1})"><i class="bi bi-trash" aria-hidden="true"></i></button>
+                                ${canWriteCustomerActivity('update') ? `<button type="button" class="btn btn-outline-info text-info" title="${SES.i18n.t('common.edit', '編集')}" aria-label="${SES.i18n.t('common.edit', '編集')}" onclick="editActivity(${act.id})"><i class="bi bi-pencil" aria-hidden="true"></i></button>` : ''}
+                                ${canWriteCustomerActivity('delete') ? `<button type="button" class="btn btn-outline-danger text-danger" title="${SES.i18n.t('common.delete', '削除')}" aria-label="${SES.i18n.t('common.delete', '削除')}" onclick="deleteActivity(${act.id}, ${act.version || 1})"><i class="bi bi-trash" aria-hidden="true"></i></button>` : ''}
                             </div>
                         </div>
                         <div class="text-light text-wrap" style="white-space: pre-wrap;">${SES.escapeHtml(act.content || '')}</div>

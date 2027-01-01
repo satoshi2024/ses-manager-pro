@@ -72,12 +72,12 @@ public class SalesPerformanceServiceImpl implements SalesPerformanceService {
 
         // 対象月末時点の実効母集団（組織scope ∩ DataScope）。絞らないと範囲が限定される
         // マネージャーに全営業の売上・粗利・インセンティブが返る（#625）。
-        boolean scoped = com.ses.service.security.EffectiveScopeIds.isScoped(dataScopeService, organizationScopeService);
-        Set<Long> allowedContractIds = scoped ? com.ses.service.security.EffectiveScopeIds.contractIds(
+        boolean scoped = com.ses.service.security.EffectiveScopeIds.isFigureScoped(dataScopeService, organizationScopeService);
+        Set<Long> allowedContractIds = scoped ? com.ses.service.security.EffectiveScopeIds.figureContractIds(
                 dataScopeService, organizationScopeService, endOfMonthDate) : null;
-        Set<Long> allowedEngineerIds = scoped ? com.ses.service.security.EffectiveScopeIds.engineerIds(
+        Set<Long> allowedEngineerIds = scoped ? com.ses.service.security.EffectiveScopeIds.figureEngineerIds(
                 dataScopeService, organizationScopeService, endOfMonthDate) : null;
-        Set<Long> allowedProposalIds = scoped ? com.ses.service.security.EffectiveScopeIds.proposalIds(
+        Set<Long> allowedProposalIds = scoped ? com.ses.service.security.EffectiveScopeIds.figureProposalIds(
                 dataScopeService, organizationScopeService, endOfMonthDate) : null;
 
         QueryWrapper<Contract> contractQuery = new QueryWrapper<Contract>()
@@ -151,6 +151,19 @@ public class SalesPerformanceServiceImpl implements SalesPerformanceService {
                         .filter(u -> StatusConstants.ROLE_SALES.equals(u.getRole()))
                         .map(SysUser::getId).collect(Collectors.toSet());
                 userIds.retainAll(salesRoleIds);
+            }
+        }
+        if (dataScopeService != null && dataScopeService.isSalesFigureScoped()) {
+            // 営業には本人の行だけを出す（#1770）。担当要員の主担当や提案者として他の営業が
+            // 混ざっても行にせず、実績が無い月でも本人の行は出す。
+            Long self = com.ses.common.util.SecurityUtils.currentUserId();
+            userIds.clear();
+            if (self != null) {
+                userIds.add(self);
+                if (!userNameMap.containsKey(self)) {
+                    sysUserMapper.selectByIdsIncludingDeleted(Set.of(self))
+                            .forEach(u -> userNameMap.put(u.getId(), u.getRealName()));
+                }
             }
         }
         Map<Long, Integer> proposalWon = new HashMap<>();
