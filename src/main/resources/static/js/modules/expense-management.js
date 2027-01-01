@@ -299,6 +299,16 @@ function initExpenseProxy() {
     const select = document.getElementById('expenseProxyEngineer');
     const submitDraftBtn = document.getElementById('expenseProxySubmitDraft');
     const newDraftBtn = document.getElementById('expenseProxyNewDraft');
+    // 再レビュー3回目低1: 修正保存（PUT）の待機中に別の申請を開くと、保存後に
+    // 読み直したidでそちらが再申請されてしまう。処理中は再開・再申請・
+    // 「新しく作る」等の関連ボタンを無効にし、完了・失敗で戻す。
+    let expenseProxyBusy = false;
+    let expenseProxyResumeButtons = [];
+    function setProxyBusy(busy) {
+        expenseProxyBusy = busy;
+        [createBtn, submitDraftBtn, newDraftBtn].concat(expenseProxyResumeButtons)
+            .forEach(btn => { if (btn) btn.disabled = busy; });
+    }
     // 中2: 休職中の要員も代行対象に選べるよう含める。
     SES.api.get('/api/engineers/options?includeOnLeave=true').then(rows => {
         (rows || []).forEach(e => {
@@ -348,6 +358,7 @@ function initExpenseProxy() {
         if (reason) reason.value = '';
     }
     function startNewProxyDraft() {
+        if (expenseProxyBusy) return;
         setProxyEditing(null, null, null);
         clearProxyInputs();
         loadMyProxyDrafts();
@@ -376,10 +387,11 @@ function initExpenseProxy() {
     }
     // 再開した下書きは、提出前に現在の入力で更新する（編集した金額等が旧値のまま
     // 提出されないようにする。代行修正APIは代行者本人だけが使える）。
-    function updateDraftFromInputs(draftId) {
+    function updateDraftFromInputs(draftId, engineerId) {
         // 高3: 固定した要員と選択が食い違う状態（disabledを外す等の操作含む）では
         // 更新も提出もしない。別の要員で始めるには「新しく作る」を使う。
-        if (expenseProxyEngineerId != null && String(select.value) !== String(expenseProxyEngineerId)) {
+        // 低1: id・要員は呼び出し側で最初に変数へ取った値を使う（後で読み直さない）。
+        if (engineerId != null && String(select.value) !== String(engineerId)) {
             SES.toast.error(SES.i18n.t('error.proxy.engineerMismatch',
                 '対象要員が申請の要員と一致しません。要員を変える場合は「新しく作る」から始めてください'));
             return null;
@@ -398,7 +410,7 @@ function initExpenseProxy() {
         const regNo = regNoEl ? regNoEl.value.trim() : '';
         const counterpartyEl = document.getElementById('expenseProxyCounterparty');
         return SES.api.put('/api/expense-requests/' + encodeURIComponent(draftId) + '/proxy', {
-            engineerId: expenseProxyEngineerId,
+            engineerId: engineerId,
             expenseDate: expenseDate,
             category: document.getElementById('expenseProxyCategory').value,
             amount: Number(amount),
@@ -409,16 +421,20 @@ function initExpenseProxy() {
             ledgerOnlyReason: ledgerOnlyReasonValue()
         });
     }
-    function submitDraft(draftId) {
+    function submitDraft(draftId, approvalStatus) {
         // 差戻しは修正済み内容で再申請（proxy-resubmit）。下書き・却下・取下げは
         // 修正で下書きへ戻っているため通常の代行提出（proxy-submit）。
-        const endpoint = expenseProxyApprovalStatus === 'returned' ? '/proxy-resubmit' : '/proxy-submit';
+        // 低1: 状態は最初に変数へ取った値で判定し、保存後に読み直さない。
+        const endpoint = approvalStatus === 'returned' ? '/proxy-resubmit' : '/proxy-submit';
         return attachReceipt(draftId)
             .then(() => SES.api.post('/api/expense-requests/' + encodeURIComponent(draftId) + endpoint, {}))
             .then(() => {
                 SES.toast.success(SES.i18n.t('proxy.success', '代行申請を受け付けました'));
-                setProxyEditing(null, null, null);
-                clearProxyInputs();
+                // 別の申請が開かれていたら、その入力・編集状態は消さない。
+                if (expenseProxyDraftId === draftId) {
+                    setProxyEditing(null, null, null);
+                    clearProxyInputs();
+                }
                 loadMyProxyDrafts();
                 if (document.getElementById('searchForm')) loadExpenses(1);
             });
@@ -436,6 +452,7 @@ function initExpenseProxy() {
         if (!box) return;
         SES.api.get('/api/expense-requests/proxy/applications').then(rows => {
             box.innerHTML = '';
+            expenseProxyResumeButtons = [];
             (rows || []).forEach(row => {
                 const item = document.createElement('div');
                 item.className = 'd-flex flex-wrap align-items-center gap-2 small mt-2';
@@ -452,7 +469,15 @@ function initExpenseProxy() {
                 resume.textContent = row.status === '下書き'
                     ? SES.i18n.t('expense.proxy.resumeDraft', 'この下書きを再開')
                     : SES.i18n.t('expense.proxy.editAndResubmit', '直して再申請');
+                // 低1: 処理中に作り直された一覧のボタンも無効のまま出す。
+                resume.disabled = expenseProxyBusy;
+                expenseProxyResumeButtons.push(resume);
                 resume.addEventListener('click', () => {
+                    if (expenseProxyBusy) return;
+                    // 3回目中1: 前の申請で選んだ領収書を残さない。添付に失敗して
+                    // 入力欄に残った別要員のファイルが、再開した申請へ添付される。
+                    const receipt = document.getElementById('expenseProxyReceipt');
+                    if (receipt) receipt.value = '';
                     setProxyEditing(row.id, row.engineerId, row.approvalStatus);
                     if (row.engineerId != null) select.value = String(row.engineerId);
                     document.getElementById('expenseProxyDate').value = row.expenseDate || '';
@@ -479,14 +504,19 @@ function initExpenseProxy() {
     loadMyProxyDrafts();
 
     createBtn.addEventListener('click', () => {
+        if (expenseProxyBusy) return;
         // 下書きがある間は新しく作らず、同じ下書きへ添付・提出する（重複作成防止）。
         if (expenseProxyDraftId) {
-            const update = updateDraftFromInputs(expenseProxyDraftId);
+            // 低1: id・要員・状態を最初に変数へ取り、保存後に読み直さない。
+            const draftId = expenseProxyDraftId;
+            const engineerId = expenseProxyEngineerId;
+            const approvalStatus = expenseProxyApprovalStatus;
+            const update = updateDraftFromInputs(draftId, engineerId);
             if (!update) return;
-            createBtn.disabled = true;
-            update.then(() => submitDraft(expenseProxyDraftId))
+            setProxyBusy(true);
+            update.then(() => submitDraft(draftId, approvalStatus))
                 .catch(reportProxyError)
-                .finally(() => { createBtn.disabled = false; });
+                .finally(() => { setProxyBusy(false); });
             return;
         }
         const engineerId = select.value;
@@ -508,7 +538,7 @@ function initExpenseProxy() {
         const regNoEl = document.getElementById('expenseProxyInvoiceRegNo');
         const regNo = regNoEl ? regNoEl.value.trim() : '';
         const counterpartyEl = document.getElementById('expenseProxyCounterparty');
-        createBtn.disabled = true;
+        setProxyBusy(true);
         SES.api.post('/api/expense-requests/proxy', {
             engineerId: Number(engineerId),
             expenseDate: expenseDate,
@@ -529,21 +559,25 @@ function initExpenseProxy() {
                 loadMyProxyDrafts();
                 return null;
             }
-            return submitDraft(draft.id);
+            return submitDraft(draft.id, draft.approvalStatus);
         }).catch(error => {
             // 下書きだけ残った場合は同じ下書きで続けられるようボタンを出し、理由も伝える。
             reportProxyError(error);
             loadMyProxyDrafts();
-        }).finally(() => { createBtn.disabled = false; });
+        }).finally(() => { setProxyBusy(false); });
     });
     if (newDraftBtn) newDraftBtn.addEventListener('click', startNewProxyDraft);
     if (submitDraftBtn) submitDraftBtn.addEventListener('click', () => {
-        if (!expenseProxyDraftId) return;
-        const update = updateDraftFromInputs(expenseProxyDraftId);
+        if (expenseProxyBusy || !expenseProxyDraftId) return;
+        // 低1: id・要員・状態を最初に変数へ取り、保存後に読み直さない。
+        const draftId = expenseProxyDraftId;
+        const engineerId = expenseProxyEngineerId;
+        const approvalStatus = expenseProxyApprovalStatus;
+        const update = updateDraftFromInputs(draftId, engineerId);
         if (!update) return;
-        submitDraftBtn.disabled = true;
-        update.then(() => submitDraft(expenseProxyDraftId))
+        setProxyBusy(true);
+        update.then(() => submitDraft(draftId, approvalStatus))
             .catch(reportProxyError)
-            .finally(() => { submitDraftBtn.disabled = false; });
+            .finally(() => { setProxyBusy(false); });
     });
 }

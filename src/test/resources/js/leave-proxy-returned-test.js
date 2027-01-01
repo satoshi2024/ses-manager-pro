@@ -39,6 +39,20 @@ const toasts = [];
 function response(data) {
   return Promise.resolve({ ok: true, json: () => Promise.resolve({ code: 200, data }) });
 }
+// 低1: 修正保存（PUT）を待たせて、その間に別申請を開こうとする手順用。
+let deferredPut = null;
+function deferPut() {
+  let resolve, reject;
+  const promise = new Promise((res, rej) => { resolve = res; reject = rej; });
+  deferredPut = { promise, resolve, reject };
+  return deferredPut;
+}
+let returnedRows = [{
+  id: 5, engineerId: 20, engineerName: 'B', leaveType: '有給',
+  startDate: '2027-01-12', endDate: '2027-01-12', startTime: null, endTime: null,
+  reason: '私用', status: '申請中', approvalStatus: 'returned',
+  approvalComment: '日付を直してください'
+}];
 const sandbox = {
   console, Promise, URLSearchParams,
   window: { location: { search: '' } },
@@ -51,13 +65,9 @@ const sandbox = {
     const method = (options && options.method) || 'GET';
     calls.push([method, url, options && options.body ? JSON.parse(options.body) : null]);
     if (url.startsWith('/api/engineers/options')) return response([{ id: 10, name: 'A' }, { id: 20, name: 'B' }]);
-    if (url === '/api/leave/proxy/returned') {
-      return response([{
-        id: 5, engineerId: 20, engineerName: 'B', leaveType: '有給',
-        startDate: '2027-01-12', endDate: '2027-01-12', startTime: null, endTime: null,
-        reason: '私用', status: '申請中', approvalStatus: 'returned',
-        approvalComment: '日付を直してください'
-      }]);
+    if (url === '/api/leave/proxy/returned') return response(returnedRows);
+    if (method === 'PUT' && deferredPut) {
+      const d = deferredPut; deferredPut = null; return d.promise;
     }
     if (url.startsWith('/api/leave?month=')) return response([]);
     return response({});
@@ -131,6 +141,65 @@ const find = (method, url) => calls.filter(c => c[0] === method && c[1] === url)
   const created = find('POST', '/api/leave/proxy');
   assert.strictEqual(created.length, 1);
   assert.strictEqual(created[0][2].engineerId, 10);
+
+  // 低1: 5の修正保存（PUT）待機中に6を開こうとしても開けず、
+  // 保存後は5だけが再提出され、6は直さないまま再提出されない
+  returnedRows = [returnedRows[0], {
+    id: 6, engineerId: 10, engineerName: 'A', leaveType: '有給',
+    startDate: '2027-01-15', endDate: '2027-01-15', startTime: null, endTime: null,
+    reason: '通院', status: '申請中', approvalStatus: 'returned',
+    approvalComment: '理由を直してください'
+  }];
+  el('leaveProxyNew').click(); // 一覧を読み直す
+  await tick();
+  assert.strictEqual(el('leaveProxyReturned').children.length, 2);
+  el('leaveProxyReturned').children[0].children[1].click(); // 5を開く
+  await tick();
+  assert.strictEqual(el('leaveProxyEngineer').value, '20');
+  el('leaveProxyStart').value = '2027-01-13';
+  el('leaveProxyEnd').value = '2027-01-13';
+  const put5 = deferPut();
+  el('leaveProxySubmit').click();
+  await tick();
+  assert.strictEqual(find('PUT', '/api/leave/5/proxy').length, 2);
+  // 処理中は再開・再提出・「新しく作る」がすべて無効
+  assert.strictEqual(el('leaveProxyReturned').children[1].children[1].disabled, true, '6の再開ボタンが無効');
+  assert.strictEqual(el('leaveProxySubmit').disabled, true);
+  assert.strictEqual(el('leaveProxyNew').disabled, true);
+  // 無効ボタンを押しても6は開かれず、5の入力のまま
+  el('leaveProxyReturned').children[1].children[1].click();
+  el('leaveProxyNew').click();
+  await tick();
+  assert.strictEqual(el('leaveProxyEngineer').value, '20');
+  assert.strictEqual(el('leaveProxyStart').value, '2027-01-13');
+  put5.resolve({ ok: true, json: () => Promise.resolve({ code: 200, data: {} }) });
+  await tick(); await tick();
+  assert.strictEqual(find('POST', '/api/leave/5/proxy-resubmit').length, 2);
+  assert.strictEqual(find('PUT', '/api/leave/6/proxy').length, 0);
+  assert.strictEqual(find('POST', '/api/leave/6/proxy-resubmit').length, 0);
+  // 完了後はボタンが戻る
+  assert.strictEqual(el('leaveProxySubmit').disabled, false);
+  assert.strictEqual(el('leaveProxyNew').disabled, false);
+  assert.strictEqual(el('leaveProxyReturned').children[1].children[1].disabled, false);
+
+  // 低1: 保存が失敗してもボタンが戻り、開いている申請はそのまま続けられる
+  el('leaveProxyReturned').children[1].children[1].click(); // 6を開く
+  await tick();
+  assert.strictEqual(el('leaveProxyEngineer').value, '10');
+  const put6 = deferPut();
+  el('leaveProxySubmit').click();
+  await tick();
+  assert.strictEqual(find('PUT', '/api/leave/6/proxy').length, 1);
+  assert.strictEqual(el('leaveProxyReturned').children[0].children[1].disabled, true);
+  assert.strictEqual(el('leaveProxyNew').disabled, true);
+  put6.reject(new Error('保存失敗'));
+  await tick(); await tick();
+  assert.strictEqual(find('POST', '/api/leave/6/proxy-resubmit').length, 0);
+  assert.strictEqual(el('leaveProxySubmit').disabled, false);
+  assert.strictEqual(el('leaveProxyNew').disabled, false);
+  assert.strictEqual(el('leaveProxyReturned').children[0].children[1].disabled, false);
+  assert.strictEqual(el('leaveProxyEngineer').value, '10');
+  assert.strictEqual(el('leaveProxyEngineer').disabled, true);
 
   console.log('ok');
 })().catch(e => { console.error(e); process.exit(1); });

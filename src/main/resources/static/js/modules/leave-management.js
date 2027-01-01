@@ -32,6 +32,16 @@
     // まま内容を直し（PUT /api/leave/{id}/proxy）、再提出できる。
     let editingProxyLeaveId = null;
     let editingProxyEngineerId = null;
+    // 再レビュー3回目低1: 修正保存（PUT）の待機中に別の申請を開くと、保存後に
+    // 読み直したidでそちらが再提出されてしまう。処理中は再開・再提出・
+    // 「新しく作る」等の関連ボタンを無効にし、完了・失敗で戻す。
+    let proxyBusy = false;
+    let proxyEditButtons = [];
+    function setProxyBusy(busy) {
+        proxyBusy = busy;
+        [proxyField('leaveProxySubmit'), proxyField('leaveProxyNew')].concat(proxyEditButtons)
+            .forEach(btn => { if (btn) btn.disabled = busy; });
+    }
 
     function proxyField(id) { return document.getElementById(id); }
     function setProxyEditing(leaveId, engineerId) {
@@ -54,6 +64,7 @@
         });
     }
     function startNewProxy() {
+        if (proxyBusy) return;
         setProxyEditing(null, null);
         clearProxyInputs();
         loadProxyReturned();
@@ -70,6 +81,10 @@
         };
     }
     function submitProxy() {
+        if (proxyBusy) return;
+        // 低1: id・要員を最初に変数へ取り、保存後に読み直さない。
+        const leaveId = editingProxyLeaveId;
+        const editingEngineerId = editingProxyEngineerId;
         const engineerId = proxyField('leaveProxyEngineer').value;
         const startDate = proxyField('leaveProxyStart').value;
         if (!engineerId) {
@@ -82,20 +97,19 @@
             return;
         }
         // 開いている差戻しの要員と選択が食い違う状態では修正も再提出もしない。
-        if (editingProxyLeaveId && String(engineerId) !== String(editingProxyEngineerId)) {
+        if (leaveId && String(engineerId) !== String(editingEngineerId)) {
             SES.toast.error(t('error.proxy.engineerMismatch',
                 '対象要員が申請の要員と一致しません。要員を変える場合は「新しく作る」から始めてください'));
             return;
         }
-        const btn = proxyField('leaveProxySubmit');
-        btn.disabled = true;
+        setProxyBusy(true);
         const headers = Object.assign({ 'Content-Type': 'application/json' }, SES.csrf.header());
-        const request = editingProxyLeaveId
-            ? fetch('/api/leave/' + encodeURIComponent(editingProxyLeaveId) + '/proxy', {
+        const request = leaveId
+            ? fetch('/api/leave/' + encodeURIComponent(leaveId) + '/proxy', {
                 method: 'PUT', headers: headers,
-                body: JSON.stringify(proxyBody(editingProxyEngineerId))
+                body: JSON.stringify(proxyBody(editingEngineerId))
             }).then(read).then(() => fetch(
-                '/api/leave/' + encodeURIComponent(editingProxyLeaveId) + '/proxy-resubmit',
+                '/api/leave/' + encodeURIComponent(leaveId) + '/proxy-resubmit',
                 { method: 'POST', headers: headers, body: '{}' })).then(read)
             : fetch('/api/leave/proxy', {
                 method: 'POST', headers: headers,
@@ -104,19 +118,21 @@
         request.then(() => {
             clearError();
             SES.toast.success(t('proxy.success', '代行申請を受け付けました'));
-            if (editingProxyLeaveId) {
+            // 別の申請が開かれていたら、その入力・編集状態は消さない。
+            if (leaveId && editingProxyLeaveId === leaveId) {
                 setProxyEditing(null, null);
                 clearProxyInputs();
             }
             load();
             loadProxyReturned();
-        }).catch(showError).finally(() => { btn.disabled = false; });
+        }).catch(showError).finally(() => { setProxyBusy(false); });
     }
     function loadProxyReturned() {
         const box = proxyField('leaveProxyReturned');
         if (!box) return;
         fetch('/api/leave/proxy/returned').then(read).then(data => {
             box.innerHTML = '';
+            proxyEditButtons = [];
             (data.data || []).forEach(row => {
                 const item = document.createElement('div');
                 item.className = 'd-flex flex-wrap align-items-center gap-2 small mt-2';
@@ -131,7 +147,11 @@
                 edit.type = 'button';
                 edit.className = 'btn btn-sm btn-outline-success text-nowrap';
                 edit.textContent = t('leave.proxy.editReturned', '直して再提出');
+                // 低1: 処理中に作り直された一覧のボタンも無効のまま出す。
+                edit.disabled = proxyBusy;
+                proxyEditButtons.push(edit);
                 edit.addEventListener('click', () => {
+                    if (proxyBusy) return;
                     setProxyEditing(row.id, row.engineerId);
                     if (row.engineerId != null) proxyField('leaveProxyEngineer').value = String(row.engineerId);
                     proxyField('leaveProxyType').value = row.leaveType || '有給';
