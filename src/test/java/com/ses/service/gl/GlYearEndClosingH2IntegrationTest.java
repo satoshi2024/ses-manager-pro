@@ -221,7 +221,18 @@ class GlYearEndClosingH2IntegrationTest {
         // 個別注記表編集・保存 & 版スナップショット v1
         StatementNotesView notes = yearEndService.getNotes(ENTITY_EXC, p1.getId());
         notes.setOtherNotes("架空注記テスト");
+        StatementNotesView stale = yearEndService.getNotes(ENTITY_EXC, p1.getId());
         yearEndService.saveNotes(ENTITY_EXC, p1.getId(), notes);
+        // #1780: 同じ時に開いていた別の人の保存は、先の内容を消さずに断る
+        stale.setOtherNotes("後から保存した架空注記");
+        assertThatThrownBy(() -> yearEndService.saveNotes(ENTITY_EXC, p1.getId(), stale))
+                .isInstanceOfSatisfying(com.ses.common.exception.BusinessException.class,
+                        e -> assertThat(e.getMessageKey()).isEqualTo("error.common.optimisticLock"));
+        // 取り直した版からは保存でき、続けて保存もできる
+        StatementNotesView fresh = yearEndService.getNotes(ENTITY_EXC, p1.getId());
+        assertThat(fresh.getOtherNotes()).isEqualTo("架空注記テスト");
+        fresh = yearEndService.saveNotes(ENTITY_EXC, p1.getId(), fresh);
+        yearEndService.saveNotes(ENTITY_EXC, p1.getId(), fresh);
         StatementVersionView v1 = yearEndService.saveSnapshot(ENTITY_EXC, p1.getId());
         assertThat(v1.getVersionNo()).isEqualTo(1);
         assertThat(yearEndService.getStatementVersion(v1.getId()).getNotes().getOtherNotes()).isEqualTo("架空注記テスト");

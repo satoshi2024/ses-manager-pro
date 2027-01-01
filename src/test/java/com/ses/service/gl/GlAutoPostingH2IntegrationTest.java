@@ -611,6 +611,16 @@ class GlAutoPostingH2IntegrationTest {
         assertThat(unsentAfterResend.getReasonCode()).isEqualTo("INVOICE_RESENT");
         assertThat(entryService.findActiveEntryIdsBySource("default", ENTITY_ID,
                 GlAutoPostingService.SRC_INVOICE, 9362L, List.of(GlAutoPostingService.EVT_INVOICE_SENT))).hasSize(1);
+
+        // #1781: 未送付に戻した後に入金だけが登録され「入金済」になった請求書は、再送付ではないので売上を取り消す
+        jdbcTemplate.update("UPDATE t_invoice SET status = '入金済', sent_at = NULL WHERE id = 9362");
+        Long unsentThenPaid = autoPostingService.enqueue("default", ENTITY_ID,
+                GlAutoPostingService.SRC_INVOICE, 9362L, GlAutoPostingService.EVT_INVOICE_UNSENT,
+                LocalDate.of(2026, 10, 31), null, 9000L);
+        jdbcTemplate.update("UPDATE t_gl_posting_request SET status = 'PENDING' WHERE id = ?", unsentThenPaid);
+        autoPostingService.dispatchRequest(unsentThenPaid);
+        assertThat(entryService.findActiveEntryIdsBySource("default", ENTITY_ID,
+                GlAutoPostingService.SRC_INVOICE, 9362L, List.of(GlAutoPostingService.EVT_INVOICE_SENT))).isEmpty();
     }
 
     @Test

@@ -6,6 +6,7 @@
     var users = [];
     var costCenters = [];
     var legalEntityPreview = null;
+    var legalEntityNames = {};
     /** 編集中の組織・原価部門の状態（新しい登録は有効）。編集の保存で無効を有効へ戻さない。 */
     var organizationStatus = '有効';
     var costCenterStatus = '有効';
@@ -50,6 +51,7 @@
                 renderOrganizations();
                 renderOrganizationOptions();
                 loadCostCenters();
+                loadLegalEntityNames();
             })
             .fail(function (xhr) { showError(errorText(xhr, 'organization.loadFailed', '組織一覧の取得に失敗しました')); });
     }
@@ -114,7 +116,34 @@
     function legalEntityCell(value) {
         return value == null
             ? '<span class="text-warning">' + escapeHtml(message('organization.legalEntity.unset', '未設定')) + '</span>'
-            : escapeHtml(value);
+            : '<span data-legal-entity-name="' + escapeAttr(value) + '">' + escapeHtml(legalEntityLabel(value)) + '</span>'
+                + ' <span class="text-muted small">(' + escapeHtml(value) + ')</span>';
+    }
+
+    /** 番号だけでは何の法人か分からないため、名前を添える（#1756）。候補APIに無い時は、一覧の法人（最上位の組織）の名前を使う。 */
+    function legalEntityName(value) {
+        var name = legalEntityNames[String(value)];
+        if (name) { return name; }
+        var owners = organizations.filter(function (item) { return String(item.legalEntityId) === String(value); });
+        var owner = owners.find(function (item) { return item.type === '法人'; })
+            || owners.find(function (item) { return !item.parentId; });
+        return owner ? owner.name : '';
+    }
+
+    /** 一覧は名前を待たずに出し、正式名称が取れたら欄だけを書き直す。取れなくても組織の名前で出ている。 */
+    function loadLegalEntityNames() {
+        $.get('/api/autocomplete/legal-entities').done(function (res) {
+            if (!res || res.code !== 200) { return; }
+            legalEntityNames = {};
+            (res.data || []).forEach(function (item) { legalEntityNames[String(item.id)] = item.name; });
+            $('[data-legal-entity-name]').each(function () {
+                $(this).text(legalEntityLabel($(this).attr('data-legal-entity-name')));
+            });
+        });
+    }
+
+    function legalEntityLabel(value) {
+        return legalEntityName(value) || message('organization.legalEntity.unnamed', '法人名が未登録');
     }
 
     /** 組織に既に付いている番号（重複なし・昇順）。1社の企業では1つだけになる。 */

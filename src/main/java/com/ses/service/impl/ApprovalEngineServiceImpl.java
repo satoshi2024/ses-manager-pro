@@ -530,6 +530,26 @@ public class ApprovalEngineServiceImpl implements ApprovalEngineService {
         }
     }
 
+    @Override
+    @Transactional(rollbackFor = Exception.class)
+    public void withdrawForDeletedTarget(String targetType, Long targetId, Long actingUserId) {
+        for (ApprovalRequest request : approvalRequestMapper.selectOpenByTargetForUpdate(
+                requireTenant(), targetType, targetId)) {
+            if (actingUserId != null) {
+                insertActionIdempotent(request, request.getCurrentStep(), actingUserId,
+                        new ApproverResolution(actingUserId, false, 0), "WITHDRAW",
+                        com.ses.common.util.MessageUtils.getMessage("approval.withdraw.targetDeleted"));
+            }
+            boolean updated = casUpdate(request, w -> w
+                    .set("status", STATUS_WITHDRAWN)
+                    .set("finalized_at", LocalDateTime.now())
+                    .set("idempotency_key", null));
+            if (!updated) {
+                throw BusinessException.of("error.common.optimisticLock");
+            }
+        }
+    }
+
     // ------------------------------------------------------------
     // internal helpers
     // ------------------------------------------------------------

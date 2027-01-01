@@ -11,7 +11,7 @@
 
 1. THE システム SHALL lead（未取引候補）とopportunity（売上商機）を管理する。
 2. THE opportunity SHALL 顧客、件名、stage、想定開始月、期間、必要人数、想定単価/金額、確度、担当営業、次action、競合、失注理由を持つ。
-3. THE stage SHALL 見込→要件確認→提案準備→見積提出→交渉→受注/失注の状態機械とする。
+3. THE stage SHALL 見込→要件確認→提案準備→見積提出→交渉→受注/失注の状態機械とする。失注は見込から交渉までのどの段階からも選べ、理由を必須とする（#1752）。
 4. WHEN 受注した時、THE opportunity SHALL project/quotationへ冪等変換できる。既存`Project`を商機として流用しない。
 
 ## R3. 活動/メール/日程

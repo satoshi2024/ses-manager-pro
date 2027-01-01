@@ -503,6 +503,16 @@
                     <button type="button" class="btn-close" data-bs-dismiss="modal" th:aria-label="#{common.close}" aria-label="閉じる"></button>
                 </div>
                 <div class="modal-body">
+                    <div class="alert alert-info small" id="generateGuide">
+                        <div th:text="#{invoice.generate.guide}">対象月に次のどちらかがある契約だけが請求書になります。</div>
+                        <ul class="mb-1 ps-3">
+                            <li><span th:text="#{invoice.generate.guide.work}">確定済みの実績</span>
+                                <a href="/work-record" th:if="${allowedMenus != null and allowedMenus.contains('work-record')}" th:text="#{invoice.generate.guide.open}">画面を開く</a></li>
+                            <li><span th:text="#{invoice.generate.guide.acceptance}">検収済みの月次検収</span>
+                                <a href="/acceptance" th:if="${allowedMenus != null and allowedMenus.contains('acceptance')}" th:text="#{invoice.generate.guide.open}">画面を開く</a></li>
+                        </ul>
+                        <div th:text="#{invoice.generate.guide.quotation}">見積からは直接作れません。見積を受注にして契約を作り、実績か検収を確定してください。</div>
+                    </div>
                     <form id="generateForm" data-enter-action="none">
                         <div class="mb-3">
                             <label class="form-label" th:text="#{invoice.modal.customerId}">顧客</label>

@@ -44,4 +44,11 @@ public interface ApprovalEngineService {
 
     /** 取下げ。申請者本人のみ、終端状態でなければ可能。履歴・コメントは承認/却下と同様に記録する（#326）。 */
     void withdraw(Long requestId, Long applicantId, String comment);
+
+    /**
+     * 対象を削除する時に、その対象の終わっていない申請（審査中・差戻し）を取り下げる（#1751）。
+     * 残すと、承認しても反映できない申請が承認者の受信箱に残り続ける。承認と同じ「申請→対象」の
+     * 順で行を押さえるため、対象をロックする前に呼ぶ。
+     */
+    void withdrawForDeletedTarget(String targetType, Long targetId, Long actingUserId);
 }

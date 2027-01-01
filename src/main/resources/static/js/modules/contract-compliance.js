@@ -860,6 +860,12 @@ const ContractCompliance = (function () {
         // 状態変更の申請が反映されていない理由（#1595）。
         const statusRequest = SES.contractStatusRequest ? SES.contractStatusRequest.text(c.statusRequest) : null;
         $('#cd-basic-status-request').text(statusRequest || '').toggleClass('d-none', !statusRequest);
+        if (statusRequest && c.statusRequest.requestId) {
+            // 申請先（承認者）と進み具合は申請の詳細で見られる（#1751）。
+            $('#cd-basic-status-request').append(' ', $('<a>')
+                .attr('href', '/approval/requests/' + encodeURIComponent(c.statusRequest.requestId))
+                .text(c.statusRequest.requestNo || SES.i18n.t('common.detail')));
+        }
         $('#cd-basic-period').text((c.startDate || '-') + ' 〜 ' + (c.endDate || ''));
         $('#cd-basic-sellingPrice').text(yen(c.sellingPrice));
         $('#cd-basic-costPrice').text(yen(c.costPrice)).parent().toggleClass('d-none', !c.canViewCost);

@@ -40,6 +40,7 @@ class BpCompanyDuplicateWarningIssue317UiContractTest {
         String js = read("static/js/modules/bp-company.js");
 
         assertThat(js).doesNotContain("cancelButtonText: 'キャンセル'");
-        assertThat(js.split("bpMessage\\('common\\.btn\\.cancel'").length - 1).isEqualTo(2);
+        // 重複の確認・取引状態の変更・削除（#1753）の3つの窓。
+        assertThat(js.split("bpMessage\\('common\\.btn\\.cancel'").length - 1).isEqualTo(3);
     }
 }

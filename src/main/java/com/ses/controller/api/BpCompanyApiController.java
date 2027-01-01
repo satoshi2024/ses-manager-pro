@@ -136,6 +136,15 @@ public class BpCompanyApiController {
         return ApiResult.success(null);
     }
 
+    /** 取引の記録が無いBP会社を削除する（#1753）。記録がある会社は理由を返し、取引停止で残してもらう。 */
+    @DeleteMapping("/{id}")
+    @PreAuthorize("hasAnyRole('管理者')")
+    public ApiResult<Boolean> delete(@PathVariable Long id) {
+        requireAdmin();
+        bpCompanyService.deleteUnreferenced(id);
+        return ApiResult.success(true);
+    }
+
     @PutMapping("/{id}/status")
     @PreAuthorize("hasAnyRole('管理者')")
     public ApiResult<BpCompany> updateStatus(@PathVariable Long id, @RequestBody StatusUpdateReq req) {

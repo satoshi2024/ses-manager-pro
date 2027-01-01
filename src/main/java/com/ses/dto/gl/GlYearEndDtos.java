@@ -219,6 +219,12 @@ public final class GlYearEndDtos {
         private String consumptionTaxPolicy;
         private String equityChangesNote;
         private String otherNotes;
+        /**
+         * 編集を始めた時の版（#1780）。一度も保存していなければ null。
+         * 保存する注記と、確定・スナップショットの内容には含めない。
+         */
+        @com.fasterxml.jackson.annotation.JsonInclude(com.fasterxml.jackson.annotation.JsonInclude.Include.NON_NULL)
+        private Integer version;
     }
 
     @Data

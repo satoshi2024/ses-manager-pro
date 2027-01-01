@@ -255,15 +255,52 @@ SES.lifecycle = {
         try {
             const templates = await SES.api.get('/api/lifecycle/templates', { templateType: type.value, status: 'ACTIVE' });
             const anchor = date.value;
-            missing = !(templates || []).some(item => !anchor
+            const usable = (templates || []).filter(item => !anchor
                 || (item.validFrom <= anchor && (!item.validTo || item.validTo >= anchor)));
+            missing = !usable.length;
+            if (sequence === this._templateCheckSequence) this.renderCreateTemplates(usable);
         } catch (e) {
             console.error(e);
+            if (sequence === this._templateCheckSequence) this.renderCreateTemplates([]);
         }
         if (sequence !== this._templateCheckSequence) return;
         notice.classList.toggle('d-none', !missing);
         const submit = document.querySelector('#createCaseForm button[type="submit"]');
         if (submit) submit.disabled = missing;
+    },
+
+    // 使うテンプレートを選べるようにし、作られる課題を起票の前に見せる（#1763）。
+    // 一覧は版の新しい順で、先頭は選ばない時にサーバーが使う版と同じ。
+    renderCreateTemplates: function(templates) {
+        const select = document.getElementById('createTemplateId');
+        if (!select) return;
+        if (!select.dataset.bound) {
+            select.dataset.bound = 'true';
+            select.addEventListener('change', () => this.showCreateTemplateTasks());
+        }
+        const previous = select.value;
+        select.innerHTML = templates.map(item =>
+            `<option value="${SES.escapeHtml(item.id)}">${SES.escapeHtml(item.name || '')}（v${SES.escapeHtml(item.versionNo)}）</option>`).join('');
+        if (templates.some(item => String(item.id) === previous)) select.value = previous;
+        select.disabled = !templates.length;
+        this.showCreateTemplateTasks();
+    },
+
+    showCreateTemplateTasks: async function() {
+        const select = document.getElementById('createTemplateId');
+        const box = document.getElementById('createTemplateTasks');
+        if (!select || !box) return;
+        box.textContent = '';
+        const id = select.value;
+        if (!id) return;
+        try {
+            const detail = await SES.api.get(`/api/lifecycle/templates/${encodeURIComponent(id)}`);
+            if (select.value !== id) return;
+            box.textContent = SES.i18n.t('lifecycle.create.templateTasks',
+                [(detail.tasks || []).map(task => task.taskName).join('、') || '-']);
+        } catch (e) {
+            console.error(e);
+        }
     },
 
     submitCreateCase: async function() {
@@ -281,6 +318,7 @@ SES.lifecycle = {
         const payload = {
             engineerId: parseInt(engineerId, 10),
             lifecycleType: lifecycleType,
+            templateId: Number((document.getElementById('createTemplateId') || {}).value) || undefined,
             anchorDate: anchorDate,
             title: title || undefined,
             remarks: remarks || undefined

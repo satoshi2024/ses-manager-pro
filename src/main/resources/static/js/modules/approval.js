@@ -186,7 +186,8 @@ function renderApprovalList(data) {
             + '<td>' + SES.escapeHtml(approvalTargetDisplay(r)) + '</td>'
             + (approvalView() === 'mine' ? '' : '<td class="text-nowrap">' + SES.escapeHtml(applicantDisplay) + '</td>'
                 + '<td class="text-nowrap">' + SES.escapeHtml((r.currentApproverNames || []).join(', ') || '-')
-                + (r.myTurn ? ' <span class="status-badge status-info text-nowrap">' + SES.escapeHtml(SES.i18n.t('approval.inbox.myTurn', '自分の番')) + '</span>'
+                + (r.myTurn ? ' <span class="status-badge status-info text-nowrap">' + SES.escapeHtml(r.myTurnAsDelegate
+                        ? SES.i18n.t('approval.inbox.myTurnDelegate', '自分の番（代理）') : SES.i18n.t('approval.inbox.myTurn', '自分の番')) + '</span>'
                     : (r.currentApproverNames && r.currentApproverNames.length
                         ? ' <span class="status-badge status-secondary text-nowrap">' + SES.escapeHtml(SES.i18n.t('approval.inbox.notMyTurn', '自分の番ではありません')) + '</span>' : ''))
                 + '</td>')

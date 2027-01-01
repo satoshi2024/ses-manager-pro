@@ -1,8 +1,9 @@
+// サーバーの遷移表（ProposalServiceImpl の ALLOWED）と一致させる。選考中は前の段階へも戻せる（#1754）。
 const PROPOSAL_STATUS_TRANSITIONS = {
     '書類選考中': ['一次面接', '見送り'],
-    '一次面接': ['二次面接', '結果待ち', '見送り'],
-    '二次面接': ['結果待ち', '見送り'],
-    '結果待ち': ['成約', '見送り'],
+    '一次面接': ['二次面接', '結果待ち', '見送り', '書類選考中'],
+    '二次面接': ['結果待ち', '見送り', '一次面接'],
+    '結果待ち': ['成約', '見送り', '二次面接', '一次面接'],
     '成約': [],
     '見送り': []
 };
@@ -145,7 +146,8 @@ let proposalModalOriginalStatus = null;
 let proposalModalVersion = null; // 編集画面を開いた時の版（#1696）
 
 /**
- * 編集モーダルのステータス候補を「現在値＋遷移可能な先」だけにする（#1239）。
+ * 編集モーダルのステータス候補。全部の状態を出し、今は選べないものは押せない形で残して、
+ * 理由を下に書く（#1754。以前は選べない状態を黙って消していたため、無いのか選べないのか分からなかった）。
  * スマートフォンでドラッグできない場合の代替経路であり、遷移可否の最終判定は
  * ドラッグと同じ PUT /api/proposals/{id}/status（サーバー側の遷移・担当範囲チェック）。
  * 新規作成と終端ステータス（成約・見送り）では選べない。
@@ -154,12 +156,46 @@ function renderProposalStatusOptions(currentStatus, editable) {
     proposalModalOriginalStatus = currentStatus;
     const select = $('#prop-status');
     select.empty();
-    const candidates = [currentStatus].concat(editable ? (PROPOSAL_STATUS_TRANSITIONS[currentStatus] || []) : []);
-    candidates.forEach(status => {
-        select.append($('<option>').val(status).text(SES.i18n.e('proposalStatus', status)));
+    const allowed = editable ? (PROPOSAL_STATUS_TRANSITIONS[currentStatus] || []) : [];
+    Object.keys(PROPOSAL_STATUS_TRANSITIONS).forEach(status => {
+        const option = $('<option>').val(status).text(SES.i18n.e('proposalStatus', status));
+        option.prop('disabled', status !== currentStatus && !allowed.includes(status));
+        select.append(option);
     });
     select.val(currentStatus);
-    select.prop('disabled', !editable || candidates.length <= 1);
+    select.prop('disabled', !allowed.length);
+    const helpKey = !editable ? 'proposal.status.help.new'
+        : allowed.length ? 'proposal.status.help.edit' : 'proposal.status.help.closed';
+    $('#prop-status-help').text(SES.i18n.t(helpKey));
+    // 削除は見送りにしたものだけ（#1753）。
+    $('#btn-delete-proposal').prop('hidden', !editable || currentStatus !== '見送り');
+}
+
+/** 見送りの提案を削除する（#1753）。契約・見積・面談が残っている時はサーバーが理由を返す。 */
+function deleteProposal() {
+    const id = $('#prop-id').val();
+    const $btn = $('#btn-delete-proposal');
+    if (!id || $btn.prop('disabled')) return;
+    Swal.fire({
+        title: SES.i18n.t('common.deleteConfirmTitle', '削除確認'),
+        text: SES.i18n.t('proposal.delete.confirm'),
+        icon: 'warning',
+        showCancelButton: true,
+        confirmButtonColor: '#dc3545',
+        confirmButtonText: SES.i18n.t('common.delete'),
+        cancelButtonText: SES.i18n.t('common.cancel')
+    }).then(result => {
+        if (!result.isConfirmed) return;
+        $btn.prop('disabled', true);
+        $.ajax({ url: `/api/proposals/${id}`, method: 'DELETE' }).done(res => {
+            if (res.code !== 200) { Toast.error(res.message); return; }
+            Toast.success(SES.i18n.t('common.deleted'));
+            bootstrap.Modal.getOrCreateInstance(document.getElementById('proposalModal')).hide();
+            loadKanbanData();
+        }).fail(xhr => {
+            Toast.error((xhr && xhr.responseJSON && xhr.responseJSON.message) || SES.i18n.t('js.common.error_network'));
+        }).always(() => $btn.prop('disabled', false));
+    });
 }
 
 function moveProposalCardBack(itemEl, fromCol, oldIndex) {

@@ -227,6 +227,8 @@
                         </div>
                         <hr>
                         <h6 th:text="#{interview.mail}">案内メール</h6>
+                        <p id="iv-mail-unavailable" class="text-muted small d-none" th:text="#{interview.mailUnavailable}">この状態の面談では、案内メールは送れません。</p>
+                        <div id="iv-mail-compose">
                         <select id="iv-mail-kind" th:aria-label="#{interview.mail}" aria-label="案内メール" class="form-select form-select-sm bg-dark border-secondary text-light mb-2" style="max-width:220px">
                             <option value="INVITE" th:text="#{emailTemplate.type.interviewInvite}">面談案内</option>
                             <option value="CHANGE" th:text="#{emailTemplate.type.interviewChange}">面談変更</option>
@@ -242,6 +244,7 @@
                             <button type="button" class="btn btn-sm btn-outline-primary" id="btn-mail-preview" th:text="#{interview.mailPreview}">送信内容を確認</button>
                             <button type="button" class="btn btn-sm btn-primary" id="btn-mail-send" th:text="#{interview.mailSend}">送信する</button>
                         </div>
+                        </div>
                         <p class="text-muted mt-2" th:text="#{interview.mail.replyNotImported}">相手の承諾返事は読めません</p>
                         <div class="d-flex justify-content-between align-items-center">
                             <h6 class="mb-1" th:text="#{interview.mailHistory}">送信の履歴</h6>
@@ -251,6 +254,7 @@
                     </div>
                 </div>
                 <div class="modal-footer">
+                    <button type="button" class="btn btn-outline-danger me-auto d-none" id="btn-delete-interview" th:text="#{common.delete}">削除</button>
                     <button type="button" class="btn btn-outline-secondary" data-bs-dismiss="modal" th:text="#{common.close}">閉じる</button>
                     <button type="button" class="btn btn-primary" id="btn-save-interview" th:text="#{common.save}">保存</button>
                 </div>

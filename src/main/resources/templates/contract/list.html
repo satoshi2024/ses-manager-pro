@@ -22,7 +22,9 @@
             <button class="btn btn-outline-secondary text-muted hover-text-white border-dark me-2" onclick="exportContracts()">
                 <i class="bi bi-file-earmark-excel me-1"></i><th:block th:text="#{contract.excel.btn}">Excel出力</th:block>
             </button>
-            <button class="btn btn-primary bg-gradient-blue border-0 shadow-sm rounded-pill px-3" data-legal-entity-required onclick="openNewContract()">
+            <span id="contract-write-permission" class="d-none" th:attr="data-actions=${contractWriteActions == null ? '' : #strings.listJoin(contractWriteActions, ',')}"></span>
+            <button class="btn btn-primary bg-gradient-blue border-0 shadow-sm rounded-pill px-3" data-legal-entity-required onclick="openNewContract()"
+                    th:if="${contractWriteActions != null and contractWriteActions.contains('create')}">
                 <i class="bi bi-plus-lg me-1"></i><th:block th:text="#{contract.new}">新規契約</th:block>
             </button>
         </div>

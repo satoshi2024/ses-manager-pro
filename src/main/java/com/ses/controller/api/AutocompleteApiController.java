@@ -37,6 +37,10 @@ public class AutocompleteApiController {
     private final com.ses.mapper.CandidateMapper candidateMapper;
     private final com.ses.mapper.CustomerContactMapper customerContactMapper;
 
+    /** 法人の正式名称（#1756）。未配線の場合は代表組織の名称だけを使う。 */
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    private com.ses.mapper.IssuerProfileMapper issuerProfileMapper;
+
     /** 候補者メニューの保持確認用（テストsliceでは未配線でもよい）。 */
     @org.springframework.beans.factory.annotation.Autowired(required = false)
     private org.springframework.beans.factory.ObjectProvider<com.ses.service.MenuCacheService>
@@ -174,8 +178,9 @@ public class AutocompleteApiController {
      * 法人の選択肢。管理会計・組織一覧の法人フィルターがID直打ちにならないように共有する。
      *
      * <p>法人マスタは未導入で {@code m_organization_unit.legal_entity_id} が唯一の法人識別子のため、
-     * 表示名はscope内で見える組織から代表1件（ルート優先）の組織名を借用する。代表組織が
-     * scope外で見えない場合のみ「法人#ID」に留める（第十四次Review P2-1）。
+     * 表示名は発行法人プロフィールの正式名称を使い（#1756）、未登録の場合だけscope内で見える組織から
+     * 代表1件（ルート優先）の組織名を借用する。代表組織がscope外で見えない場合のみ
+     * 「法人#ID」に留める（第十四次Review P2-1）。
      */
     @GetMapping("/legal-entities")
     public ApiResult<List<com.ses.dto.common.OptionDto>> getLegalEntities() {
@@ -192,8 +197,19 @@ public class AutocompleteApiController {
                 representative.put(unit.getLegalEntityId(), unit);
             }
         }
+        // 見える組織が持つ番号の名称だけを引く（範囲外の法人の名称は返さない）。
+        java.util.Map<Long, String> legalNames = new java.util.HashMap<>();
+        if (issuerProfileMapper != null && !representative.isEmpty()) {
+            issuerProfileMapper.selectList(
+                            new com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper<com.ses.entity.IssuerProfile>()
+                                    .in(com.ses.entity.IssuerProfile::getLegalEntityId, representative.keySet()))
+                    .stream()
+                    .filter(profile -> org.springframework.util.StringUtils.hasText(profile.getLegalName()))
+                    .forEach(profile -> legalNames.put(profile.getLegalEntityId(), profile.getLegalName()));
+        }
         return ApiResult.success(representative.entrySet().stream()
-                .map(entry -> new com.ses.dto.common.OptionDto(entry.getKey(), entry.getValue().getName()))
+                .map(entry -> new com.ses.dto.common.OptionDto(entry.getKey(),
+                        legalNames.getOrDefault(entry.getKey(), entry.getValue().getName())))
                 .sorted(java.util.Comparator.comparing(com.ses.dto.common.OptionDto::getId))
                 .collect(Collectors.toList()));
     }

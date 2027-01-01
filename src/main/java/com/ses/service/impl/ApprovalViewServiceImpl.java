@@ -290,14 +290,17 @@ public class ApprovalViewServiceImpl implements ApprovalViewService {
         RouteSnapshot snapshot = viewer.snapshotsById.get(r.getId());
         List<String> approverNames = currentApproverIds(snapshot, r).stream()
                 .map(id -> names.getOrDefault(id, "#" + id)).toList();
+        List<ApprovalAction> actions = viewer.actionsByRequest.getOrDefault(r.getId(), List.of());
         boolean myTurn = isMyTurn(r, snapshot, viewer.userId, viewer.role,
-                viewer.actionsByRequest.getOrDefault(r.getId(), List.of()),
-                viewer.delegations, viewer.cache);
+                actions, viewer.delegations, viewer.cache);
+        // 承認者の欄は元の承認者のままなので、代理で処理できる時はそう示す（#1769）。
+        boolean asDelegate = myTurn && !viewer.delegations.isEmpty()
+                && !isMyTurn(r, snapshot, viewer.userId, viewer.role, actions, List.of(), viewer.cache);
         return new ApprovalRequestListItem(r.getId(), r.getRequestNo(), r.getRequestType(), r.getTargetType(),
                 r.getTargetId(), r.getApplicantId(), r.getAmountSnapshot(), r.getStatus(), r.getCurrentStep(),
                 r.getRequestedAt(), r.getFinalizedAt(), openableTargetUrl(r.getTargetType(), r.getTargetId(), payload),
                 requestTypeLabel(r, payload), targetLabel(r, payload),
-                names.get(r.getApplicantId()), approverNames, myTurn);
+                names.get(r.getApplicantId()), approverNames, myTurn, asDelegate);
     }
 
     /** 一覧1ページ分の閲覧者文脈（承認者名・自分の番の判定材料をまとめて引く。#1139）。 */

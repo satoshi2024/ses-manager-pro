@@ -394,6 +394,25 @@
         }).then(result => result.isConfirmed);
     }
 
+    /** 取り消した面談を一覧から削除する（#1753）。 */
+    function deleteInterview() {
+        if (!current) return;
+        const target = current;
+        Swal.fire({
+            icon: 'warning', title: t('common.deleteConfirmTitle'), text: t('interview.deleteConfirm'),
+            showCancelButton: true, confirmButtonColor: '#dc3545',
+            confirmButtonText: t('common.delete'), cancelButtonText: t('common.btn.cancel')
+        }).then(result => {
+            if (!result.isConfirmed) return;
+            withBusy(byId('btn-delete-interview'), () =>
+                SES.api.delete(`/api/interviews/${target.id}?version=${encodeURIComponent(target.version)}`).then(() => {
+                    Toast.success(t('common.deleted'));
+                    bootstrap.Modal.getOrCreateInstance(byId('interviewModal')).hide();
+                    load();
+                }).catch(report));
+        });
+    }
+
     // 通信中はボタンを止めて二重登録を防ぐ（#1332・#1474）。
     // 送信は関数で受け取り、ボタンを止めた後にだけ始める。Promiseを先に作ると
     // 止める前に送信が始まり、二度押しの2通目を止められない。
@@ -472,9 +491,12 @@
         }[r.status] || [];
         document.querySelectorAll('#interview-detail-actions [data-action]').forEach(btn =>
             btn.classList.toggle('d-none', !allowedActions.includes(btn.dataset.action)));
+        // 削除は取り消した面談だけ（#1753）。
+        byId('btn-delete-interview').classList.toggle('d-none', r.status !== 'CANCELLED');
         showResigned(r);
         showWarnings(r.warnings);
         showMailNotice(r);
+        showMailKinds(r);
         loadSlots();
         loadMailHistory();
         snapshotForm();
@@ -509,6 +531,7 @@
         document.getElementById('interview-detail-actions').classList.add('d-none');
         byId('iv-modal-title').textContent = t('interview.register');
         byId('iv-status-badge').classList.add('d-none');
+        byId('btn-delete-interview').classList.add('d-none');
         ['iv-subject-type', 'iv-subject-id', 'iv-kind', 'iv-contract-form', 'iv-round-no',
             'iv-organizer', 'iv-worker-requested', 'iv-worker-requested-date', 'iv-start',
             'iv-end', 'iv-location-type', 'iv-location', 'iv-meeting-url',
@@ -552,6 +575,22 @@
         CHANGE: 'emailTemplate.type.interviewChange',
         CANCEL: 'emailTemplate.type.interviewCancel'
     };
+
+    // サーバーが送れる種類だけを出す。取消済みは取消の案内だけ、実施済・不参加は何も送れない（#1772）。
+    const MAIL_KINDS_BY_STATUS = { ADJUSTING: ['INVITE', 'CHANGE'], CONFIRMED: ['INVITE', 'CHANGE'], CANCELLED: ['CANCEL'] };
+
+    function showMailKinds(r) {
+        const kinds = MAIL_KINDS_BY_STATUS[r.status] || [];
+        const select = byId('iv-mail-kind');
+        const previous = select.value;
+        select.innerHTML = kinds.map(kind =>
+            `<option value="${kind}">${esc(t(MAIL_KIND_KEYS[kind]))}</option>`).join('');
+        if (kinds.includes(previous)) select.value = previous;
+        byId('iv-mail-compose').classList.toggle('d-none', !kinds.length);
+        byId('iv-mail-unavailable').classList.toggle('d-none', kinds.length > 0);
+        byId('btn-mail-send').textContent = t(r.status === 'CANCELLED' ? 'interview.mailSendCancel' : 'interview.mailSend');
+        byId('interview-mail-preview').classList.add('d-none');
+    }
 
     // 参加者・場所が未入力のことは、送信内容の確認や送信より前に知らせる（#1592）。
     // 文面に使うのは保存済みの内容なので、保存済みの値で判定する。
@@ -634,6 +673,7 @@
         byId('interview-filter').addEventListener('submit', e => { e.preventDefault(); page = 1; load(); });
         byId('interview-filter').addEventListener('reset', () => setTimeout(() => { page = 1; load(); }, 0));
         byId('btn-mail-refresh').addEventListener('click', loadMailHistory);
+        byId('btn-delete-interview').addEventListener('click', deleteInterview);
         renderParticipants([]);
         document.getElementById('btn-add-participant').addEventListener('click', () => {
             document.getElementById('iv-participants').appendChild(participantRow(null));

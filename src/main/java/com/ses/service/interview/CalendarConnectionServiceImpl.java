@@ -552,6 +552,13 @@ public class CalendarConnectionServiceImpl implements CalendarConnectionService 
     // ------------------------------------------------------------ 同期job
 
     @Override
+    public boolean hasPendingSync(Long scheduleId) {
+        return syncJobMapper.selectCount(new LambdaQueryWrapper<CalendarSyncJob>()
+                .eq(CalendarSyncJob::getScheduleId, scheduleId)
+                .eq(CalendarSyncJob::getStatus, "PENDING")) > 0;
+    }
+
+    @Override
     @Transactional(rollbackFor = Exception.class)
     public void enqueueSync(Long scheduleId, boolean cancelled) {
         InterviewSchedule schedule = scheduleMapper.selectById(scheduleId);
