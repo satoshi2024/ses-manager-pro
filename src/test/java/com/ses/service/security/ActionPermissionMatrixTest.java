@@ -40,8 +40,8 @@ class ActionPermissionMatrixTest {
             "dashboard.view", "analytics.view", "quotation.view", "quotation.create",
             "work-record.view", "sales-performance.view", "monthly-closing.view",
             "email.view", "skill-tag.view", "organization.view",
-            "invoice.view", "engineer.view", "engineer.delete", "customer.delete",
-            "contract.delete", "export.execute", "file.download",
+            "invoice.view", "engineer.view", "engineer.update", "customer.view",
+            "contract.view", "export.execute", "file.download",
             "document.view", "document.create");
 
     @Autowired
@@ -139,10 +139,10 @@ class ActionPermissionMatrixTest {
     }
 
     @Test
-    void HRの既存活動導線はcustomer権限で維持されCRM専用導線だけ拒否される() {
+    void HRは顧客の活動を参照できるが登録変更とCRM専用導線は拒否される() {
         Authentication hr = authenticate(9002L, "HR");
         assertTrue(authorizationService.isAllowed(hr, "customer.view"));
-        assertTrue(authorizationService.isAllowed(hr, "customer.update"));
+        assertFalse(authorizationService.isAllowed(hr, "customer.update"));
         assertFalse(authorizationService.isAllowed(hr, "crm.view"));
     }
 
@@ -347,6 +347,72 @@ class ActionPermissionMatrixTest {
         assertFalse(authorizationService.isAllowed(hr, "system-config.view"));
     }
 
+    /** #1770・#1776・#1777: 標準groupでも、groupの無い利用者でも同じ境界になる。 */
+    @Test
+    void 営業とHRの書き込みの境界はgroupの有無で変わらない() {
+        for (long salesId : new long[]{9001L, 9999L}) {
+            Authentication sales = authenticate(salesId, "営業");
+            for (String denied : List.of("engineer.delete", "email.create", "email.update", "email.delete")) {
+                assertFalse(authorizationService.isAllowed(sales, denied), "営業 " + salesId + " に " + denied);
+            }
+            for (String kept : List.of("engineer.create", "engineer.update", "engineer.detail.delete", "email.view",
+                    "customer.delete", "project.delete", "proposal.delete", "contract.delete",
+                    "customer.workplace.update", "contract.labor.update",
+                    "invoice.create", "invoice.update", "invoice.delete")) {
+                assertTrue(authorizationService.isAllowed(sales, kept), "営業 " + salesId + " の " + kept);
+            }
+        }
+        for (long hrId : new long[]{9002L, 9997L}) {
+            Authentication hr = authenticate(hrId, "HR");
+            for (String resource : List.of("customer", "project", "proposal", "contract")) {
+                assertTrue(authorizationService.isAllowed(hr, resource + ".view"), "HR " + hrId + " の " + resource);
+                for (String operation : List.of("create", "update", "delete")) {
+                    assertFalse(authorizationService.isAllowed(hr, resource + "." + operation),
+                            "HR " + hrId + " に " + resource + "." + operation);
+                }
+            }
+            for (String kept : List.of("payroll.view", "monthly-closing.create", "monthly-closing.update",
+                    "engineer.create", "engineer.update", "engineer.delete", "engineer.detail.delete",
+                    "customer.workplace.create", "customer.workplace.update", "customer.workplace.delete",
+                    "contract.labor.create", "contract.labor.update", "interview.view", "email.update")) {
+                if (hrId == 9002L && kept.startsWith("interview.")) {
+                    continue; // このH2のseedには面談（V269）の行が無い
+                }
+                assertTrue(authorizationService.isAllowed(hr, kept), "HR " + hrId + " の " + kept);
+            }
+        }
+        Authentication manager = authenticate(9003L, "マネージャー");
+        for (String kept : List.of("engineer.delete", "email.update", "customer.delete", "project.create",
+                "proposal.update", "contract.delete", "contract.labor.update", "reconciliation.create",
+                "invoice.create", "organization.create")) {
+            assertTrue(authorizationService.isAllowed(manager, kept), "マネージャーの " + kept);
+        }
+    }
+
+    /** 分けた action の URL の対応。派遣の労務の記録・配下の記録の削除は、親の登録・変更・削除と別に判定する。 */
+    @Test
+    void 派遣の労務と要員の配下の削除は別のactionへ解決される() {
+        assertEquals("engineer.delete", ActionPermissionResolver.resolve("DELETE", "/api/engineers/5"));
+        assertEquals("engineer.detail.delete", ActionPermissionResolver.resolve("DELETE", "/api/engineers/5/careers/1"));
+        assertEquals("engineer.update", ActionPermissionResolver.resolve("PUT", "/api/engineers/5/careers/1"));
+        assertEquals("customer.workplace.create",
+                ActionPermissionResolver.resolve("POST", "/api/customers/3/workplaces"));
+        assertEquals("customer.workplace.delete",
+                ActionPermissionResolver.resolve("DELETE", "/api/customers/3/workplaces/2/units/1"));
+        assertEquals("customer.view", ActionPermissionResolver.resolve("GET", "/api/customers/3/workplaces"));
+        assertEquals("customer.create", ActionPermissionResolver.resolve("POST", "/api/customers/3/activities"));
+        for (String child : List.of("compliance-documents/generate", "compliance-documents/8/confirm",
+                "compliance-findings/2/resolve", "dispatch-records/complaints", "client-treatment-info")) {
+            assertEquals("contract.labor.create", ActionPermissionResolver.resolve("POST", "/api/contracts/7/" + child));
+        }
+        assertEquals("contract.labor.update",
+                ActionPermissionResolver.resolve("PUT", "/api/contracts/7/compliance-profile"));
+        assertEquals("contract.view", ActionPermissionResolver.resolve("GET", "/api/contracts/7/compliance-profile"));
+        assertEquals("contract.update", ActionPermissionResolver.resolve("PUT", "/api/contracts/7/renewal-decision"));
+        assertEquals("contract.create", ActionPermissionResolver.resolve("POST", "/api/contracts/7/price-revisions"));
+        assertEquals("contract.create", ActionPermissionResolver.resolve("POST", "/api/contracts/7/bp-orders"));
+    }
+
     @Test
     void group割当済みとlegacyFallbackの双方で未知actionを拒否する() {
         assertFalse(authorizationService.isAllowed(
@@ -374,14 +440,14 @@ class ActionPermissionMatrixTest {
 
         // manager(4) と sales(2) はV66の5件 + V78口座action + Fix Batch 1の2件で計8件。
         // V191（NF07 W-5）で privacy.* の deny、V193（NF-06）で import.metadata.manage の deny が各1件加わり、
-        // 営業 10・HR 9・マネージャー 10 件。
+        // 営業 10・HR 9・マネージャー 10 件。V317（#1770・#1776）で営業に4件、HRに12件を足した。
         Integer salesDenyCount = jdbcTemplate.queryForObject(
                 "SELECT COUNT(*) FROM t_permission_group_action WHERE group_id = 2 AND deny_flag = 1", Integer.class);
-        org.junit.jupiter.api.Assertions.assertEquals(10, salesDenyCount, "営業groupのdeny行数が不一致");
+        org.junit.jupiter.api.Assertions.assertEquals(14, salesDenyCount, "営業groupのdeny行数が不一致");
 
         Integer hrDenyCount = jdbcTemplate.queryForObject(
                 "SELECT COUNT(*) FROM t_permission_group_action WHERE group_id = 3 AND deny_flag = 1", Integer.class);
-        org.junit.jupiter.api.Assertions.assertEquals(9, hrDenyCount, "HRgroupのdeny行数が不一致");
+        org.junit.jupiter.api.Assertions.assertEquals(21, hrDenyCount, "HRgroupのdeny行数が不一致");
 
         Integer managerDenyCount = jdbcTemplate.queryForObject(
                 "SELECT COUNT(*) FROM t_permission_group_action WHERE group_id = 4 AND deny_flag = 1", Integer.class);

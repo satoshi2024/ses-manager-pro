@@ -39,6 +39,9 @@ public class DataScopeServiceImpl implements DataScopeService {
 
     private static final String CONFIG_KEY = "scope.sales-own-data-only";
 
+    /** 営業の集計の数字を本人の担当分だけにする設定（#1770）。行が無い環境でも絞る側へ倒す。 */
+    private static final String FIGURE_CONFIG_KEY = "scope.sales-own-figures-only";
+
     /** リクエスト属性へ退避するキャッシュの格納キー。 */
     private static final String CACHE_ATTRIBUTE = DataScopeServiceImpl.class.getName() + ".CACHE";
 
@@ -84,6 +87,7 @@ public class DataScopeServiceImpl implements DataScopeService {
         private Set<Long> proposalIds;
         private Set<Long> customerIds;
         private Set<Long> projectIds;
+        private Set<Long> figureContractIds;
     }
 
     @Override
@@ -102,6 +106,38 @@ public class DataScopeServiceImpl implements DataScopeService {
     public boolean isSalesDataScoped() {
         return "true".equalsIgnoreCase(systemConfigService.getString(CONFIG_KEY, "false"))
                 && "営業".equals(SecurityUtils.currentRole());
+    }
+
+    @Override
+    public boolean isSalesFigureScoped() {
+        return "営業".equals(SecurityUtils.currentRole())
+                && !"false".equalsIgnoreCase(systemConfigService.getString(FIGURE_CONFIG_KEY, "true"));
+    }
+
+    @Override
+    public Set<Long> ownFigureContractIds() {
+        Long userId = SecurityUtils.currentUserId();
+        if (userId == null) {
+            return Collections.emptySet();
+        }
+        Caches caches = cache();
+        if (caches.figureContractIds != null) return caches.figureContractIds;
+        caches.figureContractIds = contractMapper.selectListForTenant(new QueryWrapper<Contract>()
+                        .eq("sales_user_id", userId),
+                        com.ses.service.accounting.AccountingTenantContextHolder.requireTenantContext())
+                .stream().map(Contract::getId).filter(java.util.Objects::nonNull)
+                .collect(Collectors.toSet());
+        return caches.figureContractIds;
+    }
+
+    @Override
+    public Set<Long> ownFigureEngineerIds() {
+        return computeEngineerIds(SecurityUtils.currentUserId());
+    }
+
+    @Override
+    public Set<Long> ownFigureProposalIds() {
+        return computeProposalIds(SecurityUtils.currentUserId());
     }
 
     private boolean isOrganizationScoped() {

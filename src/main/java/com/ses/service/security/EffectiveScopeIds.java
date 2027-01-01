@@ -60,6 +60,46 @@ public final class EffectiveScopeIds {
                 () -> organizationScope.allowedProposalIds(asOf));
     }
 
+    // ===== 集計の数字の母集団（#1770）。一覧の母集団に「営業は本人の担当分だけ」を重ねる =====
+
+    /** 集計の数字が絞られているか。 */
+    public static boolean isFigureScoped(DataScopeService dataScope, OrganizationScopeService organizationScope) {
+        return isScoped(dataScope, organizationScope) || isSalesFigureScoped(dataScope);
+    }
+
+    public static Set<Long> figureContractIds(DataScopeService dataScope,
+                                              OrganizationScopeService organizationScope, LocalDate asOf) {
+        return narrowToOwn(dataScope, contractIds(dataScope, organizationScope, asOf),
+                () -> dataScope.ownFigureContractIds());
+    }
+
+    public static Set<Long> figureEngineerIds(DataScopeService dataScope,
+                                              OrganizationScopeService organizationScope, LocalDate asOf) {
+        return narrowToOwn(dataScope, engineerIds(dataScope, organizationScope, asOf),
+                () -> dataScope.ownFigureEngineerIds());
+    }
+
+    public static Set<Long> figureProposalIds(DataScopeService dataScope,
+                                              OrganizationScopeService organizationScope, LocalDate asOf) {
+        return narrowToOwn(dataScope, proposalIds(dataScope, organizationScope, asOf),
+                () -> dataScope.ownFigureProposalIds());
+    }
+
+    private static boolean isSalesFigureScoped(DataScopeService dataScope) {
+        return dataScope != null && dataScope.isSalesFigureScoped();
+    }
+
+    private static Set<Long> narrowToOwn(DataScopeService dataScope, Set<Long> visible, Supplier<Set<Long>> ownIds) {
+        if (!isSalesFigureScoped(dataScope)) {
+            return visible;
+        }
+        Set<Long> own = new java.util.HashSet<>(ownIds.get());
+        if (visible != null) {
+            own.retainAll(visible);
+        }
+        return own;
+    }
+
     private static Set<Long> intersect(DataScopeService dataScope,
                                        OrganizationScopeService organizationScope,
                                        Supplier<Set<Long>> dataIds, Supplier<Set<Long>> organizationIds) {

@@ -486,13 +486,19 @@ class DispatchRecordApiTest {
                         .content("{\"eventId\":\"ev-del-cancel\",\"reason\":\"架空の取消理由\"}"))
                 .andExpect(status().isOk());
 
-        mockMvc.perform(delete("/api/contracts/" + f.contractId()).with(csrf()))
+        // 記録は HR が付け、契約の削除は契約を変えられる人が行う（#1776）。
+        mockMvc.perform(delete("/api/contracts/" + f.contractId()).with(csrf())
+                        .with(org.springframework.security.test.web.servlet.request.SecurityMockMvcRequestPostProcessors
+                                .authentication(administrator())))
                 .andExpect(status().isConflict())
                 .andExpect(content().string(containsString("解約")));
         assertEquals(1, count("SELECT COUNT(*) FROM t_contract WHERE id=" + f.contractId()
                 + " AND deleted_flag=0"));
         assertEquals(2, count("SELECT COUNT(*) FROM t_compliance_complaint_history "
                 + "WHERE contract_id=" + f.contractId()));
+
+        mockMvc.perform(delete("/api/contracts/" + f.contractId()).with(csrf()))
+                .andExpect(status().isForbidden());
     }
 
     @Test
@@ -608,5 +614,18 @@ class DispatchRecordApiTest {
     private int count(String sql) {
         Integer value = jdbcTemplate.queryForObject(sql, Integer.class);
         return value == null ? 0 : value;
+    }
+
+    private static org.springframework.security.core.Authentication administrator() {
+        com.ses.entity.SysUser user = new com.ses.entity.SysUser();
+        user.setId(9001L);
+        user.setUsername("9001");
+        user.setPassword("x");
+        user.setRole("管理者");
+        user.setStatus(1);
+        var authorities = java.util.List.of(
+                new org.springframework.security.core.authority.SimpleGrantedAuthority("ROLE_管理者"));
+        return new org.springframework.security.authentication.UsernamePasswordAuthenticationToken(
+                new com.ses.config.LoginUser(user, authorities, "default"), null, authorities);
     }
 }

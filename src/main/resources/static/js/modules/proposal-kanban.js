@@ -1,3 +1,8 @@
+// 権限の無い操作のボタンは出さない（#1776）。サーバー側の403は別に効く。
+function canWriteProposal(operation) {
+    return SES.action?.can('proposal.' + operation) ?? true;
+}
+
 // サーバーの遷移表（ProposalServiceImpl の ALLOWED）と一致させる。選考中は前の段階へも戻せる（#1754）。
 const PROPOSAL_STATUS_TRANSITIONS = {
     '書類選考中': ['一次面接', '見送り'],
@@ -13,7 +18,7 @@ $(document).ready(function() {
     if (sourceOpportunityId) $('#prop-sourceOpportunityId').val(sourceOpportunityId);
     // #320: ヘッダー「提案を作成」から来たら作成モーダルを開く
     // （openNewProposalModalのフォームリセットで商機連携IDを消さない）
-    if (SES.util.consumeNewActionParam()) {
+    if (SES.util.consumeNewActionParam() && canWriteProposal('create')) {
         openNewProposalModal();
         if (sourceOpportunityId) $('#prop-sourceOpportunityId').val(sourceOpportunityId);
     }
@@ -40,6 +45,7 @@ $(document).ready(function() {
     
     columns.forEach(column => {
         const sortable = new Sortable(column, {
+            disabled: !canWriteProposal('update'),
             group: 'kanban', // set both lists to same group
             animation: 150,
             ghostClass: 'sortable-ghost',
@@ -168,7 +174,8 @@ function renderProposalStatusOptions(currentStatus, editable) {
         : allowed.length ? 'proposal.status.help.edit' : 'proposal.status.help.closed';
     $('#prop-status-help').text(SES.i18n.t(helpKey));
     // 削除は見送りにしたものだけ（#1753）。
-    $('#btn-delete-proposal').prop('hidden', !editable || currentStatus !== '見送り');
+    $('#btn-delete-proposal').prop('hidden',
+        !editable || currentStatus !== '見送り' || !canWriteProposal('delete'));
 }
 
 /** 見送りの提案を削除する（#1753）。契約・見積・面談が残っている時はサーバーが理由を返す。 */
@@ -511,10 +518,10 @@ function createKanbanCard(item) {
                     <i class="bi ${scoreIcon} me-1"></i>${item.aiMatchScore}%
                 </div>
                 ` : ''}
-                <button class="btn btn-sm btn-link text-info p-0 ms-auto tap-target-32" title="${SES.i18n.t('js.kanban.mail_send')}"
+                ${canWriteProposal('create') ? `<button class="btn btn-sm btn-link text-info p-0 ms-auto tap-target-32" title="${SES.i18n.t('js.kanban.mail_send')}"
                         onclick="event.stopPropagation(); openMailModal(${item.id})">
                     <i class="bi bi-envelope"></i>
-                </button>
+                </button>` : ''}
                 <button class="btn btn-sm btn-link text-primary p-0 ms-2 tap-target-32" title="${SES.i18n.t('kanban.proposal.skillsheet', 'スキルシート出力')}"
                         onclick="event.stopPropagation(); openSkillSheetModal(${item.id})">
                     <i class="bi bi-file-earmark-person"></i>
@@ -679,6 +686,11 @@ function viewProposalDetail(id) {
                 // 選考ステータスは実際の値を出し、遷移可能な先だけ選べる（#302・#1239）。
                 renderProposalStatusOptions(p.status, true);
                 $('#btn-save-proposal-label').text(SES.i18n.t('common.update'));
+                if (!canWriteProposal('update')) {
+                    // 参照だけの人には内容だけを見せる（#1776）。
+                    $('#proposal-form').find('input, select, textarea').prop('disabled', true);
+                    $('#btn-save-proposal, #btn-ai-draft').addClass('d-none');
+                }
 
                 $('#proposalModalLabel').text(SES.i18n.t('kanban.proposal.modal.edit') || '提案編集');
                 bootstrap.Modal.getOrCreateInstance(document.getElementById('proposalModal')).show();

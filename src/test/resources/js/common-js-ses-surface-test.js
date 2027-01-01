@@ -83,6 +83,7 @@ const EXTERNAL_ROOTS = {
     lifecycle: ['src/main/resources/static/js/modules/lifecycle.js', 'SES.lifecycle = {'],
     lifecycleDual: ['src/main/resources/static/js/modules/lifecycle-dual.js', 'SES.lifecycleDual = {'],
     myLifecycle: ['src/main/resources/static/js/modules/my-lifecycle.js', 'SES.myLifecycle = {'],
+    action: ['src/main/resources/static/js/action-permission.js', 'SES.action = {'],
     savedView: ['src/main/resources/static/js/modules/saved-view.js', 'SES.savedView = {'],
     privacyHoldRelease: ['src/main/resources/static/js/modules/privacy-holds.js',
         'window.SES.privacyHoldRelease ='],

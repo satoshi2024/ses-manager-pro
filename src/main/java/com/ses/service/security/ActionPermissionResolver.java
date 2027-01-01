@@ -277,6 +277,11 @@ public final class ActionPermissionResolver {
             return "GET".equals(method) ? "file.download" : "file.upload";
         }
         if (matchesPrefix(uri, "/api/engineers")) {
+            // 要員の配下（経歴・フォロー・担当営業等）の削除は、要員そのものの削除と別の action にする。
+            // 営業は要員を削除できないが、配下の記録は従来どおり直せる（#1770）。
+            if ("DELETE".equals(method) && uri.matches("/api/engineers/\\d+/.+")) {
+                return "engineer.detail.delete";
+            }
             return action("engineer", method);
         }
         // 顧客配下でもCRMの接点・活動・タイムラインは顧客マスタ権限ではなく
@@ -285,6 +290,10 @@ public final class ActionPermissionResolver {
             return action("crm", method);
         }
         if (matchesPrefix(uri, "/api/customers")) {
+            // 就業事業所・組織単位・抵触日通知は派遣の労務管理で、顧客マスタを変えられないHRも登録する（#1776）。
+            if (!isRead(method) && uri.matches("/api/customers/\\d+/workplaces(/.*)?")) {
+                return action("customer.workplace", method);
+            }
             return action("customer", method);
         }
         if (matchesPrefix(uri, "/api/projects")) {
@@ -294,6 +303,12 @@ public final class ActionPermissionResolver {
             return action("proposal", method);
         }
         if (matchesPrefix(uri, "/api/contracts")) {
+            // 派遣の法定項目・法定文書・点検・台帳の記録・待遇情報は労務の仕事で、契約そのものの
+            // 登録・変更と別の action にする（HRは契約を変えられないが、これらは続けられる。#1776）。
+            if (!isRead(method) && uri.matches("/api/contracts/\\d+/(compliance-profile|compliance-documents"
+                    + "|compliance-findings|dispatch-records|client-treatment-info)(/.*)?")) {
+                return action("contract.labor", method);
+            }
             return action("contract", method);
         }
         if (matchesPrefix(uri, "/api/invoices")) {
@@ -423,6 +438,10 @@ public final class ActionPermissionResolver {
                 || uri.endsWith(".pdf") || uri.endsWith(".xlsx") || uri.endsWith(".csv")
                 || uri.matches("/api/sales-orders/\\d+/documents/\\d+(/.*)?")
                 || uri.matches("/api/acceptances/\\d+/document/download(/.*)?");
+    }
+
+    private static boolean isRead(String method) {
+        return "GET".equals(method) || "HEAD".equals(method);
     }
 
     private static boolean isCrmCustomerPath(String uri) {

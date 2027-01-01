@@ -1,7 +1,12 @@
+// 権限の無い操作のボタンは出さない（#1776）。サーバー側の403は別に効く。
+function canWriteCustomer(operation) {
+    return SES.action?.can('customer.' + operation) ?? true;
+}
+
 $(document).ready(function() {
     loadCustomers(SES.listState.page());
     // #320: ヘッダー「顧客を登録」から来たら登録モーダルを開く
-    if (SES.util.consumeNewActionParam()) {
+    if (SES.util.consumeNewActionParam() && canWriteCustomer('create')) {
         editCustomer(null);
     }
 });
@@ -179,8 +184,8 @@ function renderCustomers(records) {
                 <td class="font-monospace">${SES.escapeHtml(cust.contactPhone || '-')}</td>
                 <td class="text-end pe-4" onclick="event.stopPropagation();">
                     <div class="d-flex flex-wrap justify-content-end align-items-center gap-1">
-                        <button type="button" class="btn btn-sm btn-outline-info text-info border-info" title="${SES.i18n.t('common.edit', '編集')}" aria-label="${SES.i18n.t('common.edit', '編集')}" onclick="editCustomer(${cust.id})"><i class="bi bi-pencil" aria-hidden="true"></i></button>
-                        <button type="button" class="btn btn-sm btn-outline-danger text-danger border-danger" title="${SES.i18n.t('common.delete', '削除')}" aria-label="${SES.i18n.t('common.delete', '削除')}" onclick="deleteCustomer(${cust.id}, ${cust.version != null ? cust.version : 1})"><i class="bi bi-trash" aria-hidden="true"></i></button>
+                        ${canWriteCustomer('update') ? `<button type="button" class="btn btn-sm btn-outline-info text-info border-info" title="${SES.i18n.t('common.edit', '編集')}" aria-label="${SES.i18n.t('common.edit', '編集')}" onclick="editCustomer(${cust.id})"><i class="bi bi-pencil" aria-hidden="true"></i></button>` : ''}
+                        ${canWriteCustomer('delete') ? `<button type="button" class="btn btn-sm btn-outline-danger text-danger border-danger" title="${SES.i18n.t('common.delete', '削除')}" aria-label="${SES.i18n.t('common.delete', '削除')}" onclick="deleteCustomer(${cust.id}, ${cust.version != null ? cust.version : 1})"><i class="bi bi-trash" aria-hidden="true"></i></button>` : ''}
                     </div>
                 </td>
             </tr>

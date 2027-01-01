@@ -277,6 +277,26 @@ class GlobalControllerAdvicePermissionTest {
         assertEquals(List.of(), new GlobalControllerAdvice(null, null, null).contractWriteActions(viewer, list));
     }
 
+    /** #1770・#1776: 画面ごとに使えない書き込みの action を返し、判定できない時は全て使えない扱いにする。 */
+    @Test
+    void deniedActionsは画面で使えない操作だけを返す() {
+        AuthorizationService authorizationService = mock(AuthorizationService.class);
+        UsernamePasswordAuthenticationToken viewer = new UsernamePasswordAuthenticationToken(
+                "viewer", null, List.of(new SimpleGrantedAuthority("ROLE_営業")));
+        GlobalControllerAdvice advice = new GlobalControllerAdvice(null,
+                com.ses.test.MenuAccessFixtures.providerOf(authorizationService), null);
+        when(authorizationService.isAllowed(viewer, "proposal.create")).thenReturn(true);
+        assertEquals(List.of("engineer.delete"), advice.deniedActions(viewer,
+                new org.springframework.mock.web.MockHttpServletRequest("GET", "/engineer/list")));
+        assertEquals(List.of(), advice.deniedActions(viewer,
+                new org.springframework.mock.web.MockHttpServletRequest("GET", "/engineer-change-requests")));
+        assertEquals(List.of(), advice.deniedActions(viewer,
+                new org.springframework.mock.web.MockHttpServletRequest("GET", "/dashboard")));
+        assertEquals(List.of("email.create", "email.update", "email.delete"),
+                new GlobalControllerAdvice(null, null, null).deniedActions(viewer,
+                        new org.springframework.mock.web.MockHttpServletRequest("GET", "/email/template/list")));
+    }
+
     private List<String> allowedMenus(UsernamePasswordAuthenticationToken authentication, String role, List<Menu> menus,
                                       AuthorizationService authorizationService,
                                       java.util.function.BiPredicate<org.springframework.security.core.Authentication,

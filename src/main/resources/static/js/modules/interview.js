@@ -773,7 +773,8 @@
     function maybeAdvanceStage(r) {
         const proposalStages = ['書類選考中', '一次面接', '二次面接', '結果待ち', '成約'];
         const candidateStages = ['応募受付', '書類選考', '一次面談', '最終面談', '内定', '入社'];
-        if (r.subjectType === 'PROPOSAL' && r.kind === 'CLIENT_MEETING') {
+        if (r.subjectType === 'PROPOSAL' && r.kind === 'CLIENT_MEETING'
+                && (SES.action?.can('proposal.update') ?? true)) {
             SES.api.get(`/api/proposals/${r.subjectId}/detail`).then(p => {
                 const proposalIndex = proposalStages.indexOf(p.status);
                 if (proposalIndex >= 0 && proposalIndex < proposalStages.indexOf('一次面接')) {

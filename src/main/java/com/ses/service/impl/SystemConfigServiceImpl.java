@@ -130,6 +130,7 @@ public class SystemConfigServiceImpl implements SystemConfigService {
         SCHEMAS.put("notice.proposal-stale-days", ConfigSchema.integer(0, 365));
         SCHEMAS.put("notice.bench-warn-days", ConfigSchema.integer(0, 365));
         SCHEMAS.put("scope.sales-own-data-only", ConfigSchema.bool());
+        SCHEMAS.put("scope.sales-own-figures-only", ConfigSchema.bool());
         // マージン率等の情報提供（#1027）: 料金平均額の税込換算と未確定通知の期限。
         SCHEMAS.put("dispatch.margin.fee-tax-included", ConfigSchema.bool());
         SCHEMAS.put("dispatch.margin.fee-tax-rate-percent", ConfigSchema.decimal("0", "100"));
