@@ -35,6 +35,8 @@ public class ApprovalRequest extends BaseEntity {
     /** 申請時点の対象entity版snapshot。実値の意味はF2(対象adapter)が定義する。 */
     private Long targetVersion;
     private Long applicantId;
+    /** 代行申請の代行者（sys_user.id、#1757）。本人申請はNULL。代行者は自己承認できない。 */
+    private Long proxyApplicantId;
     private Long organizationId;
     private BigDecimal amountSnapshot;
     private String payloadJson;

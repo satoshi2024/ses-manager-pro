@@ -86,6 +86,27 @@
     </div>
   </section>
 
+  <!-- 対象者限定ドライラン（#1762） -->
+  <section class="card mt-3" role="region" th:aria-label="#{payroll.dryRun.region}">
+    <div class="card-body">
+      <h2 class="h6" th:text="#{payroll.dryRun.heading}">対象者限定ドライラン（試算確認）</h2>
+      <p class="text-muted small" th:text="#{payroll.dryRun.description}">選択した要員分だけ、上の年・月・種別の現在の計算結果を確認します。保存・確定・連携送信は行われません。</p>
+      <form id="dryRunForm" class="row g-2 align-items-end">
+        <div class="col-12 col-md-6">
+          <label for="dryRunEngineerIds" class="form-label" th:text="#{payroll.dryRun.targets}">対象要員（複数選択可）</label>
+          <select id="dryRunEngineerIds" class="form-select" multiple size="5"
+                  aria-describedby="dryRunHint"></select>
+          <div id="dryRunHint" class="form-text" th:text="#{payroll.dryRun.hint}">Ctrl（MacはCommand）＋クリックで複数選択できます。最大50名までです。</div>
+        </div>
+        <div class="col-12 col-md-3">
+          <button type="submit" class="btn btn-outline-primary" id="dryRunBtn" th:text="#{payroll.dryRun.run}">ドライラン実行</button>
+        </div>
+      </form>
+      <div id="dryRunMessage" class="mt-2 small" aria-live="polite"></div>
+      <div id="dryRunResults" class="table-responsive mt-2" aria-live="polite" aria-atomic="true"></div>
+    </div>
+  </section>
+
   <!-- 明細modal -->
   <div class="modal fade" id="statementDetailModal" tabindex="-1"
        aria-labelledby="statementDetailModalLabel" aria-hidden="true">

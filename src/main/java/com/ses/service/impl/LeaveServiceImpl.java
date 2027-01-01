@@ -92,6 +92,10 @@ public class LeaveServiceImpl implements LeaveService {
     @org.springframework.beans.factory.annotation.Autowired(required = false)
     private com.ses.mapper.ApprovalActionMapper approvalActionMapper;
 
+    /** 代行者名の表示（#1757）。テストslice互換のため任意注入。 */
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    private com.ses.mapper.SysUserMapper sysUserMapper;
+
     /** 出勤記録との競合判定（#1134）。テストslice互換のため任意注入。 */
     @org.springframework.beans.factory.annotation.Autowired(required = false)
     private com.ses.mapper.EmployeeAttendanceMapper employeeAttendanceMapper;
@@ -100,9 +104,27 @@ public class LeaveServiceImpl implements LeaveService {
     @Transactional(rollbackFor = Exception.class)
     public LeaveApplicationResult apply(LeaveApplyRequest request) {
         validate(request);
-        Long engineerId = currentEngineerId();
+        return applyInternal(currentEngineerId(), null, request);
+    }
+
+    @Override
+    @Transactional(rollbackFor = Exception.class)
+    public LeaveApplicationResult applyOnBehalf(LeaveApplyRequest request) {
+        // 代行申請（#1757）: 管理者・HRだけ。対象者は法人scope内（HRは担当法人）に限る。
+        Long proxyUserId = com.ses.service.proxy.ProxyApplicationGuard.requireProxyOperator();
+        validate(request);
+        com.ses.service.proxy.ProxyApplicationGuard.assertTargetInScope(
+                attendanceScopeResolver, request.getEngineerId(), request.getStartDate());
+        return applyInternal(request.getEngineerId(), proxyUserId, request);
+    }
+
+    private LeaveApplicationResult applyInternal(Long engineerId, Long proxyUserId,
+                                                 LeaveApplyRequest request) {
+        // 代行時は対象者の所属を代行者の所属で代用しない（fallbackは対象者の連携userだけ）。
+        Long fallbackUserId = proxyUserId == null ? SecurityUtils.currentUserId()
+                : applicantUserId(engineerId, null);
         AttendanceScopeSnapshot scope = attendanceScopeResolver.requireSnapshot(
-                engineerId, SecurityUtils.currentUserId(), request.getStartDate());
+                engineerId, fallbackUserId, request.getStartDate());
         LeaveRequest leave = LeaveRequest.builder()
                 .engineerId(engineerId)
                 .legalEntityId(scope.legalEntityId())
@@ -116,6 +138,7 @@ public class LeaveServiceImpl implements LeaveService {
                 .status(APPLIED)
                 .version(0)
                 .createdBy(SecurityUtils.currentUserId())
+                .proxyUserId(proxyUserId)
                 .build();
         leave.setRequestedMinutes(totalMinutes(leave));
         if (leave.getRequestedMinutes() <= 0) {
@@ -130,26 +153,37 @@ public class LeaveServiceImpl implements LeaveService {
         //   （3 X{連携ユーザー} → 7 X{要員}）と 7 X → 3 S で循環し得た（W3-16b review P3-1）。
         // - 組織行（rank 6）: 申請行の organization_id が参照する（組織統合・所属writerの 6 X → 7 X と循環させない。
         //   W3-16a後半 review P3-1）。
-        Long applicantUserId = SecurityUtils.currentUserId();
-        if (applicantUserId != null) {
-            actorShareLock.lockActive(applicantUserId, null);
+        Long operatorUserId = SecurityUtils.currentUserId();
+        if (operatorUserId != null) {
+            actorShareLock.lockActive(operatorUserId, null);
         }
         organizationShareLock.lockReferenced(leave.getOrganizationId());
         assertNoOverlap(engineerId, leave);
         assertBalance(engineerId, leave.getLeaveType(), leave.getRequestedMinutes());
 
         leaveRequestMapper.insert(leave);
+        // 申請者は対象者本人（連携アカウント）。連携が無い対象者は代行者を申請者として
+        // 記録し、代行者欄にも同じ操作者を残す（紙申請の代行入力。#1757）。
+        Long applicantId = proxyUserId == null ? SecurityUtils.currentUserId()
+                : applicantUserId(engineerId, proxyUserId);
+        java.util.Map<String, Object> payload = new java.util.LinkedHashMap<>();
+        payload.put("leaveType", leave.getLeaveType());
+        payload.put("startDate", leave.getStartDate().toString());
+        payload.put("endDate", leave.getEndDate().toString());
+        payload.put("requestedMinutes", leave.getRequestedMinutes());
+        payload.put("reason", leave.getReason() == null ? "" : leave.getReason());
+        payload.put("engineerId", engineerId);
+        if (proxyUserId != null) {
+            payload.put("proxyApplicantId", proxyUserId);
+        }
         ApprovalRequest approval = approvalEngineService.request(new ApprovalRequestCommand(
                 LeaveApprovalAdapter.REQUEST_TYPE,
                 "LEAVE_REQUEST", leave.getId(), (long) value(leave.getVersion()),
-                SecurityUtils.currentUserId(), leave.getOrganizationId(), null,
-                Map.of("leaveType", leave.getLeaveType(),
-                        "startDate", leave.getStartDate().toString(),
-                        "endDate", leave.getEndDate().toString(),
-                        "requestedMinutes", leave.getRequestedMinutes(),
-                        "reason", leave.getReason() == null ? "" : leave.getReason()),
+                applicantId, leave.getOrganizationId(), null,
+                payload,
                 Map.of("beforeStatus", APPLIED, "afterStatus", APPROVED),
-                "leave-request:" + leave.getId() + ":" + value(leave.getVersion())));
+                "leave-request:" + leave.getId() + ":" + value(leave.getVersion()),
+                proxyUserId));
         if (approval != null) {
             leaveRequestMapper.update(null, new LambdaUpdateWrapper<LeaveRequest>()
                     .set(LeaveRequest::getApprovalRequestId, approval.getId())
@@ -203,7 +237,7 @@ public class LeaveServiceImpl implements LeaveService {
     @Transactional(rollbackFor = Exception.class)
     public void cancel(Long leaveId, String reason) {
         LeaveRequest leave = requireLeave(leaveId);
-        if (!leave.getEngineerId().equals(currentEngineerId()) && !"管理者".equals(SecurityUtils.currentRole())) {
+        if (!isSelfOrProxy(leave) && !"管理者".equals(SecurityUtils.currentRole())) {
             throw BusinessException.of(403, "error.leave.roleDenied");
         }
         if (!APPROVED.equals(leave.getStatus())) {
@@ -221,13 +255,17 @@ public class LeaveServiceImpl implements LeaveService {
         // 全社の月次締め済み月・勤怠月締め済み月の休暇は取消申請も受け付けない（#741。
         // 承認されると締め済み月のleave_minutesが変わってしまうため）。
         assertNoClosedMonth(leave.getEngineerId(), leave);
+        // 本人以外（管理者・代行者）の取消申請は代行として記録し、自己承認を禁止する（#1757）。
+        Long operatorId = SecurityUtils.currentUserId();
+        Long applicantId = applicantUserId(leave.getEngineerId(), operatorId);
         approvalEngineService.request(new ApprovalRequestCommand(
                 LeaveApprovalAdapter.CANCEL_REQUEST_TYPE,
                 "LEAVE_REQUEST", leave.getId(), (long) value(leave.getVersion()),
-                SecurityUtils.currentUserId(), leave.getOrganizationId(), null,
+                applicantId, leave.getOrganizationId(), null,
                 Map.of("reason", reason.trim(), "leaveId", leave.getId()),
                 Map.of("beforeStatus", APPROVED, "afterStatus", CANCELLED),
-                "leave-cancel:" + leave.getId() + ":" + value(leave.getVersion())));
+                "leave-cancel:" + leave.getId() + ":" + value(leave.getVersion()),
+                java.util.Objects.equals(applicantId, operatorId) ? null : operatorId));
     }
 
     /** 差戻し（approval status=returned）からの再提出。engineのresubmitへ委譲する（R4-P2-01）。 */
@@ -235,7 +273,7 @@ public class LeaveServiceImpl implements LeaveService {
     @Transactional(rollbackFor = Exception.class)
     public void resubmit(Long leaveId) {
         LeaveRequest leave = requireLeave(leaveId);
-        if (!leave.getEngineerId().equals(currentEngineerId())) {
+        if (!isSelfOrProxy(leave)) {
             throw BusinessException.of(403, "error.leave.roleDenied");
         }
         if (leave.getApprovalRequestId() == null) {
@@ -249,12 +287,18 @@ public class LeaveServiceImpl implements LeaveService {
         // 差戻し後に月が締まった場合は再提出も拒否する（#741）。
         assertNoClosedMonth(leave.getEngineerId(), leave);
         LeaveAttendanceConflict.assertNoConflict(leave, employeeAttendanceMapper, attendanceMonthMapper);
-        approvalEngineService.resubmit(approval.getId(), SecurityUtils.currentUserId(),
-                Map.of("leaveType", leave.getLeaveType(),
-                        "startDate", leave.getStartDate().toString(),
-                        "endDate", leave.getEndDate().toString(),
-                        "requestedMinutes", leave.getRequestedMinutes(),
-                        "reason", leave.getReason() == null ? "" : leave.getReason()),
+        // 代行者の再提出は申請者（対象者）名義でengineへ渡す。代行者欄は申請行に残る（#1757）。
+        java.util.Map<String, Object> payload = new java.util.LinkedHashMap<>();
+        payload.put("leaveType", leave.getLeaveType());
+        payload.put("startDate", leave.getStartDate().toString());
+        payload.put("endDate", leave.getEndDate().toString());
+        payload.put("requestedMinutes", leave.getRequestedMinutes());
+        payload.put("reason", leave.getReason() == null ? "" : leave.getReason());
+        payload.put("engineerId", leave.getEngineerId());
+        if (leave.getProxyUserId() != null) {
+            payload.put("proxyApplicantId", leave.getProxyUserId());
+        }
+        approvalEngineService.resubmit(approval.getId(), approval.getApplicantId(), payload,
                 Map.of("beforeStatus", leave.getStatus(), "afterStatus", APPROVED), null);
     }
 
@@ -263,7 +307,7 @@ public class LeaveServiceImpl implements LeaveService {
     @Transactional(rollbackFor = Exception.class)
     public void withdraw(Long leaveId, String comment) {
         LeaveRequest leave = requireLeave(leaveId);
-        if (!leave.getEngineerId().equals(currentEngineerId())) {
+        if (!isSelfOrProxy(leave)) {
             throw BusinessException.of(403, "error.leave.roleDenied");
         }
         if (!APPLIED.equals(leave.getStatus()) && !RETURNED.equals(leave.getStatus())) {
@@ -282,7 +326,8 @@ public class LeaveServiceImpl implements LeaveService {
             throw BusinessException.of(400, "error.leave.notWithdrawable");
         }
         // engine側でも申請者本人・終端状態を再検証し、履歴へWITHDRAWを記録する。
-        approvalEngineService.withdraw(approval.getId(), SecurityUtils.currentUserId(),
+        // 代行者の取下げは申請者（対象者）名義で渡す（#1757）。
+        approvalEngineService.withdraw(approval.getId(), approval.getApplicantId(),
                 comment == null || comment.isBlank() ? null : comment.trim());
     }
 
@@ -754,6 +799,18 @@ public class LeaveServiceImpl implements LeaveService {
         // #734: 却下・差戻しの理由を本人画面へ出す（承認画面を開けない要員のため）。
         Map<Long, String> approvalComments = approvalCommentsOf(approvals.values());
         Map<Long, String> cancelApprovalComments = approvalCommentsOf(cancelApprovals.values());
+        // 代行者名（#1757）。mapper未配線のsliceでは名前なしでIDだけ返す。
+        Map<Long, String> proxyNames = Map.of();
+        if (sysUserMapper != null) {
+            Set<Long> proxyIds = leaves.stream().map(LeaveRequest::getProxyUserId)
+                    .filter(java.util.Objects::nonNull).collect(Collectors.toSet());
+            if (!proxyIds.isEmpty()) {
+                proxyNames = sysUserMapper.selectBatchIds(proxyIds).stream()
+                        .collect(Collectors.toMap(com.ses.entity.SysUser::getId,
+                                u -> u.getRealName() == null ? "" : u.getRealName()));
+            }
+        }
+        Map<Long, String> finalProxyNames = proxyNames;
         return leaves.stream().sorted(Comparator.comparing(LeaveRequest::getStartDate).reversed())
                 .map(leave -> {
                     LeaveDto dto = new LeaveDto();
@@ -769,6 +826,9 @@ public class LeaveServiceImpl implements LeaveService {
                     dto.setReason(leave.getReason());
                     dto.setStatus(leave.getStatus());
                     dto.setApprovalRequestId(leave.getApprovalRequestId());
+                    dto.setProxyUserId(leave.getProxyUserId());
+                    dto.setProxyUserName(leave.getProxyUserId() == null ? null
+                            : finalProxyNames.get(leave.getProxyUserId()));
                     // #1134: 申請後に出勤記録・勤怠承認が入った競合を一覧で見せる。
                     dto.setAttendanceConflict((APPLIED.equals(leave.getStatus())
                             || RETURNED.equals(leave.getStatus()))
@@ -808,6 +868,24 @@ public class LeaveServiceImpl implements LeaveService {
             throw BusinessException.of(404, "error.leave.notFound");
         }
         return leave;
+    }
+
+    /** 本人（連携要員）か、この申請の代行者本人か（#1757）。未連携の管理者でも判定できる。 */
+    private boolean isSelfOrProxy(LeaveRequest leave) {
+        Long userId = SecurityUtils.currentUserId();
+        if (userId != null && userId.equals(leave.getProxyUserId())) {
+            return true;
+        }
+        Long engineerId = userId == null ? null
+                : engineerAccountLinkService.findEngineerIdByUserId(userId);
+        return engineerId != null && engineerId.equals(leave.getEngineerId());
+    }
+
+    /** 対象要員の連携アカウント。無ければfallback（代行者）を申請者にする。 */
+    private Long applicantUserId(Long engineerId, Long fallback) {
+        com.ses.entity.EngineerAccountLink link = engineerId == null ? null
+                : engineerAccountLinkService.findByEngineerId(engineerId);
+        return link != null && link.getSysUserId() != null ? link.getSysUserId() : fallback;
     }
 
     private Long currentEngineerId() {

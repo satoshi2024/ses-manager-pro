@@ -203,6 +203,7 @@ class Issue1141To1146Test {
                 mock(com.ses.service.approval.ApprovalEngineService.class),
                 mock(com.ses.mapper.WorkCalendarDayMapper.class),
                 mock(com.ses.service.attendance.overtime.OvertimeComplianceService.class),
+                mock(com.ses.service.NotificationService.class),
                 java.time.Clock.system(java.time.ZoneId.of("Asia/Tokyo")));
         ReflectionTestUtils.setField(service, "monthlyClosingService", closedMonth());
         AttendanceDayRequest request = new AttendanceDayRequest();

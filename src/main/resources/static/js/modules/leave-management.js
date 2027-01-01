@@ -19,11 +19,46 @@
         const today = new Date();
         grantDate.value = `${today.getFullYear()}-${String(today.getMonth() + 1).padStart(2, '0')}-${String(today.getDate()).padStart(2, '0')}`;
     }
+    const proxySubmit = document.getElementById('leaveProxySubmit');
+    if (proxySubmit) proxySubmit.addEventListener('click', submitProxy);
     loadEngineerOptions();
     load();
 
+    // 代行申請（#1757）。対象者を指定して申請し、代行者は履歴に残る。
+    function submitProxy() {
+        const engineerId = document.getElementById('leaveProxyEngineer').value;
+        const startDate = document.getElementById('leaveProxyStart').value;
+        if (!engineerId) {
+            SES.toast.error(t('leave.selectEngineerRequired', '要員を選択してください'));
+            return;
+        }
+        if (!startDate) {
+            SES.toast.error(t('leave.error', '休暇の処理に失敗しました'));
+            return;
+        }
+        const btn = document.getElementById('leaveProxySubmit');
+        btn.disabled = true;
+        fetch('/api/leave/proxy', {
+            method: 'POST',
+            headers: Object.assign({ 'Content-Type': 'application/json' }, SES.csrf.header()),
+            body: JSON.stringify({
+                engineerId: Number(engineerId),
+                leaveType: document.getElementById('leaveProxyType').value,
+                startDate: startDate,
+                endDate: document.getElementById('leaveProxyEnd').value || null,
+                startTime: document.getElementById('leaveProxyStartTime').value || null,
+                endTime: document.getElementById('leaveProxyEndTime').value || null,
+                reason: document.getElementById('leaveProxyReason').value || null
+            })
+        }).then(read).then(() => {
+            clearError();
+            SES.toast.success(t('proxy.success', '代行申請を受け付けました'));
+            load();
+        }).catch(showError).finally(() => { btn.disabled = false; });
+    }
+
     function loadEngineerOptions() {
-        const selects = ['leaveBalanceEngineer', 'leaveGrantEngineer']
+        const selects = ['leaveBalanceEngineer', 'leaveGrantEngineer', 'leaveProxyEngineer']
             .map(id => document.getElementById(id)).filter(Boolean);
         if (!selects.length) return;
         fetch('/api/engineers/options').then(read).then(data => {
@@ -194,14 +229,14 @@
     function render(rows) {
         if (!rows.length) {
             document.getElementById('leaveManagementBody').innerHTML =
-                `<tr><td colspan="7" class="text-center text-muted py-4">${esc(t('leave.empty', '該当する休暇申請はありません'))}</td></tr>`;
+                `<tr><td colspan="8" class="text-center text-muted py-4">${esc(t('leave.empty', '該当する休暇申請はありません'))}</td></tr>`;
             return;
         }
         document.getElementById('leaveManagementBody').innerHTML = rows.map(row => {
             const mins = Number(row.requestedMinutes != null ? row.requestedMinutes : 0);
             const minsText = `${(mins / 60).toFixed(1)}h <span class="text-muted small">(${formatWithUnit(mins.toLocaleString(), t('leave.minutesUnit', '分'))})</span>`;
             const highlighted = highlightLeaveId && String(row.id) === highlightLeaveId;
-            return `<tr data-leave-id="${esc(row.id)}"${highlighted ? ' class="table-warning"' : ''}><td class="text-nowrap">${esc(row.engineerName || row.engineerId)}</td><td class="text-nowrap">${esc(leaveTypeLabel(row.leaveType))}</td><td class="text-nowrap">${esc(row.startDate)}</td><td class="text-nowrap">${esc(row.endDate || '—')}</td><td class="text-end text-nowrap">${minsText}</td><td class="text-nowrap">${leaveStatusBadge(displayStatus(row))}${row.attendanceConflict ? ' <span class="status-badge status-danger text-nowrap">' + esc(t('leave.attendanceConflict', '勤怠と競合')) + '</span>' : ''}</td><td class="text-nowrap">${esc(approvalStatusLabel(row.approvalStatus))}</td></tr>`;
+            return `<tr data-leave-id="${esc(row.id)}"${highlighted ? ' class="table-warning"' : ''}><td class="text-nowrap">${esc(row.engineerName || row.engineerId)}</td><td class="text-nowrap">${esc(leaveTypeLabel(row.leaveType))}</td><td class="text-nowrap">${esc(row.startDate)}</td><td class="text-nowrap">${esc(row.endDate || '—')}</td><td class="text-end text-nowrap">${minsText}</td><td class="text-nowrap">${leaveStatusBadge(displayStatus(row))}${row.attendanceConflict ? ' <span class="status-badge status-danger text-nowrap">' + esc(t('leave.attendanceConflict', '勤怠と競合')) + '</span>' : ''}</td><td class="text-nowrap">${esc(approvalStatusLabel(row.approvalStatus))}</td><td class="text-nowrap">${row.proxyUserId ? '<span class="status-badge status-warning text-nowrap">' + esc(t('proxy.badge', '代行')) + '</span> ' + esc(row.proxyUserName || row.proxyUserId) : '—'}</td></tr>`;
         }).join('');
         const highlightedRow = document.querySelector('#leaveManagementBody tr.table-warning');
         if (highlightedRow) highlightedRow.scrollIntoView({ behavior: 'smooth', block: 'center' });

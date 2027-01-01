@@ -169,6 +169,8 @@ spring:
         - classpath:sql/schema-optimistic-lock-edit-h2.sql
         # V310（#1709 / #1712）: 入金消込の手数料差額取引ID・振込名義の学習表
         - classpath:sql/schema-reconciliation-fee-h2.sql
+        # V317（#1757）: 勤怠・休暇・経費の代行申請の代行者列とHRへの経費管理メニュー・権限
+        - classpath:sql/schema-proxy-application-h2.sql
       data-locations:
         - classpath:sql/dummy.sql
 

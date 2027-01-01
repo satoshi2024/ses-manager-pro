@@ -60,6 +60,12 @@ public class LeaveApiController {
         return ApiResult.success(null);
     }
 
+    /** 代行申請（#1757）。管理者・HRが対象要員を指定する（serviceでロール・法人scopeを検証）。 */
+    @PostMapping("/api/leave/proxy")
+    public ApiResult<LeaveApplicationResult> applyOnBehalf(@RequestBody LeaveApplyRequest request) {
+        return ApiResult.success(leaveService.applyOnBehalf(request));
+    }
+
     @GetMapping("/api/leave")
     public ApiResult<List<LeaveDto>> management(@RequestParam String month) {
         return ApiResult.success(leaveService.management(month));

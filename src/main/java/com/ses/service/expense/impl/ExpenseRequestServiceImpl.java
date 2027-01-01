@@ -110,6 +110,10 @@ public class ExpenseRequestServiceImpl implements ExpenseRequestService {
     @org.springframework.beans.factory.annotation.Autowired(required = false)
     private com.ses.service.security.MenuAccessService menuAccessService;
 
+    /** 代行申請（#1757）のHR法人scope判定。テストslice互換のため任意注入（未配線時はHRをfail-closed）。 */
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    private com.ses.service.attendance.AttendanceScopeResolver attendanceScopeResolver;
+
     /** 自社向け会計帳簿（#1572）。スイッチOFF時は従来カテゴリー・従来動作のまま。 */
     @org.springframework.beans.factory.annotation.Autowired(required = false)
     private com.ses.config.gl.GeneralLedgerProperties generalLedgerProperties;
@@ -154,6 +158,11 @@ public class ExpenseRequestServiceImpl implements ExpenseRequestService {
     }
 
     private ExpenseRequestDto createDraft(Long engineerId, ExpenseDraftCommand command, boolean planned) {
+        return createDraft(engineerId, command, planned, null);
+    }
+
+    private ExpenseRequestDto createDraft(Long engineerId, ExpenseDraftCommand command, boolean planned,
+                                          Long proxyUserId) {
         validateDraft(engineerId, command, planned);
         assertOpenForExpenseDate(command.expenseDate());
         String ledgerReason = trimToNull(command.ledgerOnlyReason());
@@ -172,6 +181,7 @@ public class ExpenseRequestServiceImpl implements ExpenseRequestService {
                 .invoiceRegNo(normalizeRegNo(command.invoiceRegNo()))
                 .hasInvoiceReg(command.hasInvoiceReg())
                 .ledgerOnlyReason(ledgerReason)
+                .proxyUserId(proxyUserId)
                 .status(STATUS_DRAFT)
                 .version(0)
                 .build();
@@ -277,7 +287,12 @@ public class ExpenseRequestServiceImpl implements ExpenseRequestService {
     }
 
     private ExpenseRequestDto submit(Long engineerId, Long id, boolean planned) {
-        ExpenseRequest expense = requireOwned(engineerId, id);
+        return submit(requireOwned(engineerId, id), planned);
+    }
+
+    private ExpenseRequestDto submit(ExpenseRequest expense, boolean planned) {
+        Long engineerId = expense.getEngineerId();
+        Long id = expense.getId();
         if (!planned) {
             // 計画費用の通常申請は受けない（提出は学習計画側の submit / 再提出から。#645）。
             assertNotLearningPlanExpense(expense);
@@ -294,9 +309,14 @@ public class ExpenseRequestServiceImpl implements ExpenseRequestService {
         }
         assertOpenForExpenseDate(expense.getExpenseDate());
         // 申請受付（snapshot内で下書き遷移を検証。engine.requestは冪等キーで二重申請を返す）。
+        // 代行申請（#1757）は申請者を対象者本人（連携アカウント、無ければ代行者）とし、
+        // 代行者を別に渡して履歴と自己承認禁止に使う。本人申請は従来どおり操作者。
+        Long proxyUserId = expense.getProxyUserId();
+        Long applicantId = proxyUserId == null ? SecurityUtils.currentUserId()
+                : java.util.Objects.requireNonNullElse(applicantUserId(expense), proxyUserId);
         ApprovalRequest approval = approvalTargetAdapterRegistry.request(
                 ExpenseRequestApprovalAdapter.REQUEST_TYPE, "EXPENSE_REQUEST", id,
-                Map.of("action", "submit"), SecurityUtils.currentUserId());
+                Map.of("action", "submit"), applicantId, proxyUserId);
 
         int version = value(expense.getVersion());
         int updated = expenseRequestMapper.update(null, new UpdateWrapper<ExpenseRequest>()
@@ -331,7 +351,7 @@ public class ExpenseRequestServiceImpl implements ExpenseRequestService {
     @Override
     @Transactional(rollbackFor = Exception.class)
     public ExpenseRequestDto resubmit(Long engineerId, Long id) {
-        ExpenseRequest expense = requireOwned(engineerId, id);
+        ExpenseRequest expense = requireOwnedOrProxy(engineerId, id);
         if (!STATUS_APPLIED.equals(expense.getStatus())) {
             throw BusinessException.of(400, "error.expense.invalidTransition", expense.getStatus(), STATUS_APPLIED);
         }
@@ -354,14 +374,15 @@ public class ExpenseRequestServiceImpl implements ExpenseRequestService {
                 || (!"returned".equals(approval.getStatus()) && !"conflict".equals(approval.getStatus()))) {
             throw BusinessException.of(400, "error.expense.notReturned");
         }
-        approvalEngineService.resubmit(approval.getId(), SecurityUtils.currentUserId(), null, null, null);
-        return toDto(requireOwned(engineerId, id), null);
+        // 代行者の再申請は申請者（対象者）名義で渡す（#1757）。
+        approvalEngineService.resubmit(approval.getId(), approval.getApplicantId(), null, null, null);
+        return toDto(require(id), null);
     }
 
     @Override
     @Transactional(rollbackFor = Exception.class)
     public ExpenseRequestDto withdraw(Long engineerId, Long id, String comment) {
-        ExpenseRequest expense = requireOwned(engineerId, id);
+        ExpenseRequest expense = requireOwnedOrProxy(engineerId, id);
         // #852: 学習計画費用は計画が正本。経費だけ取り下げると計画と脱同期するため計画側へ誘導する。
         assertNotLearningPlanExpense(expense);
         if (comment != null && comment.trim().length() > 500) {
@@ -384,16 +405,21 @@ public class ExpenseRequestServiceImpl implements ExpenseRequestService {
         }
         // engine側でも申請者本人・終端状態を再検証し、履歴へWITHDRAWを記録する。
         // 並行取下げはengineの行ロック＋CASで片方だけが通り、もう片方は終端状態で拒否される。
-        approvalEngineService.withdraw(approval.getId(), SecurityUtils.currentUserId(),
+        approvalEngineService.withdraw(approval.getId(), approval.getApplicantId(),
                 comment == null || comment.isBlank() ? null : comment.trim());
-        return toDto(requireOwned(engineerId, id), null);
+        return toDto(require(id), null);
     }
 
     @Override
     @Transactional(rollbackFor = Exception.class)
     public ExpenseRequestDto attachReceipt(Long engineerId, Long id, String originalName, String contentType,
                                            InputStream content) {
-        ExpenseRequest expense = requireOwned(engineerId, id);
+        return attachReceipt(requireOwned(engineerId, id), originalName, contentType, content);
+    }
+
+    private ExpenseRequestDto attachReceipt(ExpenseRequest expense, String originalName,
+                                            String contentType, InputStream content) {
+        Long id = expense.getId();
         assertReceiptChangeable(expense);
         assertOpenForExpenseDate(expense.getExpenseDate());
         if (originalName == null || originalName.isBlank()
@@ -452,7 +478,7 @@ public class ExpenseRequestServiceImpl implements ExpenseRequestService {
         if (updated != 1) {
             throw BusinessException.of(409, "error.common.optimisticLock");
         }
-        return toDto(requireOwned(engineerId, id), null);
+        return toDto(require(id), null);
     }
 
     /**
@@ -507,6 +533,62 @@ public class ExpenseRequestServiceImpl implements ExpenseRequestService {
         return new ReceiptDownload(stream,
                 version.getContentType() == null ? "application/octet-stream" : version.getContentType(),
                 version.getOriginalName() == null ? "receipt.pdf" : version.getOriginalName());
+    }
+
+    // ----------------------------------------------------------------
+    // 代行申請（#1757）
+    // ----------------------------------------------------------------
+
+    @Override
+    @Transactional(rollbackFor = Exception.class)
+    public ExpenseRequestDto createDraftOnBehalf(Long engineerId, ExpenseDraftCommand command) {
+        Long proxyUserId = com.ses.service.proxy.ProxyApplicationGuard.requireProxyOperator();
+        if (command == null || command.expenseDate() == null) {
+            throw BusinessException.of(400, "error.expense.dateRequired");
+        }
+        com.ses.service.proxy.ProxyApplicationGuard.assertTargetInScope(
+                attendanceScopeResolver, engineerId, command.expenseDate());
+        // 対象要員の存在はtenant境界で確認する（管理者はscope判定を素通りするため）。
+        String tenantId = com.ses.service.accounting.AccountingTenantContextHolder.requireTenantContext();
+        if (engineerMapper.selectByIdForTenant(engineerId, tenantId) == null) {
+            throw BusinessException.of(404, "error.scope.notFound");
+        }
+        return createDraft(engineerId, command, false, proxyUserId);
+    }
+
+    @Override
+    @Transactional(rollbackFor = Exception.class)
+    public ExpenseRequestDto submitOnBehalf(Long id) {
+        return submit(requireProxyOwned(id), false);
+    }
+
+    @Override
+    @Transactional(rollbackFor = Exception.class)
+    public ExpenseRequestDto attachReceiptOnBehalf(Long id, String originalName, String contentType,
+                                                   InputStream content) {
+        return attachReceipt(requireProxyOwned(id), originalName, contentType, content);
+    }
+
+    /** 代行下書きは代行者本人だけが領収書添付・提出できる（責任の所在を曖昧にしない）。 */
+    private ExpenseRequest requireProxyOwned(Long id) {
+        Long proxyUserId = com.ses.service.proxy.ProxyApplicationGuard.requireProxyOperator();
+        ExpenseRequest expense = require(id);
+        if (!java.util.Objects.equals(expense.getProxyUserId(), proxyUserId)) {
+            throw BusinessException.of(404, "error.expense.notFound");
+        }
+        return expense;
+    }
+
+    /** 本人所有か、この経費の代行者本人なら返す（差戻し再申請・取下げ用。#1757）。 */
+    private ExpenseRequest requireOwnedOrProxy(Long engineerId, Long id) {
+        ExpenseRequest expense = require(id);
+        boolean owned = engineerId != null && java.util.Objects.equals(expense.getEngineerId(), engineerId);
+        boolean proxy = SecurityUtils.currentUserId() != null
+                && java.util.Objects.equals(expense.getProxyUserId(), SecurityUtils.currentUserId());
+        if (!owned && !proxy) {
+            throw BusinessException.of(404, "error.expense.notFound");
+        }
+        return expense;
     }
 
     // ----------------------------------------------------------------
@@ -955,7 +1037,7 @@ public class ExpenseRequestServiceImpl implements ExpenseRequestService {
                 expense.getCounterpartyName(), expense.getInvoiceRegNo(), expense.getHasInvoiceReg(),
                 expense.getTaxCode(), expense.getTaxAmount(), expense.getLedgerOnlyReason(),
                 expense.getExpenseAccountCode(), expense.getPaidDate(), expense.getPaidBankAccountId(),
-                approvalDecision);
+                approvalDecision, expense.getProxyUserId(), proxyUserName(expense.getProxyUserId()));
     }
 
     /**
@@ -1015,6 +1097,14 @@ public class ExpenseRequestServiceImpl implements ExpenseRequestService {
         String message = "[\"notification.msg.EXPENSE_PAID\", \"" + expenseNo + "\"]";
         notificationService.publishToUser(userId, "EXPENSE_PAID", "経費の支払いを確認しました",
                 message, com.ses.common.constant.NotificationLinks.myExpense(expense.getId()), "expense-paid:" + expense.getId(), LINK_MENU_KEY);
+    }
+
+    private String proxyUserName(Long proxyUserId) {
+        if (proxyUserId == null || sysUserMapper == null) {
+            return null;
+        }
+        com.ses.entity.SysUser user = sysUserMapper.selectById(proxyUserId);
+        return user == null ? null : user.getRealName();
     }
 
     private Long applicantUserId(ExpenseRequest expense) {

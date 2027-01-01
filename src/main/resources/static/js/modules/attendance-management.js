@@ -20,6 +20,7 @@
     if (prevBtn) prevBtn.addEventListener('click', () => { if (managementCurrent > 1) { managementCurrent--; load(); } });
     if (nextBtn) nextBtn.addEventListener('click', () => { managementCurrent++; load(); });
     load();
+    initProxyCard();
     initSyncCard();
     initDiscrepancyCard();
 
@@ -46,6 +47,7 @@
             const canApprove = flags.canApprove === 'true';
             const canClose = flags.canClose === 'true';
             const canReopen = flags.canReopen === 'true';
+            const canProxy = flags.canProxy === 'true';
             const months = page.months || [];
             document.getElementById('attendanceManagementBody').innerHTML = months.length === 0
                 ? `<tr><td colspan="7" class="text-muted">${esc(SES.i18n.t('attendance.empty', '該当する勤怠がありません'))}</td></tr>`
@@ -61,6 +63,8 @@
                 if (canApprove && row.status === '承認済') actions += action(`/api/work-records/attendance/${id}/reject?month=${m}`, 'attendance.reject', '差戻し', 'btn-outline-warning');
                 if (canClose && row.status === '承認済') actions += action(`/api/work-records/attendance/${id}/close?month=${m}`, 'attendance.close', '締め', 'btn-outline-primary');
                 if (canReopen && row.status === '締め済') actions += action(`/api/work-records/attendance/${id}/reopen?month=${m}`, 'attendance.reopen', '再オープン', 'btn-outline-secondary', true);
+                // 代行提出（#1757）: 入力中・差戻しの月を管理者・HRが代わりに提出する
+                if (canProxy && (row.status === '入力中' || row.status === '差戻し')) actions += action(`/api/work-records/attendance/${id}/proxy-submit?month=${m}`, 'attendance.proxy.submit', '代行提出', 'btn-outline-primary');
                 const mins = Number(row.workedMinutes || 0);
                 const hoursDisplay = `${mins.toLocaleString()}${esc(SES.i18n.t('attendance.minutesUnit', '分'))} <span class="text-muted small">(${(mins / 60).toFixed(1)}h)</span>`;
                 // #1132: 承認・締めの前に月の時間外・深夜・休日が見えるようにする。
@@ -68,7 +72,7 @@
                 const lateNightDisplay = minutesWithHours(row.lateNightMinutes);
                 const holidayDisplay = minutesWithHours(row.holidayMinutes);
                 const highlighted = highlightEngineerId && String(row.engineerId) === highlightEngineerId;
-                return `<tr data-engineer-id="${esc(row.engineerId)}"${highlighted ? ' class="table-warning"' : ''}><td class="text-nowrap">${esc(row.engineerName || row.engineerId)}</td><td class="text-nowrap">${statusBadge(row.status)}</td><td class="text-end text-nowrap">${hoursDisplay}</td><td class="text-end text-nowrap">${overtimeDisplay}</td><td class="text-end text-nowrap">${lateNightDisplay}</td><td class="text-end text-nowrap">${holidayDisplay}</td><td class="text-end text-nowrap"><div class="d-inline-flex flex-nowrap justify-content-end gap-1">${actions || '<span class="text-muted">—</span>'}</div></td></tr>`;
+                return `<tr data-engineer-id="${esc(row.engineerId)}"${highlighted ? ' class="table-warning"' : ''}><td class="text-nowrap">${esc(row.engineerName || row.engineerId)}</td><td class="text-nowrap">${statusBadge(row.status)}${row.proxySubmittedBy ? ' <span class="status-badge status-warning text-nowrap">' + esc(SES.i18n.t('attendance.proxy.submittedBadge', '代行提出')) + '</span>' : ''}</td><td class="text-end text-nowrap">${hoursDisplay}</td><td class="text-end text-nowrap">${overtimeDisplay}</td><td class="text-end text-nowrap">${lateNightDisplay}</td><td class="text-end text-nowrap">${holidayDisplay}</td><td class="text-end text-nowrap"><div class="d-inline-flex flex-nowrap justify-content-end gap-1">${actions || '<span class="text-muted">—</span>'}</div></td></tr>`;
             }).join('');
             const highlightedRow = document.querySelector('#attendanceManagementBody tr.table-warning');
             // 対象の要員が後ろのページにいる時は、見つかるまで順に送る（最初の1回だけ。#991）。
@@ -93,6 +97,47 @@
             if (prevBtn) prevBtn.disabled = current <= 1;
             if (nextBtn) nextBtn.disabled = current >= pages || total === 0;
         }).catch(showError);
+    }
+    // 代行入力（#1757）: 対象要員の日次勤怠を管理者・HRが入力する。休憩は区間なしの分数だけ送る。
+    function initProxyCard() {
+        const saveBtn = document.getElementById('attendanceProxySave');
+        if (!saveBtn) return;
+        const select = document.getElementById('attendanceProxyEngineer');
+        fetch('/api/engineers/options').then(r => r.json()).then(data => {
+            if (data.code !== 200) return;
+            (data.data || []).forEach(e => {
+                const opt = document.createElement('option');
+                opt.value = e.id;
+                opt.textContent = e.name || '';
+                select.appendChild(opt);
+            });
+        }).catch(() => {});
+        saveBtn.addEventListener('click', () => {
+            const engineerId = select.value;
+            const workDate = document.getElementById('attendanceProxyDate').value;
+            if (!engineerId || !workDate) {
+                SES.toast.error(SES.i18n.t('error.proxy.engineerRequired', '代行申請の対象要員を指定してください'));
+                return;
+            }
+            const breakStart = document.getElementById('attendanceProxyBreakStart').value;
+            const breakEnd = document.getElementById('attendanceProxyBreakEnd').value;
+            saveBtn.disabled = true;
+            fetch(`/api/work-records/attendance/${encodeURIComponent(engineerId)}/proxy-day`, {
+                method: 'POST',
+                headers: Object.assign({ 'Content-Type': 'application/json' }, SES.csrf.header()),
+                body: JSON.stringify({
+                    workDate: workDate,
+                    clockIn: document.getElementById('attendanceProxyClockIn').value || null,
+                    clockOut: document.getElementById('attendanceProxyClockOut').value || null,
+                    breaks: (breakStart && breakEnd) ? [{ startTime: breakStart, endTime: breakEnd }] : []
+                })
+            }).then(r => r.json()).then(data => {
+                if (data.code !== 200) return showError(data.message);
+                clearError();
+                SES.toast.success(SES.i18n.t('attendance.proxy.saved', '代行入力を保存しました'));
+                load();
+            }).catch(showError).finally(() => { saveBtn.disabled = false; });
+        });
     }
     function openDailyDetail(button) {
         const engineerId = button.dataset.attendanceDetail;
@@ -195,7 +240,8 @@
             const confirmTexts = {
                 approve: ['attendance.confirm.approve', 'この勤怠を承認しますか？', 'attendance.approve', '承認'],
                 reject: ['attendance.confirm.reject', 'この勤怠を差戻ししますか？', 'attendance.reject', '差戻し'],
-                close: ['attendance.confirm.close', 'この勤怠を締めますか？締め後は再オープン申請が必要です。', 'attendance.close', '締め']
+                close: ['attendance.confirm.close', 'この勤怠を締めますか？締め後は再オープン申請が必要です。', 'attendance.close', '締め'],
+                submit: ['attendance.submitConfirm', 'この月の勤怠を提出します。提出後は編集できません。よろしいですか？', 'attendance.proxy.submit', '代行提出']
             };
             const entry = confirmTexts[name];
             if (entry) {
@@ -217,7 +263,8 @@
                 approve: ['attendance.done.approve', '勤怠を承認しました'],
                 reject: ['attendance.done.reject', '勤怠を差戻ししました'],
                 close: ['attendance.done.close', '勤怠を締めました'],
-                reopen: ['attendance.done.reopen', '再オープン申請を受け付けました']
+                reopen: ['attendance.done.reopen', '再オープン申請を受け付けました'],
+                submit: ['proxy.success', '代行申請を受け付けました']
             };
             const done = doneTexts[name];
             if (done) SES.toast.success(SES.i18n.t(done[0], done[1]));

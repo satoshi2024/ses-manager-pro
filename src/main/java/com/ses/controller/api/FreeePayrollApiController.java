@@ -5,10 +5,13 @@ import com.ses.common.result.ApiResult;
 import com.ses.common.util.SecurityUtils;
 import com.ses.dto.payroll.FreeeConnectionStatusDto;
 import com.ses.dto.payroll.FreeeEmployeeDto;
+import com.ses.dto.payroll.PayrollDryRunRequest;
+import com.ses.dto.payroll.PayrollDryRunResultDto;
 import com.ses.dto.payroll.PayrollEngineerCandidateDto;
 import com.ses.dto.payroll.PayrollStatementDto;
 import com.ses.service.AuditLogService;
 import com.ses.service.FreeeIntegrationService;
+import com.ses.service.security.DataScopeService;
 import lombok.RequiredArgsConstructor;
 import org.springframework.context.MessageSource;
 import org.springframework.http.CacheControl;
@@ -37,10 +40,12 @@ public class FreeePayrollApiController {
     private final FreeeIntegrationService service;
     private final MessageSource messageSource;
     private final AuditLogService auditLogService;
+    private final DataScopeService dataScopeService;
 
     private static final String URI_STATUS = "/api/payroll/status";
     private static final String URI_EMPLOYEES = "/api/payroll/employees";
     private static final String URI_STATEMENTS = "/api/payroll/statements";
+    private static final String URI_DRY_RUN = "/api/payroll/statements/dry-run";
     private static final String URI_LINKS = "/api/payroll/links";
     private static final String CODE_EMPLOYEE_VIEW = "PAYROLL_EMPLOYEE_VIEW";
     private static final String CODE_LINK = "PAYROLL_LINK";
@@ -124,6 +129,36 @@ public class FreeePayrollApiController {
         } catch (Exception e) {
             // DB障害等の非業務例外でも失敗を監査する（REV-008）
             audit("GET", code, URI_STATEMENTS, false, 500);
+            throw e;
+        }
+    }
+
+    /**
+     * 対象者限定ドライラン（#1762）。指定要員分だけ現在の計算結果を返し、保存・確定・連携送信は行わない。
+     * 権限は既存給与参照と同じ管理者/HR（class-level）＋payroll.viewに加え、対象者ごとに
+     * dataScope（組織スコープ等）を確認して範囲外は404で拒否する。機微参照として監査1行を残す。
+     */
+    @PostMapping("/statements/dry-run")
+    public ResponseEntity<ApiResult<PayrollDryRunResultDto>> dryRun(@RequestBody PayrollDryRunRequest request) {
+        int year = request != null && request.getYear() != null ? request.getYear() : 0;
+        int month = request != null && request.getMonth() != null ? request.getMonth() : 0;
+        String type = request != null && request.getType() != null ? request.getType() : "salary";
+        String code = "PAYROLL_DRY_RUN_" + String.format("%04d%02d", year, month);
+        try {
+            if (request == null || request.getEngineerIds() == null || request.getEngineerIds().isEmpty()) {
+                throw BusinessException.of(400, "error.payroll.dryRun.noTarget");
+            }
+            for (Long engineerId : request.getEngineerIds()) {
+                dataScopeService.assertAllowedEngineer(engineerId);
+            }
+            PayrollDryRunResultDto data = service.dryRunStatements(request.getEngineerIds(), year, month, type);
+            audit("POST", code, URI_DRY_RUN, true, 200);
+            return noStore(ApiResult.success(data));
+        } catch (BusinessException e) {
+            audit("POST", code, URI_DRY_RUN, false, e.getCode());
+            throw e;
+        } catch (Exception e) {
+            audit("POST", code, URI_DRY_RUN, false, 500);
             throw e;
         }
     }

@@ -193,6 +193,7 @@ public class ApprovalViewServiceImpl implements ApprovalViewService {
                         .orderByAsc(ApprovalAction::getId));
         List<Long> displayNameIds = new ArrayList<>();
         displayNameIds.add(request.getApplicantId());
+        displayNameIds.add(request.getProxyApplicantId());
         actionRows.forEach(a -> {
             displayNameIds.add(a.getApproverUserId());
             displayNameIds.add(a.getDelegatedFrom());
@@ -209,7 +210,8 @@ public class ApprovalViewServiceImpl implements ApprovalViewService {
         Map<Long, String> approverNames = displayNames(approverIds);
         List<String> currentApproverNames = approverIds.stream()
                 .map(id -> approverNames.getOrDefault(id, "#" + id)).toList();
-        boolean applicant = Objects.equals(request.getApplicantId(), userId);
+        boolean applicant = Objects.equals(request.getApplicantId(), userId)
+                || Objects.equals(request.getProxyApplicantId(), userId);
         Map<String, Object> payload = readMap(request.getPayloadJson());
         return new ApprovalRequestView(request.getId(), request.getRequestNo(), request.getRequestType(),
                 request.getTargetType(), request.getTargetId(), request.getTargetVersion(), request.getApplicantId(),
@@ -226,7 +228,9 @@ public class ApprovalViewServiceImpl implements ApprovalViewService {
                 applicant && ("returned".equals(request.getStatus()) || "conflict".equals(request.getStatus())),
                 requestTypeLabel(request, payload), targetLabel(request, payload),
                 displayNames.get(request.getApplicantId()),
-                currentApproverNames, approver && "in_review".equals(request.getStatus()));
+                currentApproverNames, approver && "in_review".equals(request.getStatus()),
+                request.getProxyApplicantId(), request.getProxyApplicantId() == null ? null
+                        : displayNames.get(request.getProxyApplicantId()));
     }
 
     @Override
@@ -277,7 +281,8 @@ public class ApprovalViewServiceImpl implements ApprovalViewService {
 
     private boolean viewMatches(ApprovalRequest request, String view, Long userId) {
         if (view == null || view.isBlank() || "all".equals(view)) return true;
-        if ("mine".equals(view)) return Objects.equals(request.getApplicantId(), userId);
+        if ("mine".equals(view)) return Objects.equals(request.getApplicantId(), userId)
+                || Objects.equals(request.getProxyApplicantId(), userId);
         if ("completed".equals(view)) return TERMINAL.contains(request.getStatus());
         return "inbox".equals(view) && List.of("requested", "in_review").contains(request.getStatus())
                 && isCurrentApprover(read(request.getRouteSnapshotJson(), RouteSnapshot.class), request,
@@ -300,7 +305,8 @@ public class ApprovalViewServiceImpl implements ApprovalViewService {
                 r.getTargetId(), r.getApplicantId(), r.getAmountSnapshot(), r.getStatus(), r.getCurrentStep(),
                 r.getRequestedAt(), r.getFinalizedAt(), openableTargetUrl(r.getTargetType(), r.getTargetId(), payload),
                 requestTypeLabel(r, payload), targetLabel(r, payload),
-                names.get(r.getApplicantId()), approverNames, myTurn, asDelegate);
+                names.get(r.getApplicantId()), approverNames, myTurn, asDelegate,
+                r.getProxyApplicantId(), r.getProxyApplicantId() == null ? null : names.get(r.getProxyApplicantId()));
     }
 
     /** 一覧1ページ分の閲覧者文脈（承認者名・自分の番の判定材料をまとめて引く。#1139）。 */
@@ -327,6 +333,7 @@ public class ApprovalViewServiceImpl implements ApprovalViewService {
             List<Long> ids = new ArrayList<>();
             for (ApprovalRequest row : rows) {
                 ids.add(row.getApplicantId());
+                ids.add(row.getProxyApplicantId());
                 ids.addAll(currentApproverIds(snapshotsById.get(row.getId()), row));
             }
             return ids;
@@ -532,7 +539,8 @@ public class ApprovalViewServiceImpl implements ApprovalViewService {
      */
     private boolean isVisible(ApprovalRequest request, Long userId, String role,
                               ScopeCheckCache cache) {
-        if ("管理者".equals(role) || Objects.equals(request.getApplicantId(), userId)) return true;
+        if ("管理者".equals(role) || Objects.equals(request.getApplicantId(), userId)
+                || Objects.equals(request.getProxyApplicantId(), userId)) return true;
         RouteSnapshot snapshot = read(request.getRouteSnapshotJson(), RouteSnapshot.class);
         if (snapshot == null || snapshot.steps() == null) return false;
         return approverPath(request, snapshot, snapshot.steps(), userId,
@@ -542,7 +550,8 @@ public class ApprovalViewServiceImpl implements ApprovalViewService {
     /** {@link #isVisible(ApprovalRequest, Long, String, ScopeCheckCache)} の、取得済みの委任を使う版（一括判定用）。 */
     private boolean isVisible(ApprovalRequest request, Long userId, String role,
                               List<ApprovalDelegation> delegationsToViewer, ScopeCheckCache cache) {
-        if ("管理者".equals(role) || Objects.equals(request.getApplicantId(), userId)) return true;
+        if ("管理者".equals(role) || Objects.equals(request.getApplicantId(), userId)
+                || Objects.equals(request.getProxyApplicantId(), userId)) return true;
         RouteSnapshot snapshot = read(request.getRouteSnapshotJson(), RouteSnapshot.class);
         if (snapshot == null || snapshot.steps() == null) return false;
         return approverPath(request, snapshot, snapshot.steps(), userId,
@@ -559,7 +568,8 @@ public class ApprovalViewServiceImpl implements ApprovalViewService {
                                               Long userId, String role,
                                               List<ApprovalDelegation> delegationsToViewer,
                                               ScopeCheckCache cache) {
-        if ("管理者".equals(role) || Objects.equals(request.getApplicantId(), userId)) return false;
+        if ("管理者".equals(role) || Objects.equals(request.getApplicantId(), userId)
+                || Objects.equals(request.getProxyApplicantId(), userId)) return false;
         if (snapshot == null || snapshot.steps() == null) return false;
         return approverPath(request, snapshot, snapshot.steps(), userId,
                 delegationsToViewer, cache) == ApproverPath.HIDDEN;
@@ -734,6 +744,11 @@ public class ApprovalViewServiceImpl implements ApprovalViewService {
                                       String role, List<ApprovalAction> actions,
                                       List<ApprovalDelegation> delegations,
                                       ScopeCheckCache cache) {
+        // 代行者は承認者になれない（#1757 自己承認禁止。engine側判定と揃える）。
+        if (request.getProxyApplicantId() != null
+                && Objects.equals(request.getProxyApplicantId(), userId)) {
+            return false;
+        }
         RouteStepGroup step = currentStepGroup(snapshot, request);
         if (step == null) return false;
         if (approverPath(request, snapshot, List.of(step), userId,

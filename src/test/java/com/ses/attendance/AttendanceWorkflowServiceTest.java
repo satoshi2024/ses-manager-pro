@@ -200,6 +200,119 @@ class AttendanceWorkflowServiceTest {
         attendanceService.submitMyMonth(month);
     }
 
+    @Test
+    void 承認前の提出は本人が取り下げて再編集再提出でき承認者へ通知される() {
+        AttendanceDayRequest request = new AttendanceDayRequest();
+        request.setWorkDate(LocalDate.of(2026, 8, 3));
+        request.setClockIn(LocalTime.of(9, 0));
+        request.setClockOut(LocalTime.of(18, 0));
+        AttendanceBreakRequest breakRequest = new AttendanceBreakRequest();
+        breakRequest.setStartTime(LocalTime.of(12, 0));
+        breakRequest.setEndTime(LocalTime.of(13, 0));
+        request.setBreaks(List.of(breakRequest));
+        request.setWorkType("通常");
+        attendanceService.saveMyDay(request);
+        attendanceService.submitMyMonth("2026-08");
+        assertEquals("提出済", month().getStatus());
+
+        // 提出済の間は編集できないが、取下げで入力中へ戻れば編集・再提出できる（#1779）。
+        assertThrows(BusinessException.class, () -> attendanceService.saveMyDay(request));
+        attendanceService.withdrawMyMonth("2026-08", "退勤時刻を誤入力したため");
+        AttendanceMonth withdrawn = month();
+        assertEquals("入力中", withdrawn.getStatus());
+        org.junit.jupiter.api.Assertions.assertNull(withdrawn.getSubmittedAt());
+        org.junit.jupiter.api.Assertions.assertNull(withdrawn.getSubmittedBy());
+
+        // 理由付きの通知が対象組織（承認者側）へ1件だけ残る。
+        assertEquals(1, jdbcTemplate.queryForObject(
+                "SELECT COUNT(*) FROM t_notification WHERE type = 'ATTENDANCE_WITHDRAWN' "
+                        + "AND organization_id = ? AND message LIKE '%退勤時刻を誤入力したため%'",
+                Integer.class, organizationId));
+
+        // 繰り返し取下げは不正遷移で拒否され、状態も通知も増えない。
+        BusinessException repeated = assertThrows(BusinessException.class,
+                () -> attendanceService.withdrawMyMonth("2026-08", null));
+        assertEquals("error.attendance.invalidTransition", repeated.getMessageKey());
+        assertEquals("入力中", month().getStatus());
+        assertEquals(1, jdbcTemplate.queryForObject(
+                "SELECT COUNT(*) FROM t_notification WHERE type = 'ATTENDANCE_WITHDRAWN'",
+                Integer.class));
+
+        request.setClockOut(LocalTime.of(19, 0));
+        attendanceService.saveMyDay(request);
+        attendanceService.submitMyMonth("2026-08");
+        assertEquals("提出済", month().getStatus());
+    }
+
+    @Test
+    void 承認済と締め済は取り下げできず理由が長すぎても拒否される() {
+        AttendanceDayRequest request = new AttendanceDayRequest();
+        request.setWorkDate(LocalDate.of(2026, 8, 3));
+        request.setClockIn(LocalTime.of(9, 0));
+        request.setClockOut(LocalTime.of(18, 0));
+        request.setWorkType("通常");
+        attendanceService.saveMyDay(request);
+        attendanceService.submitMyMonth("2026-08");
+
+        BusinessException tooLong = assertThrows(BusinessException.class,
+                () -> attendanceService.withdrawMyMonth("2026-08", "あ".repeat(501)));
+        assertEquals("error.attendance.withdrawReasonTooLong", tooLong.getMessageKey());
+        assertEquals("提出済", month().getStatus());
+
+        authenticate(93001L, "管理者");
+        attendanceService.approve(engineerId, "2026-08");
+        authenticate(USER_ID, "要員");
+        BusinessException approved = assertThrows(BusinessException.class,
+                () -> attendanceService.withdrawMyMonth("2026-08", null));
+        assertEquals("error.attendance.invalidTransition", approved.getMessageKey());
+        assertEquals("承認済", month().getStatus());
+
+        authenticate(93001L, "管理者");
+        attendanceService.close(engineerId, "2026-08");
+        authenticate(USER_ID, "要員");
+        assertThrows(BusinessException.class,
+                () -> attendanceService.withdrawMyMonth("2026-08", null));
+        assertEquals("締め済", month().getStatus());
+        assertEquals(0, jdbcTemplate.queryForObject(
+                "SELECT COUNT(*) FROM t_notification WHERE type = 'ATTENDANCE_WITHDRAWN'",
+                Integer.class));
+    }
+
+    @Test
+    void 他人の提出は取り下げられない() {
+        AttendanceDayRequest request = new AttendanceDayRequest();
+        request.setWorkDate(LocalDate.of(2026, 8, 3));
+        request.setClockIn(LocalTime.of(9, 0));
+        request.setClockOut(LocalTime.of(18, 0));
+        request.setWorkType("通常");
+        attendanceService.saveMyDay(request);
+        attendanceService.submitMyMonth("2026-08");
+
+        // 別の要員としてログインしても、対象は自分の月次だけなので他人の提出には触れない。
+        long otherUserId = 92002L;
+        String otherName = "T070-other-" + System.nanoTime();
+        insertScopedUser(otherUserId, "attendance-other", organizationId);
+        jdbcTemplate.update("INSERT INTO t_engineer (tenant_id, legal_entity_id, full_name, employment_type, status, organization_id) "
+                        + "VALUES ('default', 1, ?, '正社員', 'Bench', ?)", otherName, organizationId);
+        long otherEngineerId = jdbcTemplate.queryForObject(
+                "SELECT id FROM t_engineer WHERE full_name = ?", Long.class, otherName);
+        engineerAccountLinkMapper.delete(new LambdaQueryWrapper<EngineerAccountLink>()
+                .eq(EngineerAccountLink::getSysUserId, otherUserId)
+                .or()
+                .eq(EngineerAccountLink::getEngineerId, otherEngineerId));
+        EngineerAccountLink otherLink = new EngineerAccountLink();
+        otherLink.setTenantId("default");
+        otherLink.setEngineerId(otherEngineerId);
+        otherLink.setSysUserId(otherUserId);
+        engineerAccountLinkMapper.insert(otherLink);
+
+        authenticate(otherUserId, "要員");
+        BusinessException denied = assertThrows(BusinessException.class,
+                () -> attendanceService.withdrawMyMonth("2026-08", null));
+        assertEquals(404, denied.getCode());
+        assertEquals("提出済", month().getStatus());
+    }
+
     private AttendanceMonth month() {
         return attendanceMonthMapper.selectOne(new com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper<AttendanceMonth>()
                 .eq(AttendanceMonth::getEngineerId, engineerId)

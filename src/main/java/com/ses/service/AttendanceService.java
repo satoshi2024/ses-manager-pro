@@ -25,6 +25,15 @@ public interface AttendanceService {
 
     void submitMyMonth(String month);
 
+    /** 代行入力（#1757）。管理者・HRが対象要員の日次勤怠を入力する。HRは担当法人内だけ。 */
+    void saveDayOnBehalf(Long engineerId, AttendanceDayRequest request);
+
+    /** 代行提出（#1757）。提出者は代行者として記録され、代行者は自己承認できない。 */
+    void submitMonthOnBehalf(Long engineerId, String month);
+
+    /** 本人が承認前の月次提出を取り下げ、入力中へ戻す（#1779）。理由は任意。 */
+    void withdrawMyMonth(String month, String reason);
+
     void reject(Long engineerId, String month);
 
     void approve(Long engineerId, String month);

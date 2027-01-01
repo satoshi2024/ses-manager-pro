@@ -2,7 +2,9 @@
 document.addEventListener('DOMContentLoaded', () => {
     const form = document.getElementById('searchForm');
     if (form) form.addEventListener('submit', (e) => { e.preventDefault(); loadExpenses(1); });
-    loadExpenses(1);
+    // HRは代行申請だけ（一覧APIは従来どおり管理者・マネージャーだけ。#1757）
+    if (form) loadExpenses(1);
+    initExpenseProxy();
     // 承認詳細からの遷移（#746）: openId の経費申請の詳細を開く。
     const openId = new URLSearchParams(window.location.search).get('openId');
     if (openId && /^\d+$/.test(openId)) openExpenseDetail(openId);
@@ -61,7 +63,7 @@ function renderExpenses(rows) {
         const statusText = displayStatus(row);
         tr.innerHTML = `
             <td class="ps-4 text-nowrap">${SES.escapeHtml(row.expenseNo || ('EX-' + row.id))}</td>
-            <td class="text-nowrap">${SES.escapeHtml(row.engineerName || '-')}</td>
+            <td class="text-nowrap">${SES.escapeHtml(row.engineerName || '-')}${row.proxyUserId ? ' <span class="status-badge status-warning text-nowrap">' + SES.escapeHtml(SES.i18n.t('proxy.badge', '代行')) + '</span> <span class="text-muted small">' + SES.escapeHtml(row.proxyUserName || row.proxyUserId) + '</span>' : ''}</td>
             <td class="text-nowrap">${SES.escapeHtml(row.expenseDate || '-')}</td>
             <td class="text-nowrap">${SES.escapeHtml(expenseCategoryLabel(row.category))}</td>
             <td class="text-truncate" style="max-width: 320px;" title="${SES.escapeHtml(row.description || '')}">${SES.escapeHtml(row.description || '-')}</td>
@@ -279,5 +281,88 @@ function markPaid(id) {
                 SES.toast.success(SES.i18n.t('expense.markedPaid', '支払済にしました'));
                 loadExpenses(expensePage.current);
             }).catch(() => { /* SES.apiが共通トーストを表示 */ });
+    });
+}
+
+// 代行申請（#1757）: 下書き作成→領収書添付→提出をこのカード内で完結させる。
+let expenseProxyDraftId = null;
+function initExpenseProxy() {
+    const createBtn = document.getElementById('expenseProxyCreate');
+    if (!createBtn) return;
+    const select = document.getElementById('expenseProxyEngineer');
+    SES.api.get('/api/engineers/options').then(rows => {
+        (rows || []).forEach(e => {
+            const opt = document.createElement('option');
+            opt.value = e.id;
+            opt.textContent = e.name || '';
+            select.appendChild(opt);
+        });
+    }).catch(() => {});
+    createBtn.addEventListener('click', () => {
+        const engineerId = select.value;
+        const expenseDate = document.getElementById('expenseProxyDate').value;
+        const amount = document.getElementById('expenseProxyAmount').value;
+        if (!engineerId || !expenseDate || !amount) {
+            SES.toast.error(SES.i18n.t('error.proxy.engineerRequired', '代行申請の対象要員を指定してください'));
+            return;
+        }
+        createBtn.disabled = true;
+        SES.api.post('/api/expense-requests/proxy', {
+            engineerId: Number(engineerId),
+            expenseDate: expenseDate,
+            category: document.getElementById('expenseProxyCategory').value,
+            amount: Number(amount),
+            description: document.getElementById('expenseProxyDescription').value || null
+        }).then(draft => {
+            expenseProxyDraftId = draft.id;
+            const fileInput = document.getElementById('expenseProxyReceipt');
+            const file = fileInput.files && fileInput.files[0];
+            if (!file) {
+                SES.toast.success(SES.i18n.t('expense.proxy.draftSuccess', '代行下書きを作成しました。領収書を添付して提出してください。'));
+                document.getElementById('expenseProxySubmitDraft').classList.remove('d-none');
+                return null;
+            }
+            const formData = new FormData();
+            formData.append('file', file);
+            return fetch('/api/expense-requests/' + encodeURIComponent(draft.id) + '/proxy-receipt', {
+                method: 'POST',
+                headers: SES.csrf.header(),
+                body: formData
+            }).then(r => r.json()).then(data => {
+                if (data.code !== 200) throw new Error(data.message || '');
+                return SES.api.post('/api/expense-requests/' + encodeURIComponent(draft.id) + '/proxy-submit', {});
+            }).then(() => {
+                SES.toast.success(SES.i18n.t('proxy.success', '代行申請を受け付けました'));
+                expenseProxyDraftId = null;
+                if (document.getElementById('searchForm')) loadExpenses(1);
+            });
+        }).catch(() => {
+            // 下書きだけ残った場合は領収書添付・提出を続けられるようボタンを出す
+            if (expenseProxyDraftId) {
+                document.getElementById('expenseProxySubmitDraft').classList.remove('d-none');
+            }
+        }).finally(() => { createBtn.disabled = false; });
+    });
+    document.getElementById('expenseProxySubmitDraft').addEventListener('click', () => {
+        if (!expenseProxyDraftId) return;
+        const fileInput = document.getElementById('expenseProxyReceipt');
+        const file = fileInput.files && fileInput.files[0];
+        const attach = file ? (() => {
+            const formData = new FormData();
+            formData.append('file', file);
+            return fetch('/api/expense-requests/' + encodeURIComponent(expenseProxyDraftId) + '/proxy-receipt', {
+                method: 'POST', headers: SES.csrf.header(), body: formData
+            }).then(r => r.json()).then(data => {
+                if (data.code !== 200) throw new Error(data.message || '');
+            });
+        })() : Promise.resolve();
+        attach.then(() => SES.api.post(
+            '/api/expense-requests/' + encodeURIComponent(expenseProxyDraftId) + '/proxy-submit', {}))
+            .then(() => {
+                SES.toast.success(SES.i18n.t('proxy.success', '代行申請を受け付けました'));
+                expenseProxyDraftId = null;
+                document.getElementById('expenseProxySubmitDraft').classList.add('d-none');
+                if (document.getElementById('searchForm')) loadExpenses(1);
+            }).catch(() => {});
     });
 }

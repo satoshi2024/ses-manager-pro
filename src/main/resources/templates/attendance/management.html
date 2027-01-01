@@ -1,5 +1,6 @@
 <!DOCTYPE html>
 <html xmlns:th="http://www.thymeleaf.org"
+      xmlns:sec="http://www.thymeleaf.org/extras/spring-security"
       xmlns:layout="http://www.ultraq.net.nz/thymeleaf/layout"
       layout:decorate="~{layout/base}">
 <head>
@@ -30,6 +31,42 @@
                     <button type="button" class="btn btn-outline-secondary" id="attendanceManagementPrev" th:text="#{common.page.prev}">前へ</button>
                     <button type="button" class="btn btn-outline-secondary" id="attendanceManagementNext" th:text="#{common.page.next}">次へ</button>
                 </div>
+            </div>
+        </div>
+    </div>
+    <!-- 代行入力（#1757。管理者・HRが対象者の日次勤怠を入力する。月次提出は一覧の代行提出ボタン） -->
+    <div class="card mt-3" sec:authorize="hasAnyRole('管理者','HR')">
+        <div class="card-body">
+            <h2 class="h6 mb-2" th:text="#{proxy.title}">代行申請</h2>
+            <p class="text-muted small" th:text="#{proxy.note}">対象者を指定して代わりに申請します。</p>
+            <div class="d-flex flex-wrap gap-2 align-items-end">
+                <div>
+                    <label for="attendanceProxyEngineer" class="form-label" th:text="#{proxy.targetEngineer}">対象要員</label>
+                    <select id="attendanceProxyEngineer" class="form-select">
+                        <option value="" th:text="#{leave.selectEngineer}">要員を選択...</option>
+                    </select>
+                </div>
+                <div>
+                    <label for="attendanceProxyDate" class="form-label" th:text="#{attendance.date}">日付</label>
+                    <input id="attendanceProxyDate" type="date" class="form-control">
+                </div>
+                <div>
+                    <label for="attendanceProxyClockIn" class="form-label" th:text="#{attendance.clockIn}">出勤</label>
+                    <input id="attendanceProxyClockIn" type="time" class="form-control">
+                </div>
+                <div>
+                    <label for="attendanceProxyClockOut" class="form-label" th:text="#{attendance.clockOut}">退勤</label>
+                    <input id="attendanceProxyClockOut" type="time" class="form-control">
+                </div>
+                <div>
+                    <label for="attendanceProxyBreakStart" class="form-label" th:text="#{attendance.breakStart}">休憩開始</label>
+                    <input id="attendanceProxyBreakStart" type="time" value="12:00" class="form-control">
+                </div>
+                <div>
+                    <label for="attendanceProxyBreakEnd" class="form-label" th:text="#{attendance.breakEnd}">休憩終了</label>
+                    <input id="attendanceProxyBreakEnd" type="time" value="13:00" class="form-control">
+                </div>
+                <button id="attendanceProxySave" type="button" class="btn btn-primary text-nowrap" th:text="#{attendance.proxy.saveDay}">代行入力を保存</button>
             </div>
         </div>
     </div>
@@ -131,7 +168,7 @@
         </div>
     </div>
     <!-- Layout Dialect は content fragment 外の要素を捨てる。権限フラグは必ず内側に置く。 -->
-    <div id="attendanceRoleFlags" class="d-none" th:data-can-approve="${canApprove}" th:data-can-close="${canClose}" th:data-can-reopen="${canReopen}" th:data-can-sync="${canSync}"></div>
+    <div id="attendanceRoleFlags" class="d-none" th:data-can-approve="${canApprove}" th:data-can-close="${canClose}" th:data-can-reopen="${canReopen}" th:data-can-sync="${canSync}" th:data-can-proxy="${canProxy}"></div>
 </div>
 <th:block layout:fragment="page-js"><script src="/js/modules/attendance-management.js"></script></th:block>
 </body>

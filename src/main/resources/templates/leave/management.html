@@ -18,6 +18,53 @@
         <a class="btn btn-sm btn-outline-primary text-nowrap" th:if="${allowedMenus != null and allowedMenus.contains('approval')}" th:href="@{/approval/inbox}" th:text="#{management.applyGuide.openApprovals}">承認の一覧を開く</a>
     </div>
 
+    <!-- 代行申請（#1757。管理者・HRが対象者を指定して申請する） -->
+    <div class="card mb-4" sec:authorize="hasAnyRole('管理者','HR')">
+        <div class="card-body">
+            <h3 class="h5 mb-3"><i class="bi bi-person-check me-2 text-primary"></i><span th:text="#{proxy.title}">代行申請</span></h3>
+            <p class="text-muted small" th:text="#{proxy.note}">対象者を指定して代わりに申請します。</p>
+            <div class="d-flex flex-wrap gap-2 align-items-end">
+                <div>
+                    <label for="leaveProxyEngineer" class="form-label" th:text="#{proxy.targetEngineer}">対象要員</label>
+                    <select id="leaveProxyEngineer" class="form-select">
+                        <option value="" th:text="#{leave.selectEngineer}">要員を選択...</option>
+                    </select>
+                </div>
+                <div>
+                    <label for="leaveProxyType" class="form-label" th:text="#{leave.leaveType}">休暇種別</label>
+                    <select id="leaveProxyType" class="form-select">
+                        <option value="有給" th:text="#{leave.type.paid}">有給</option>
+                        <option value="半休" th:text="#{leave.type.half}">半休</option>
+                        <option value="時間休" th:text="#{leave.type.hourly}">時間休</option>
+                        <option value="代休" th:text="#{leave.type.substitute}">代休</option>
+                        <option value="欠勤" th:text="#{leave.type.absence}">欠勤</option>
+                        <option value="特別休暇" th:text="#{leave.type.special}">特別休暇</option>
+                    </select>
+                </div>
+                <div>
+                    <label for="leaveProxyStart" class="form-label" th:text="#{leave.dateFrom}">開始日</label>
+                    <input id="leaveProxyStart" type="date" class="form-control">
+                </div>
+                <div>
+                    <label for="leaveProxyEnd" class="form-label" th:text="#{leave.dateTo}">終了日</label>
+                    <input id="leaveProxyEnd" type="date" class="form-control">
+                </div>
+                <div>
+                    <label for="leaveProxyStartTime" class="form-label" th:text="#{attendance.clockIn}">開始時刻</label>
+                    <input id="leaveProxyStartTime" type="time" class="form-control">
+                </div>
+                <div>
+                    <label for="leaveProxyEndTime" class="form-label" th:text="#{attendance.clockOut}">終了時刻</label>
+                    <input id="leaveProxyEndTime" type="time" class="form-control">
+                </div>
+                <div>
+                    <label for="leaveProxyReason" class="form-label" th:text="#{leave.reason}">理由</label>
+                    <input id="leaveProxyReason" type="text" class="form-control" maxlength="500">
+                </div>
+                <button id="leaveProxySubmit" type="button" class="btn btn-primary text-nowrap" th:text="#{proxy.submit}">代行申請する</button>
+            </div>
+        </div>
+    </div>
     <!-- 休暇の付与（#1065。付与APIはあるが画面が無く、残日数を作れなかった。管理者・HRのみ） -->
     <div class="card mb-4" sec:authorize="hasAnyRole('管理者','HR')">
         <div class="card-body">
@@ -85,6 +132,7 @@
                         <th class="text-end text-nowrap" th:text="#{leave.minutes}">申請分</th>
                         <th class="text-nowrap" th:text="#{leave.status}">状態</th>
                         <th class="text-nowrap" th:text="#{leave.approvalStatus}">承認状態</th>
+                        <th class="text-nowrap" th:text="#{approval.proxyApplicant}">代行者</th>
                     </tr></thead>
                     <tbody id="leaveManagementBody"></tbody>
                 </table>

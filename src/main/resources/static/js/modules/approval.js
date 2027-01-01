@@ -180,7 +180,9 @@ function renderApprovalList(data) {
         const amount = r.amountSnapshot == null ? '-' : SES.util.formatCurrency(r.amountSnapshot);
         const typeLabel = approvalRequestTypeLabel(r);
         const rawType = r.requestType || '';
-        const applicantDisplay = approvalUserDisplay(r.applicantId, r.applicantName);
+        const applicantDisplay = approvalUserDisplay(r.applicantId, r.applicantName)
+            + (r.proxyApplicantId ? ' (' + SES.i18n.t('approval.proxyApplicant', '代行者') + ': '
+                + approvalUserDisplay(r.proxyApplicantId, r.proxyApplicantName) + ')' : '');
         body.append('<tr><td class="text-nowrap"><a href="/approval/requests/' + encodeURIComponent(r.id) + '?from=' + (approvalView() === 'mine' ? 'mine' : 'inbox') + '">' + SES.escapeHtml(r.requestNo || ('#' + r.id)) + '</a></td>'
             + '<td class="text-nowrap"><span class="badge bg-body-secondary text-body border fw-normal text-nowrap" title="' + SES.escapeHtml(rawType) + '">' + SES.escapeHtml(typeLabel) + '</span></td>'
             + '<td>' + SES.escapeHtml(approvalTargetDisplay(r)) + '</td>'
@@ -238,6 +240,8 @@ function renderApprovalDetail(data) {
         + summaryItem(SES.i18n.t('approval.table.status', '状態'), approvalStatusBadge(data.status))
         + summaryItem(SES.i18n.t('approval.table.amount', '金額'), SES.escapeHtml(data.amountSnapshot == null ? '-' : SES.util.formatCurrency(data.amountSnapshot)))
         + summaryItem(SES.i18n.t('approval.table.applicant', '申請者'), SES.escapeHtml(approvalUserDisplay(data.applicantId, data.applicantName)))
+        + (data.proxyApplicantId ? summaryItem(SES.i18n.t('approval.proxyApplicant', '代行者'),
+            SES.escapeHtml(approvalUserDisplay(data.proxyApplicantId, data.proxyApplicantName))) : '')
         + summaryItem(SES.i18n.t('approval.table.requestedAt', '申請日時'), SES.escapeHtml(approvalFormatDateTime(data.requestedAt)))
         + summaryItem(SES.i18n.t('approval.table.currentApprover', '承認者'),
             SES.escapeHtml((data.currentApproverNames || []).join(', ') || '-')));

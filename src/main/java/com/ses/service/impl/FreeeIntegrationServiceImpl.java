@@ -12,6 +12,7 @@ import com.ses.dto.freee.hr.FreeeSalaryStatement;
 import com.ses.dto.freee.hr.FreeeStatementPage;
 import com.ses.dto.payroll.FreeeConnectionStatusDto;
 import com.ses.dto.payroll.FreeeEmployeeDto;
+import com.ses.dto.payroll.PayrollDryRunResultDto;
 import com.ses.dto.payroll.PayrollEngineerCandidateDto;
 import com.ses.dto.payroll.PayrollItemDto;
 import com.ses.dto.payroll.PayrollStatementDto;
@@ -78,6 +79,8 @@ public class FreeeIntegrationServiceImpl extends ServiceImpl<FreeeConnectionMapp
     private static final int MAX_PAGES = 1000;
     /** freee APIの1page上限。 */
     private static final int PAGE_SIZE = 100;
+    /** ドライラン（#1762）の対象者上限。テスト要員等の限定確認用で、全員一括の代替にしない。 */
+    static final int DRY_RUN_MAX_TARGETS = 50;
     /** 外部待機の総上限（ms）。 */
     private static final long MAX_BACKOFF_MS = 30_000L;
     /** 利用制限の可能性がある403で送信を止める秒数（#1711。公式仕様: 約10分で再び使える）。 */
@@ -737,8 +740,48 @@ public class FreeeIntegrationServiceImpl extends ServiceImpl<FreeeConnectionMapp
             throw BusinessException.of("error.payroll.notConnected");
         }
         return "salary".equals(type)
-                ? fetchSalaryStatements(c.getCompanyId(), year, month)
-                : fetchBonusStatements(c.getCompanyId(), year, month);
+                ? fetchSalaryStatements(c.getCompanyId(), year, month, null)
+                : fetchBonusStatements(c.getCompanyId(), year, month, null);
+    }
+
+    @Override
+    public PayrollDryRunResultDto dryRunStatements(List<Long> engineerIds, int year, int month, String type) {
+        // #1762: 対象者限定ドライラン。給与計算・確定はfreee側であり、本メソッドは
+        // 指定要員分の現在の計算結果を読むだけ。保存・freeeへの送信・確定は行わない
+        // （外部通信は明細取得のGETのみ。token期限切れ時のOAuth refreshは既存の読み取り経路と同じ）。
+        if (engineerIds == null || engineerIds.isEmpty() || engineerIds.stream().anyMatch(Objects::isNull)) {
+            throw BusinessException.of(400, "error.payroll.dryRun.noTarget");
+        }
+        List<Long> targets = new ArrayList<>(new LinkedHashSet<>(engineerIds));
+        if (targets.size() > DRY_RUN_MAX_TARGETS) {
+            throw BusinessException.of(400, "error.payroll.dryRun.tooManyTargets");
+        }
+        if (year < 2000 || month < 1 || month > 12) {
+            throw BusinessException.of("error.payroll.invalidPeriod");
+        }
+        if (!"salary".equals(type) && !"bonus".equals(type)) {
+            throw BusinessException.of(400, "error.payroll.invalidType");
+        }
+        FreeeConnection c = latestActiveRow();
+        if (c == null || c.getCompanyId() == null) {
+            throw BusinessException.of("error.payroll.notConnected");
+        }
+        Set<Long> targetSet = new HashSet<>(targets);
+        List<PayrollStatementDto> statements = "salary".equals(type)
+                ? fetchSalaryStatements(c.getCompanyId(), year, month, targetSet)
+                : fetchBonusStatements(c.getCompanyId(), year, month, targetSet);
+        Set<Long> found = statements.stream().map(PayrollStatementDto::getEngineerId)
+                .collect(Collectors.toSet());
+        PayrollDryRunResultDto result = new PayrollDryRunResultDto();
+        result.setDryRun(true);
+        result.setYear(year);
+        result.setMonth(month);
+        result.setType(type);
+        result.setRequestedCount(targets.size());
+        result.setStatements(statements);
+        result.setMissingEngineerIds(targets.stream()
+                .filter(id -> !found.contains(id)).collect(Collectors.toList()));
+        return result;
     }
 
     @Override
@@ -881,7 +924,8 @@ public class FreeeIntegrationServiceImpl extends ServiceImpl<FreeeConnectionMapp
      * 給与一覧を公式root/field・total_count paginationで取得し（design §8.2）、
      * 現在companyの有効link＋非BP・未削除engineerでinner joinする（design §10.2）。
      */
-    private List<PayrollStatementDto> fetchSalaryStatements(long companyId, int year, int month) {
+    private List<PayrollStatementDto> fetchSalaryStatements(long companyId, int year, int month,
+                                                          Set<Long> targetEngineerIds) {
         List<FreeeSalaryStatement> raw = new ArrayList<>();
         Set<String> seen = new HashSet<>();
         Integer expectedTotal = null;
@@ -898,7 +942,7 @@ public class FreeeIntegrationServiceImpl extends ServiceImpl<FreeeConnectionMapp
                 }
                 raw.add(s);
                 if (raw.size() == expectedTotal) {
-                    return mapSalaryStatements(raw, companyId, year, month);
+                    return mapSalaryStatements(raw, companyId, year, month, targetEngineerIds);
                 }
                 if (raw.size() > expectedTotal) {
                     throw contractError("給与total_count超過");
@@ -906,7 +950,7 @@ public class FreeeIntegrationServiceImpl extends ServiceImpl<FreeeConnectionMapp
             }
             if (raw.size() == expectedTotal) {
                 // 0件（total_count=0かつ空配列）が正常な唯一の空ケース
-                return mapSalaryStatements(raw, companyId, year, month);
+                return mapSalaryStatements(raw, companyId, year, month, targetEngineerIds);
             }
             if (page.getItems().isEmpty()) {
                 throw contractError("給与page途中の空配列");
@@ -920,7 +964,8 @@ public class FreeeIntegrationServiceImpl extends ServiceImpl<FreeeConnectionMapp
      * 賞与一覧を公式root/field・total_count paginationで取得し（design §8.2）、
      * 現在companyの有効link＋非BP・未削除engineerでinner joinする（design §10.2）。
      */
-    private List<PayrollStatementDto> fetchBonusStatements(long companyId, int year, int month) {
+    private List<PayrollStatementDto> fetchBonusStatements(long companyId, int year, int month,
+                                                         Set<Long> targetEngineerIds) {
         List<FreeeBonusStatement> raw = new ArrayList<>();
         Set<String> seen = new HashSet<>();
         Integer expectedTotal = null;
@@ -939,7 +984,7 @@ public class FreeeIntegrationServiceImpl extends ServiceImpl<FreeeConnectionMapp
                 }
                 raw.add(s);
                 if (raw.size() == expectedTotal) {
-                    return mapBonusStatements(raw, companyId, year, month);
+                    return mapBonusStatements(raw, companyId, year, month, targetEngineerIds);
                 }
                 if (raw.size() > expectedTotal) {
                     throw contractError("賞与total_count超過");
@@ -947,7 +992,7 @@ public class FreeeIntegrationServiceImpl extends ServiceImpl<FreeeConnectionMapp
             }
             if (raw.size() == expectedTotal) {
                 // 0件（total_count=0かつ空配列）が正常な唯一の空ケース
-                return mapBonusStatements(raw, companyId, year, month);
+                return mapBonusStatements(raw, companyId, year, month, targetEngineerIds);
             }
             if (page.getItems().isEmpty()) {
                 throw contractError("賞与page途中の空配列");
@@ -1027,13 +1072,16 @@ public class FreeeIntegrationServiceImpl extends ServiceImpl<FreeeConnectionMapp
     }
 
     private List<PayrollStatementDto> mapSalaryStatements(List<FreeeSalaryStatement> raw, long companyId,
-                                                          int year, int month) {
+                                                          int year, int month, Set<Long> targetEngineerIds) {
         Map<String, JoinedEngineer> joined = buildLinkedEngineers(companyId);
         List<PayrollStatementDto> out = new ArrayList<>();
         for (FreeeSalaryStatement s : raw) {
             JoinedEngineer je = joined.get(String.valueOf(s.getEmployeeId()));
             if (je == null) {
                 continue; // 未対応freee従業員の金額は返さない（AC08）
+            }
+            if (targetEngineerIds != null && !targetEngineerIds.contains(je.engineer().getId())) {
+                continue; // ドライラン対象外はDTO化も返却もしない（#1762）
             }
             PayrollStatementDto d = new PayrollStatementDto();
             d.setEngineerId(je.engineer().getId());
@@ -1068,13 +1116,16 @@ public class FreeeIntegrationServiceImpl extends ServiceImpl<FreeeConnectionMapp
     }
 
     private List<PayrollStatementDto> mapBonusStatements(List<FreeeBonusStatement> raw, long companyId,
-                                                         int year, int month) {
+                                                         int year, int month, Set<Long> targetEngineerIds) {
         Map<String, JoinedEngineer> joined = buildLinkedEngineers(companyId);
         List<PayrollStatementDto> out = new ArrayList<>();
         for (FreeeBonusStatement s : raw) {
             JoinedEngineer je = joined.get(String.valueOf(s.getEmployeeId()));
             if (je == null) {
                 continue; // 未対応freee従業員の金額は返さない（AC08）
+            }
+            if (targetEngineerIds != null && !targetEngineerIds.contains(je.engineer().getId())) {
+                continue; // ドライラン対象外はDTO化も返却もしない（#1762）
             }
             PayrollStatementDto d = new PayrollStatementDto();
             d.setEngineerId(je.engineer().getId());

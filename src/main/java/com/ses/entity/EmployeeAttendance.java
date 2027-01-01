@@ -38,6 +38,8 @@ public class EmployeeAttendance extends BaseEntity {
     private String sourceExternalId;
     private String status;
     private String remarks;
+    /** 代行入力の代行者（#1757）。本人入力・取込はNULL。 */
+    private Long proxyInputBy;
 
     @Version
     private Integer version;

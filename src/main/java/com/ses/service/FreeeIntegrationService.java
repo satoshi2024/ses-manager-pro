@@ -2,6 +2,7 @@ package com.ses.service;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.ses.dto.payroll.FreeeConnectionStatusDto;
 import com.ses.dto.payroll.FreeeEmployeeDto;
+import com.ses.dto.payroll.PayrollDryRunResultDto;
 import com.ses.dto.payroll.PayrollEngineerCandidateDto;
 import com.ses.dto.payroll.PayrollStatementDto;
 import java.util.List;
@@ -41,6 +42,12 @@ public interface FreeeIntegrationService {
     void link(Long engineerId, String employeeId, Long userId);
     void unlink(Long engineerId);
     List<PayrollStatementDto> statements(int year, int month, String type);
+    /**
+     * 対象者限定ドライラン（#1762）。指定した内部要員分だけ現在の給与・賞与計算結果を返す。
+     * 読み取り専用: 本システムへの保存、freeeへの送信（勤怠・会計連携を含む）、確定操作は行わない。
+     * 対象外要員の明細はDTO化も返却もしない。対象は1名以上・上限以下で、空・超過は400。
+     */
+    PayrollDryRunResultDto dryRunStatements(java.util.List<Long> engineerIds, int year, int month, String type);
     /** 本人専用の給与明細取得。外部取得境界で当該engineerIdのみを取得・materializeする（R1-P1-04）。 */
     PayrollStatementDto statementForEngineer(Long engineerId, int year, int month, String type);
     /**

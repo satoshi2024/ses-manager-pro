@@ -114,6 +114,13 @@ public class ApprovalEngineServiceImpl implements ApprovalEngineService {
         if (applicant == null || !Objects.equals(applicant.getStatus(), 1)) {
             throw BusinessException.of(403, "error.tenant.contextRequired");
         }
+        // 代行申請（#1757）: 代行者も同一tenantの有効な利用者でなければならない（履歴の正本）。
+        if (command.proxyApplicantId() != null) {
+            SysUser proxy = sysUserMapper.selectByIdAndTenant(command.proxyApplicantId(), tenantId);
+            if (proxy == null || !Objects.equals(proxy.getStatus(), 1)) {
+                throw BusinessException.of(403, "error.tenant.contextRequired");
+            }
+        }
         if (command.idempotencyKey() != null) {
             ApprovalRequest existing = approvalRequestMapper.selectByIdempotencyKey(command.idempotencyKey(), tenantId);
             if (existing != null) {
@@ -148,6 +155,9 @@ public class ApprovalEngineServiceImpl implements ApprovalEngineService {
             throw e;
         }
 
+        // 代行者は承認候補から外す（#1757 自己承認禁止）。外した結果、誰も承認できない
+        // stepが残る場合は申請時点で止め、承認不能な申請を残さない。
+        route = excludeProxyFromRoute(route, command.proxyApplicantId());
         RouteSnapshot snapshot = new RouteSnapshot(route.routeId(), route.versionNo(),
                 route.organizationId(), route.steps(), command.organizationId());
         RouteStepGroup firstStep = route.steps().stream()
@@ -170,6 +180,7 @@ public class ApprovalEngineServiceImpl implements ApprovalEngineService {
                 .targetId(command.targetId())
                 .targetVersion(command.targetVersion())
                 .applicantId(command.applicantId())
+                .proxyApplicantId(command.proxyApplicantId())
                 .organizationId(route.organizationId())
                 .amountSnapshot(command.amountSnapshot())
                 .payloadJson(writeJson(command.payload() == null ? Map.of() : command.payload()))
@@ -428,9 +439,10 @@ public class ApprovalEngineServiceImpl implements ApprovalEngineService {
         // 金額変更で帯を跨いだ場合に旧routeの承認者で高額を承認させない。
         // 再申請roundでは金額帯に合わせてrouteを再解決し、snapshotを書き換える。
         BigDecimal amountForRoute = amount != null ? amount : request.getAmountSnapshot();
-        ResolvedRoute resolved = routeResolverService.resolve(
+        // 再申請でも代行者は承認候補へ戻さない（#1757）。
+        ResolvedRoute resolved = excludeProxyFromRoute(routeResolverService.resolve(
                 request.getRequestType(), organizationId,
-                amountForRoute, applicantId, LocalDate.now());
+                amountForRoute, applicantId, LocalDate.now()), request.getProxyApplicantId());
         RouteSnapshot snapshot = new RouteSnapshot(resolved.routeId(), resolved.versionNo(),
                 resolved.organizationId(), resolved.steps(), organizationId);
         RouteStepGroup firstStep = snapshot.steps().stream()
@@ -554,6 +566,27 @@ public class ApprovalEngineServiceImpl implements ApprovalEngineService {
     // internal helpers
     // ------------------------------------------------------------
 
+    /** 代行申請の代行者をrouteの承認候補から外す（#1757）。候補が空になるstepは申請時点で拒否する。 */
+    private ResolvedRoute excludeProxyFromRoute(ResolvedRoute route, Long proxyApplicantId) {
+        if (route == null || proxyApplicantId == null) {
+            return route;
+        }
+        List<RouteStepGroup> steps = route.steps().stream().map(step -> {
+            List<RouteSlot> slots = step.slots().stream().map(slot -> new RouteSlot(
+                    slot.slotIndex(), slot.approverType(),
+                    slot.candidateUserIds().stream()
+                            .filter(candidate -> !Objects.equals(candidate, proxyApplicantId)).toList(),
+                    slot.requiredCount())).toList();
+            if (slots.stream().anyMatch(slot -> slot.candidateUserIds().isEmpty())) {
+                throw BusinessException.of("error.approval.approverUnresolved");
+            }
+            List<Long> approverIds = slots.stream()
+                    .flatMap(slot -> slot.candidateUserIds().stream()).distinct().toList();
+            return new RouteStepGroup(step.stepNo(), step.slaHours(), approverIds, slots);
+        }).toList();
+        return new ResolvedRoute(route.routeId(), route.versionNo(), route.organizationId(), steps);
+    }
+
     private ApprovalRequest lockRequest(Long id) {
         ApprovalRequest request = approvalRequestMapper.selectByIdForUpdate(id);
         if (request == null) {
@@ -602,7 +635,9 @@ public class ApprovalEngineServiceImpl implements ApprovalEngineService {
                                               Long actingUserId, String requestType) {
         // 職務分離(R1.4): 申請者本人の承認は、slot所有者一致・代理経由を含め常に禁止する。
         // 代理作成時の from==to チェックだけでは to=申請者 の経路を止められない。
-        if (Objects.equals(actingUserId, request.getApplicantId())) {
+        if (Objects.equals(actingUserId, request.getApplicantId())
+                || Objects.equals(actingUserId, request.getProxyApplicantId())) {
+            // 代行申請（#1757）では代行者も申請者と同列に扱い、代理経由・管理者回退を含め禁止する。
             throw BusinessException.of(403, "error.approval.selfApproveForbidden");
         }
 
@@ -841,6 +876,14 @@ public class ApprovalEngineServiceImpl implements ApprovalEngineService {
                 .tenantId(request.getTenantId())
                 .requestId(request.getId()).userId(request.getApplicantId())
                 .participantRole("applicant").roundNo(round).build());
+        // 代行者も参加者として残し、一覧・詳細で自分の代行申請を見られるようにする（#1757）。
+        if (request.getProxyApplicantId() != null
+                && !Objects.equals(request.getProxyApplicantId(), request.getApplicantId())) {
+            approvalParticipantMapper.insert(ApprovalParticipant.builder()
+                    .tenantId(request.getTenantId())
+                    .requestId(request.getId()).userId(request.getProxyApplicantId())
+                    .participantRole("proxy").roundNo(round).build());
+        }
         snapshot.steps().stream()
                 .flatMap(step -> step.slots().stream())
                 .flatMap(slot -> slot.candidateUserIds().stream())

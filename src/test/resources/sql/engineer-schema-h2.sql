@@ -6772,3 +6772,8 @@ ALTER TABLE t_attendance_sync_run ADD COLUMN IF NOT EXISTS rate_limit_pause_coun
 -- V316（#1711）: 制限待機の合計上限の起算点
 ALTER TABLE t_attendance_sync_run ADD COLUMN IF NOT EXISTS send_wait_started_at DATETIME;
 ALTER TABLE t_attendance_sync_run ADD COLUMN IF NOT EXISTS scope_snapshot TEXT;
+
+-- V317（#1757）: 代行申請の代行者列（このschemaにある表だけ）
+ALTER TABLE t_leave_request ADD COLUMN IF NOT EXISTS proxy_user_id BIGINT;
+ALTER TABLE t_attendance_month ADD COLUMN IF NOT EXISTS proxy_submitted_by BIGINT;
+ALTER TABLE t_employee_attendance ADD COLUMN IF NOT EXISTS proxy_input_by BIGINT;

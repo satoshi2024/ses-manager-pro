@@ -37,6 +37,14 @@ public class ApprovalTargetAdapterRegistry {
     @Transactional(rollbackFor = Exception.class)
     public ApprovalRequest request(String requestType, String targetType, Long targetId,
                                    Map<String, Object> command, Long applicantId) {
+        return request(requestType, targetType, targetId, command, applicantId, null);
+    }
+
+    /** 代行申請（#1757）: 申請者は対象者本人、代行者は履歴と自己承認禁止のために別に渡す。 */
+    @Transactional(rollbackFor = Exception.class)
+    public ApprovalRequest request(String requestType, String targetType, Long targetId,
+                                   Map<String, Object> command, Long applicantId,
+                                   Long proxyApplicantId) {
         ApprovalTargetAdapter adapter = adapters.stream()
                 .filter(a -> a.supportedRequestTypes().contains(requestType))
                 .findFirst()
@@ -46,7 +54,7 @@ public class ApprovalTargetAdapterRegistry {
         String idempotencyKey = key(requestType, targetType, targetId, command);
         return engine.request(new ApprovalRequestCommand(requestType, targetType, targetId,
                 snapshot.targetVersion(), applicantId, snapshot.organizationId(),
-                snapshot.amountSnapshot(), snapshot.payload(), snapshot.diff(), idempotencyKey));
+                snapshot.amountSnapshot(), snapshot.payload(), snapshot.diff(), idempotencyKey, proxyApplicantId));
     }
 
     private String key(String requestType, String targetType, Long targetId, Map<String, Object> command) {

@@ -14,6 +14,7 @@
     document.getElementById('attendanceDate').max = `${tokyo.year}-${tokyo.month}-${tokyo.day}`;
     month.addEventListener('change', load);
     document.getElementById('attendanceSubmit').addEventListener('click', submit);
+    document.getElementById('attendanceWithdraw').addEventListener('click', withdraw);
     form.addEventListener('submit', save);
     ['attendanceClockIn', 'attendanceClockOut'].forEach(id => {
         document.getElementById(id).addEventListener('input', updateNextDayHint);
@@ -56,6 +57,8 @@
         state.textContent = row ? `${t('attendance.status', '状態')}: ${statusLabel(row.status)} / ${t('attendance.totalMinutes', '実働(分)')}: ${row.workedMinutes || 0} / ${t('attendance.overtimeMinutes', '時間外(分)')}: ${row.overtimeMinutes || 0} / ${t('attendance.lateNightMinutes', '深夜(分)')}: ${row.lateNightMinutes || 0} / ${t('attendance.holidayMinutes', '休日(分)')}: ${row.holidayMinutes || 0}` : t('attendance.noRecord', 'まだ入力がありません');
         const locked = row && !['入力中', '差戻し'].includes(row.status);
         document.getElementById('attendanceSubmit').disabled = !row || locked;
+        // #1779: 承認前（提出済）だけ本人が取り下げて再編集できる。承認済・締め済では出さない。
+        document.getElementById('attendanceWithdraw').classList.toggle('d-none', !row || row.status !== '提出済');
         form.querySelectorAll('input,select,button').forEach(el => { el.disabled = !!locked; });
         document.getElementById('attendanceDayBody').innerHTML = (row?.days || []).map(day => `<tr><td>${esc(day.workDate)}</td><td>${esc(day.clockIn || '')}</td><td class="text-nowrap">${esc(SES.util.clockOutLabel(day.clockIn, day.clockOut))}</td><td>${esc(day.breakMinutes || 0)}</td><td>${esc(breakText(day))}</td><td class="text-end">${esc(day.workedMinutes ?? 0)}</td><td class="text-end">${esc(day.overtimeMinutes ?? 0)}</td><td class="text-end">${esc(day.lateNightMinutes ?? 0)}</td><td class="text-end">${esc(day.holidayMinutes ?? 0)}</td><td>${esc(workTypeLabel(day.workType))}</td><td>${locked ? '' : `<button type="button" class="btn btn-sm btn-outline-danger" data-action="delete" data-date="${esc(day.workDate)}">${esc(t('attendance.delete','削除'))}</button>`}</td></tr>`).join('');
     }
@@ -125,6 +128,28 @@
                 fetch(`/api/my/attendance/submit?month=${encodeURIComponent(month.value)}`, { method: 'POST', headers: SES.csrf.header() })
                     .then(read).then(handle).catch(showError);
             });
+    }
+
+    function withdraw() {
+        // #1779: 理由は任意。入力すれば承認者への通知に残る。
+        Swal.fire({
+            title: t('attendance.withdraw', '提出を取り下げる'),
+            text: t('attendance.withdrawConfirm', '提出を取り下げて入力中に戻します。修正後に再提出できます。'),
+            icon: 'question',
+            input: 'textarea',
+            inputLabel: t('attendance.withdrawReason', '取下げ理由（任意）'),
+            inputAttributes: { maxlength: '500' },
+            showCancelButton: true,
+            confirmButtonText: t('common.ok', 'OK'),
+            cancelButtonText: t('common.cancel', 'キャンセル')
+        }).then(result => {
+            if (!result.isConfirmed) return;
+            fetch('/api/my/attendance/withdraw', {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json', ...SES.csrf.header() },
+                body: JSON.stringify({ month: month.value, reason: result.value || null })
+            }).then(read).then(handle).catch(showError);
+        });
     }
 
     function confirmDialog(title, text, danger) {

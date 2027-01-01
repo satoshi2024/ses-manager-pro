@@ -207,7 +207,7 @@ public interface ApprovalRequestMapper extends BaseMapper<ApprovalRequest> {
               </when>
             </choose>
             <if test="view == 'mine'">
-              AND r.applicant_id = #{userId}
+              AND (r.applicant_id = #{userId} OR r.proxy_applicant_id = #{userId})
             </if>
             ORDER BY r.requested_at DESC, r.id DESC
             </script>
@@ -229,7 +229,7 @@ public interface ApprovalRequestMapper extends BaseMapper<ApprovalRequest> {
      */
     @Select("""
             <script>
-            SELECT r.id, r.applicant_id, r.request_type, r.organization_id, r.route_snapshot_json, r.current_step, r.status
+            SELECT r.id, r.applicant_id, r.proxy_applicant_id, r.request_type, r.organization_id, r.route_snapshot_json, r.current_step, r.status
             FROM t_approval_request r
             WHERE r.tenant_id = #{tenantId}
               AND r.deleted_flag = 0
@@ -286,7 +286,7 @@ public interface ApprovalRequestMapper extends BaseMapper<ApprovalRequest> {
               </when>
             </choose>
             <if test="view == 'mine'">
-              AND r.applicant_id = #{userId}
+              AND (r.applicant_id = #{userId} OR r.proxy_applicant_id = #{userId})
             </if>
             ORDER BY r.requested_at DESC, r.id DESC
             </script>

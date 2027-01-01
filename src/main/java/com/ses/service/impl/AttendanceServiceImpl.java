@@ -28,6 +28,7 @@ import com.ses.service.attendance.AttendanceScopeSnapshot;
 import com.ses.service.attendance.overtime.OvertimeComplianceService;
 import com.ses.service.AttendanceService;
 import com.ses.service.EngineerAccountLinkService;
+import com.ses.service.NotificationService;
 import com.ses.service.security.OrganizationScopeService;
 import lombok.RequiredArgsConstructor;
 import org.springframework.dao.DuplicateKeyException;
@@ -71,6 +72,7 @@ public class AttendanceServiceImpl implements AttendanceService {
     private final ApprovalEngineService approvalEngineService;
     private final WorkCalendarDayMapper workCalendarDayMapper;
     private final OvertimeComplianceService overtimeComplianceService;
+    private final NotificationService notificationService;
     private final java.time.Clock clock;
 
     /** 月次締めガード（#1143）。未配線の単体テストでは判定を省く（本番では配線される）。 */
@@ -148,6 +150,22 @@ public class AttendanceServiceImpl implements AttendanceService {
     @Override
     @Transactional(rollbackFor = Exception.class)
     public void saveMyDay(AttendanceDayRequest request) {
+        saveDay(currentEngineerId(), request, null);
+    }
+
+    @Override
+    @Transactional(rollbackFor = Exception.class)
+    public void saveDayOnBehalf(Long engineerId, AttendanceDayRequest request) {
+        Long proxyUserId = com.ses.service.proxy.ProxyApplicationGuard.requireProxyOperator();
+        if (request == null || request.getWorkDate() == null) {
+            throw BusinessException.of(400, "error.attendance.invalidDate");
+        }
+        com.ses.service.proxy.ProxyApplicationGuard.assertTargetInScope(
+                attendanceScopeResolver, engineerId, request.getWorkDate());
+        saveDay(engineerId, request, proxyUserId);
+    }
+
+    private void saveDay(Long engineerId, AttendanceDayRequest request, Long proxyUserId) {
         if (request == null || request.getWorkDate() == null) {
             throw BusinessException.of(400, "error.attendance.invalidDate");
         }
@@ -161,15 +179,17 @@ public class AttendanceServiceImpl implements AttendanceService {
         }
         YearMonth target = YearMonth.from(request.getWorkDate());
         assertMonthOpenForUpdate(target);
-        Long engineerId = currentEngineerId();
-        Long userId = SecurityUtils.currentUserId();
+        // 代行入力では対象者の所属を代行者の所属で代用しない（#1757）。
+        Long fallbackUserId = proxyUserId == null ? SecurityUtils.currentUserId()
+                : linkedUserId(engineerId);
         AttendanceScopeSnapshot scope = attendanceScopeResolver.requireSnapshot(
-                engineerId, userId, request.getWorkDate());
+                engineerId, fallbackUserId, request.getWorkDate());
         AttendanceMonth month = lockOrCreateMonth(engineerId, target, scope);
         assertEditable(month);
         List<AttendanceCalculator.BreakInterval> intervals = toBreakIntervals(request);
         assertBreakMinutesMatch(request.getBreakMinutes(), intervals);
         EmployeeAttendance values = toAttendance(request, engineerId, scope, intervals);
+        values.setProxyInputBy(proxyUserId);
         EmployeeAttendance existing = employeeAttendanceMapper.selectOne(
                 new LambdaQueryWrapper<EmployeeAttendance>()
                         .eq(EmployeeAttendance::getEngineerId, engineerId)
@@ -239,9 +259,21 @@ public class AttendanceServiceImpl implements AttendanceService {
     @Override
     @Transactional(rollbackFor = Exception.class)
     public void submitMyMonth(String month) {
+        submitMonth(currentEngineerId(), month, null);
+    }
+
+    @Override
+    @Transactional(rollbackFor = Exception.class)
+    public void submitMonthOnBehalf(Long engineerId, String month) {
+        Long proxyUserId = com.ses.service.proxy.ProxyApplicationGuard.requireProxyOperator();
+        com.ses.service.proxy.ProxyApplicationGuard.assertTargetInScope(
+                attendanceScopeResolver, engineerId, parseMonth(month).atEndOfMonth());
+        submitMonth(engineerId, month, proxyUserId);
+    }
+
+    private void submitMonth(Long engineerId, String month, Long proxyUserId) {
         YearMonth target = parseMonth(month);
         assertMonthOpenForUpdate(target);
-        Long engineerId = currentEngineerId();
         AttendanceMonth current = lockExistingMonth(engineerId, target);
         if (!INPUT.equals(current.getStatus()) && !RETURNED.equals(current.getStatus())) {
             throw BusinessException.of(400, "error.attendance.invalidTransition", current.getStatus(), SUBMITTED);
@@ -259,7 +291,55 @@ public class AttendanceServiceImpl implements AttendanceService {
         }
         casUpdate(current, SUBMITTED, update -> update
                 .set(AttendanceMonth::getSubmittedAt, LocalDateTime.now())
-                .set(AttendanceMonth::getSubmittedBy, SecurityUtils.currentUserId()));
+                .set(AttendanceMonth::getSubmittedBy, SecurityUtils.currentUserId())
+                .set(AttendanceMonth::getProxySubmittedBy, proxyUserId));
+    }
+
+    /**
+     * 本人による提出の取下げ（#1779）。提出は承認engineを経由しない直接遷移のため、
+     * 取下げも提出済→入力中の直接遷移とし、編集・再提出できる状態へ戻す。
+     * 承認済・締め済は fail-closed で拒否する（承認後の訂正は管理者の差戻し／再open経路）。
+     * 履歴は更新系API共通の監査ログ（ApiAuditFilter）に加え、理由を含む承認者向け
+     * 通知行として残す。繰り返し取下げは入力中からの不正遷移として拒否され、副作用はない。
+     */
+    @Override
+    @Transactional(rollbackFor = Exception.class)
+    public void withdrawMyMonth(String month, String reason) {
+        YearMonth target = parseMonth(month);
+        assertMonthOpenForUpdate(target);
+        String trimmedReason = reason == null ? null : reason.trim();
+        if (trimmedReason != null && trimmedReason.length() > 500) {
+            throw BusinessException.of(400, "error.attendance.withdrawReasonTooLong");
+        }
+        // 対象はログイン要員本人の月次だけ（他人の提出は指定する経路自体が無い）。
+        Long engineerId = currentEngineerId();
+        AttendanceMonth current = lockExistingMonth(engineerId, target);
+        if (!SUBMITTED.equals(current.getStatus())) {
+            throw BusinessException.of(400, "error.attendance.invalidTransition", current.getStatus(), INPUT);
+        }
+        casUpdate(current, INPUT, update -> update
+                .set(AttendanceMonth::getSubmittedAt, null)
+                .set(AttendanceMonth::getSubmittedBy, null));
+        notifyWithdrawn(current, engineerId, target, trimmedReason);
+    }
+
+    /** 取下げを承認者（対象組織の管理側）へ知らせる。提出自体は通知しない既存仕様のまま。 */
+    private void notifyWithdrawn(AttendanceMonth current, Long engineerId, YearMonth target, String reason) {
+        Engineer engineer = engineerMapper.selectById(engineerId);
+        String engineerName = engineer == null || engineer.getFullName() == null
+                ? "" : engineer.getFullName();
+        boolean hasReason = reason != null && !reason.isBlank();
+        String message = hasReason
+                ? com.ses.service.notification.NotificationMessageText.keyForm(
+                        "notification.msg.ATTENDANCE_WITHDRAWN.withReason", engineerName, target, reason)
+                : com.ses.service.notification.NotificationMessageText.keyForm(
+                        "notification.msg.ATTENDANCE_WITHDRAWN", engineerName, target);
+        notificationService.publishToOrganization(current.getOrganizationId(),
+                "ATTENDANCE_WITHDRAWN",
+                "勤怠提出が取り下げられました",
+                message,
+                "/work-record/attendance?month=" + target,
+                "attendance-withdrawn-" + current.getId() + "-" + (value(current.getVersion()) + 1));
     }
 
     @Override
@@ -284,8 +364,14 @@ public class AttendanceServiceImpl implements AttendanceService {
     @Transactional(rollbackFor = Exception.class)
     public void approve(Long engineerId, String month) {
         requireManagerRole();
-        transition(lockExistingMonth(allowedEngineerId(engineerId, month), month), SUBMITTED, APPROVED,
-                SecurityUtils.currentUserId());
+        AttendanceMonth current = lockExistingMonth(allowedEngineerId(engineerId, month), month);
+        // 自己承認禁止（#1757）: 提出した本人・代行者は承認できない。
+        if (SecurityUtils.currentUserId() != null
+                && (SecurityUtils.currentUserId().equals(current.getSubmittedBy())
+                || SecurityUtils.currentUserId().equals(current.getProxySubmittedBy()))) {
+            throw BusinessException.of(403, "error.approval.selfApproveForbidden");
+        }
+        transition(current, SUBMITTED, APPROVED, SecurityUtils.currentUserId());
     }
 
     @Override
@@ -411,6 +497,8 @@ public class AttendanceServiceImpl implements AttendanceService {
         dto.setLateNightMinutes(month.getLateNightMinutes());
         dto.setLeaveMinutes(month.getLeaveMinutes());
         dto.setStatus(month.getStatus());
+        dto.setSubmittedBy(month.getSubmittedBy());
+        dto.setProxySubmittedBy(month.getProxySubmittedBy());
         dto.setVersion(month.getVersion());
         dto.setDays(days.stream().map(this::toDayDto).toList());
         return dto;
@@ -730,6 +818,12 @@ public class AttendanceServiceImpl implements AttendanceService {
                 throw BusinessException.of(400, "error.attendance.breakUnknown");
             }
         }
+    }
+
+    private Long linkedUserId(Long engineerId) {
+        com.ses.entity.EngineerAccountLink link = engineerId == null ? null
+                : engineerAccountLinkService.findByEngineerId(engineerId);
+        return link == null ? null : link.getSysUserId();
     }
 
     private Long currentEngineerId() {

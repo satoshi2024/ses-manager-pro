@@ -19,6 +19,13 @@ public interface LeaveService {
     /** 本人申請。分計算・期間重複・残数・締め済み月を検証し、approval engineへ申請する。 */
     LeaveApplicationResult apply(LeaveApplyRequest request);
 
+    /**
+     * 代行申請（#1757）。管理者・HRが対象要員（request.engineerId）を指定して申請する。
+     * 申請者は対象者本人、代行者は操作者として履歴に残り、代行者は自己承認できない。
+     * HRは担当法人内の要員だけを対象にできる。
+     */
+    LeaveApplicationResult applyOnBehalf(LeaveApplyRequest request);
+
     /** 本人の申請一覧（自分のみ）。 */
     List<LeaveDto> mine();
 
