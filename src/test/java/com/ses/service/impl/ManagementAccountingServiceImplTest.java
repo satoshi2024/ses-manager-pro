@@ -227,6 +227,7 @@ class ManagementAccountingServiceImplTest {
         assertEquals(1, result.getRows().size());
         ManagementAccountingSummaryDto.Row row = result.getRows().get(0);
         assertEquals(0, new BigDecimal("200").compareTo(row.getRevenue()));
+        assertEquals(Boolean.TRUE, row.getBudgetRegistered(), "予算のある行（#1797）");
         assertEquals(0, new BigDecimal("150").compareTo(row.getBudgetRevenue()));
         assertEquals(0, new BigDecimal("50").compareTo(row.getRevenueVariance()));
         assertEquals(0, new BigDecimal("80").compareTo(row.getGrossProfit()));

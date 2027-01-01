@@ -771,7 +771,8 @@
                         <div class="row g-3">
                             <div class="col-md-6">
                                 <label class="form-label text-muted small" for="dm-wage-engineer-id"><th:block th:text="#{dispatchMargin.wage.col.engineerId}">要員ID</th:block> <span class="text-danger">*</span></label>
-                                <input type="number" class="form-control border-theme" id="dm-wage-engineer-id" min="1" step="1" required>
+                                <input type="number" class="form-control border-theme" id="dm-wage-engineer-id" min="1" step="1" required list="dm-wage-engineer-options" autocomplete="off">
+                                <datalist id="dm-wage-engineer-options"></datalist>
                                 <div class="form-text" id="dm-wage-engineer-name"></div>
                             </div>
                             <div class="col-md-6">

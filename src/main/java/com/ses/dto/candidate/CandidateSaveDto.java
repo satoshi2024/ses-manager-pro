@@ -22,6 +22,8 @@ public class CandidateSaveDto {
     @Size(max = 200, message = "error.candidate.validation.contactEmailTooLong")
     private String contactEmail;
     @Size(max = 20, message = "error.candidate.validation.contactPhoneTooLong")
+    @jakarta.validation.constraints.Pattern(regexp = com.ses.dto.crm.LeadSaveRequest.PHONE_PATTERN,
+            message = "error.common.phoneInvalid")
     private String contactPhone;
     @Size(max = 1000, message = "error.candidate.validation.skillSummaryTooLong")
     private String skillSummary;

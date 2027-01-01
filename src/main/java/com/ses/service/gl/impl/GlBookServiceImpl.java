@@ -209,6 +209,7 @@ public class GlBookServiceImpl implements GlBookService {
                 || !Objects.equals(entityId, account.getLegalEntityId())) {
             throw BusinessException.of(404, "error.gl.account.notFound");
         }
+        requireDateOrder(dateFrom, dateTo);
         LocalDate from = dateFrom != null ? dateFrom : LocalDate.now(clock).withDayOfMonth(1);
         LocalDate to = dateTo != null ? dateTo : LocalDate.now(clock);
 
@@ -296,6 +297,7 @@ public class GlBookServiceImpl implements GlBookService {
                                           String partnerName) {
         String tenantId = scopeService.requireTenantId();
         Long entityId = scopeService.requireLegalEntityAccess(legalEntityId);
+        requireDateOrder(dateFrom, dateTo);
         LocalDate from = dateFrom != null ? dateFrom : LocalDate.now(clock).withDayOfMonth(1);
         LocalDate to = dateTo != null ? dateTo : LocalDate.now(clock);
         String subKind = (kind == null || kind.isBlank()) ? "AR" : kind.trim().toUpperCase();
@@ -444,6 +446,7 @@ public class GlBookServiceImpl implements GlBookService {
     private TrialBalanceResponse buildTrialBalanceInternal(String tenantId, Long entityId,
                                                            LocalDate dateFrom, LocalDate dateTo,
                                                            boolean includeClosingAdj, boolean includeCarryForward) {
+        requireDateOrder(dateFrom, dateTo);
         LocalDate from = dateFrom != null ? dateFrom : LocalDate.now(clock).withDayOfMonth(1);
         LocalDate to = dateTo != null ? dateTo : LocalDate.now(clock);
 
@@ -1016,6 +1019,13 @@ public class GlBookServiceImpl implements GlBookService {
                 .filter(e -> Objects.equals(e.legalEntityId(), entityId))
                 .map(GlScopeService.LegalEntityOption::name)
                 .findFirst().orElse("法人 #" + entityId);
+    }
+
+    /** 開始日が終了日より後の期間は、条件を無視したように見える結果を返さず断る（#1808）。 */
+    private static void requireDateOrder(LocalDate from, LocalDate to) {
+        if (from != null && to != null && from.isAfter(to)) {
+            throw BusinessException.of(400, "error.gl.validation.dateOrder");
+        }
     }
 
     private static JournalFilter copyFilter(JournalFilter src, LocalDate from, LocalDate to) {

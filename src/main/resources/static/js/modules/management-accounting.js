@@ -21,6 +21,13 @@
         return '¥0';
     }
 
+    /** 予算の無い行を¥0と出すと、保存した予算が反映されていないように見える（#1797）。 */
+    function budgetCell(row) {
+        return row.budgetRegistered === false
+            ? '<span class="text-muted">' + escapeHtml(t('managementAccounting.budget.notRegistered', '未登録')) + '</span>'
+            : yenOrDash(row.budgetRevenue);
+    }
+
     function varianceClass(amount) {
         if (amount < 0) { return 'text-danger'; }
         if (amount > 0) { return 'text-success'; }
@@ -99,7 +106,7 @@
                 return '<tr><td class="name-cell">' + escapeHtml(row.organizationName) + '</td><td>' + nameOrId(row.costCenterName, row.costCenterId)
                     + '</td><td class="text-end">' + yen(row.revenue) + '</td><td class="text-end">' + yen(row.cost)
                     + '</td><td class="text-end">' + yen(row.grossProfit) + '</td><td class="text-end">' + yenOrDash(row.waitCost)
-                    + '</td><td class="text-end">' + yenOrDash(row.budgetRevenue) + '</td><td class="text-end">' + variance(row.revenueVariance)
+                    + '</td><td class="text-end">' + budgetCell(row) + '</td><td class="text-end">' + (row.budgetRegistered === false ? '—' : variance(row.revenueVariance))
                     + '</td></tr>';
             }).join('') || '<tr><td colspan="8" class="text-center text-muted py-3">' + escapeHtml(t('common.noData', 'データがありません')) + '</td></tr>');
 
@@ -238,10 +245,21 @@
             bootstrap.Modal.getOrCreateInstance(document.getElementById('budgetModal')).hide();
             // 登録した月をそのまま一覧へ出し、画面を開き直さなくても予算と予算差が見えるようにする。
             $('#accountingMonth').val(month);
+            showSavedBudget(body);
             loadManagementAccounting();
         }).fail(function (xhr) {
             showError(xhr.responseJSON && xhr.responseJSON.message);
         }).always(function () { $('#btnBudgetSave').prop('disabled', false); });
+    }
+
+    /**
+     * 一覧の絞り込みで保存した予算が隠れないようにする（#1797）。別の組織・原価部門の絞り込みは保存した方へ合わせ、
+     * 予算を出せない絞り込み（顧客・案件・営業）と、別法人かもしれない法人の絞り込みは外す。
+     */
+    function showSavedBudget(saved) {
+        if ($('#accountingOrganizationId').val()) { $('#accountingOrganizationId').val(String(saved.organizationId)); }
+        if ($('#accountingCostCenterId').val()) { $('#accountingCostCenterId').val(saved.costCenterId ? String(saved.costCenterId) : ''); }
+        $('#accountingCustomerId, #accountingProjectId, #accountingSalesUserId, #accountingLegalEntityId').val('');
     }
 
     function downloadBudgetTemplate() {

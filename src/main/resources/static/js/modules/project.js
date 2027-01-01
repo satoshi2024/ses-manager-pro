@@ -187,7 +187,7 @@ function renderProjects(records) {
             <tr>
                 <td class="ps-4 py-3 name-cell">
                     <a href="/project/detail?id=${proj.id}" class="fw-bold text-light text-decoration-none hover-text-white">${SES.escapeHtml(proj.projectName)}</a>
-                    <div class="text-muted small"><i class="bi bi-code-slash me-1"></i>${SES.escapeHtml(proj.description || '')}</div>
+                    <div class="text-muted small ses-clamp-2" title="${SES.escapeHtml(String(proj.description || '').slice(0, 300))}"><i class="bi bi-code-slash me-1"></i>${SES.escapeHtml(proj.description || '')}</div>
                 </td>
                 <td class="name-cell">${SES.escapeHtml(proj.customerName || '')}</td>
                 <td class="font-monospace text-end tabular-nums text-nowrap">${priceStr}</td>
@@ -286,6 +286,7 @@ function editProject(id) {
             $('#proj-startDate').val(proj.startDate || '');
             $('#proj-endDate').val(proj.endDate || '');
             $('#proj-workLocation').val(proj.workLocation || '');
+            $('#proj-commercialFlow').val(proj.commercialFlow || '');
             $('#proj-priority').val(proj.priority || '');
             $('#proj-description').val(proj.description || '');
             $('#proj-remarks').val(proj.remarks || '');
@@ -359,6 +360,7 @@ function saveProject() {
         startDate: startDateVal || null,
         endDate: endDateVal || null,
         workLocation: $('#proj-workLocation').val().trim() || null,
+        commercialFlow: $('#proj-commercialFlow').val().trim() || null,
         priority: $('#proj-priority').val() || null,
         description: $('#proj-description').val().trim() || null,
         remarks: $('#proj-remarks').val().trim() || null
@@ -528,6 +530,15 @@ function findMatchingEngineers(projectId) {
     const modal = new bootstrap.Modal(document.getElementById('matchingResultModal'));
     modal.show();
     
+    // 外部のAIへ送ることがあるため、開いただけでは実行しない（#1801）
+    const body = $('#matchingResultModalBody');
+    body.html('<div class="text-center py-4"><p class="text-muted">' + SES.escapeHtml(SES.i18n.t('project.matching.notice'))
+        + '</p><button type="button" class="btn btn-primary" id="btn-run-project-matching"><i class="bi bi-robot me-1"></i>'
+        + SES.escapeHtml(SES.i18n.t('project.matching.run')) + '</button></div>');
+    $('#btn-run-project-matching').on('click', () => runProjectMatching(projectId));
+}
+
+function runProjectMatching(projectId) {
     const body = $('#matchingResultModalBody');
     body.html('<div class="text-center text-muted py-5"><div class="spinner-border text-primary" role="status"></div><div class="mt-2">' + SES.i18n.t('project.matching.loading') + '</div></div>');
 

@@ -74,6 +74,10 @@ function loadAuditLogs(page = 1) {
         },
         error: function(err) {
             console.error(err);
+            // 前の結果を残すと条件を無視したように見えるため、理由を表に出す（#1809）
+            const reason = (err && err.responseJSON && err.responseJSON.message) || SES.i18n.t('common.msg.fetchFail');
+            $('#audit-log-table-body').html('<tr><td colspan="7" class="text-center text-danger py-4">'
+                + SES.escapeHtml(reason) + '</td></tr>');
             if (!err || !err.status) {
                 Toast.error(SES.i18n.t('common.msg.networkError'));
             }

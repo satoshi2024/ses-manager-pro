@@ -717,7 +717,7 @@ class ContractServiceImplTest {
         BusinessException ex = assertThrows(BusinessException.class,
                 () -> contractService.saveWithBusinessRules(contract));
 
-        assertEquals("error.scope.notFound", ex.getMessage());
+        assertEquals("error.contract.projectCustomerMismatch", ex.getMessage());
         verify(contractMapper, never()).insert(any(Contract.class));
     }
 

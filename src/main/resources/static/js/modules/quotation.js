@@ -353,7 +353,7 @@ function openQuotationModal(q) {
         form.proposalId.value = q && q.proposalId ? q.proposalId : '';
         if (q) {
             form.title.value = q.title || '';
-            form.unitPrice.value = q.unitPrice || '';
+            form.unitPrice.value = q.unitPrice ?? '';
             form.settlementHoursMin.value = q.settlementHoursMin || '';
             form.settlementHoursMax.value = q.settlementHoursMax || '';
             form.validUntil.value = q.validUntil || '';

@@ -103,6 +103,7 @@ function resetEngineerBpCompany() {
     engineerBpAffiliation = null;
     $('#eng-bpCompanyId').val('').prop('disabled', false);
     $('#eng-bpCompany-hint').addClass('d-none');
+    $('#eng-bpCompany-current').text('').addClass('d-none');
 }
 
 function toggleEngineerBpCompany() {
@@ -130,6 +131,9 @@ function applyEngineerBpAffiliation() {
         select.append($('<option>').val(current.bpCompanyId).text(current.bpCompanyName || '#' + current.bpCompanyId));
     }
     select.val(String(current.bpCompanyId)).prop('disabled', true);
+    // 候補の読み込みが遅い・失敗した時も、保存済みの会社名が分かるようにする（#1805）
+    $('#eng-bpCompany-current').text(SES.i18n.t('engineer.bpAffiliation.currentLabel',
+        [current.bpCompanyName || '#' + current.bpCompanyId])).removeClass('d-none');
     $('#eng-bpCompany-hint').removeClass('d-none');
 }
 

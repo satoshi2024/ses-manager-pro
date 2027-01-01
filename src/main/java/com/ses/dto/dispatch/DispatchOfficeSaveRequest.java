@@ -28,6 +28,8 @@ public class DispatchOfficeSaveRequest {
     private String address;
 
     @Size(max = 50, message = "dispatchMgmt.validation.phoneTooLong")
+    @jakarta.validation.constraints.Pattern(regexp = com.ses.dto.crm.LeadSaveRequest.PHONE_PATTERN,
+            message = "error.common.phoneInvalid")
     private String phone;
 
     /** 派遣事業の許可番号（任意。値が無い項目を推測で埋めない）。 */

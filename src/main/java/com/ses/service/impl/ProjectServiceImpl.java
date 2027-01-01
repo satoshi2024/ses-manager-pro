@@ -185,6 +185,10 @@ public class ProjectServiceImpl extends ServiceImpl<ProjectMapper, Project> impl
             wrapper.set(Project::getEndDate, null);
             clear = true;
         }
+        if (present.contains("commercialFlow") && dto.getCommercialFlow() == null) {
+            wrapper.set(Project::getCommercialFlow, null);
+            clear = true;
+        }
         if (present.contains("workLocation") && dto.getWorkLocation() == null) {
             wrapper.set(Project::getWorkLocation, null);
             clear = true;

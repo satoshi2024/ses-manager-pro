@@ -111,6 +111,29 @@ class LeadServiceIntegrationTest {
         assertEquals(1, opportunityMapper.selectCount(new LambdaQueryWrapper<Opportunity>().eq(Opportunity::getId, first.getOpportunityId())));
     }
 
+    /** 転換先の片方だけが残った転換済リードの再転換で、既にある顧客・商機を二重に作らない（#1793）。 */
+    @Test
+    void conversionReusesTheExistingSideAndCreatesOnlyTheMissingOne() {
+        Lead lead = leadService.create(request("再転換社", "sales@reconvert.example"));
+        LeadConversionDto first = leadService.convert(lead.getId(), lead.getVersion());
+
+        leadMapper.update(null, new com.baomidou.mybatisplus.core.conditions.update.UpdateWrapper<Lead>()
+                .eq("id", lead.getId()).set("converted_opportunity_id", null));
+        LeadConversionDto second = leadService.convert(lead.getId(), leadService.getVisible(lead.getId()).getVersion());
+        assertEquals(first.getCustomerId(), second.getCustomerId(), "顧客は既にあるものを使う");
+        org.junit.jupiter.api.Assertions.assertNotEquals(first.getOpportunityId(), second.getOpportunityId());
+        assertEquals(1, contactMapper.selectCount(new LambdaQueryWrapper<CustomerContact>()
+                .eq(CustomerContact::getCustomerId, first.getCustomerId())), "担当者を二重に作らない");
+
+        leadMapper.update(null, new com.baomidou.mybatisplus.core.conditions.update.UpdateWrapper<Lead>()
+                .eq("id", lead.getId()).set("converted_customer_id", null));
+        LeadConversionDto third = leadService.convert(lead.getId(), leadService.getVisible(lead.getId()).getVersion());
+        assertEquals(second.getCustomerId(), third.getCustomerId(), "商機の顧客を使う");
+        assertEquals(second.getOpportunityId(), third.getOpportunityId());
+        assertEquals(1, customerMapper.selectCount(new LambdaQueryWrapper<Customer>()
+                .eq(Customer::getCompanyName, "再転換社")));
+    }
+
     @Test
     void duplicateCandidatesDistinguishEmailSymbolsButIgnoreCaseAndSurroundingSpaces() {
         Lead hyphen = leadService.create(request("QA11-リード会社", "qa11-lead@example.com"));

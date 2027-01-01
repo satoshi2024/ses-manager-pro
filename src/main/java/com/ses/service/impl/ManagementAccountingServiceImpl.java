@@ -258,6 +258,7 @@ public class ManagementAccountingServiceImpl implements ManagementAccountingServ
             budgetMapper.selectList(budgetQuery).forEach(budget -> {
                 MutableRow row = rows.computeIfAbsent(
                         new OrganizationKey(budget.getOrganizationId(), budget.getCostCenterId()), MutableRow::new);
+                row.budgetRegistered = true;
                 row.budgetRevenue = row.budgetRevenue.add(budget.getRevenue());
                 row.budgetGrossProfit = row.budgetGrossProfit.add(budget.getGrossProfit());
                 row.utilizationCount += budget.getUtilizationCount();
@@ -610,6 +611,7 @@ public class ManagementAccountingServiceImpl implements ManagementAccountingServ
         private BigDecimal revenue = BigDecimal.ZERO, cost = BigDecimal.ZERO, budgetRevenue = BigDecimal.ZERO, budgetGrossProfit = BigDecimal.ZERO;
         private BigDecimal waitCost = BigDecimal.ZERO;
         private int utilizationCount, hireCount;
+        private boolean budgetRegistered;
         private MutableRow(OrganizationKey key) { this.key = key; }
         private ManagementAccountingSummaryDto.Row toDto(String name, String costCenterName,
                                                          boolean budgetComparable) {
@@ -618,6 +620,7 @@ public class ManagementAccountingServiceImpl implements ManagementAccountingServ
                     .organizationId(key.organizationId()).organizationName(name == null ? "未配賦" : name)
                     .costCenterId(key.costCenterId()).costCenterName(costCenterName)
                     .revenue(revenue).cost(cost).grossProfit(profit)
+                    .budgetRegistered(budgetComparable ? budgetRegistered : null)
                     .budgetRevenue(budgetComparable ? budgetRevenue : null)
                     .budgetGrossProfit(budgetComparable ? budgetGrossProfit : null)
                     .revenueVariance(budgetComparable ? revenue.subtract(budgetRevenue) : null)

@@ -448,6 +448,8 @@
             status: organizationStatus,
             version: Number($('#organizationVersion').val() || 0)
         };
+        if (!requireFields({'#organizationCode': 'organization.code', '#organizationName': 'organization.name',
+            '#organizationValidFrom': 'organization.validFrom'})) { return; }
         send(id ? '/api/organizations/' + id : '/api/organizations', id ? 'PUT' : 'POST', payload, 'organizationModal',
             'organization.saveFailed', '組織の保存に失敗しました', loadOrganizations);
     }
@@ -692,6 +694,8 @@
             status: costCenterStatus,
             version: Number($('#costCenterVersion').val() || 0)
         };
+        if (!requireFields({'#costCenterCode': 'organization.code', '#costCenterName': 'organization.name',
+            '#costCenterValidFrom': 'organization.validFrom'})) { return; }
         send(id ? '/api/organizations/cost-centers/' + id : '/api/organizations/cost-centers', id ? 'PUT' : 'POST',
             payload, 'costCenterModal', 'organization.costCenter.loadFailed', '原価部門一覧の取得に失敗しました', loadCostCenters);
     }
@@ -705,6 +709,14 @@
     }
 
     // ---------- 共通 ----------
+
+    /** 必須の入力漏れは、認証アプリの確認を求める前に知らせる（#1810）。 */
+    function requireFields(fields) {
+        var missing = Object.keys(fields).find(function (selector) { return !String($(selector).val() || '').trim(); });
+        if (!missing) { return true; }
+        showError(SES.i18n.t('validation.required', message(fields[missing], '')));
+        return false;
+    }
 
     function send(url, method, payload, modalId, failKey, failFallback, onSuccess) {
         $.ajax({url: url, method: method, contentType: 'application/json', data: JSON.stringify(payload)})

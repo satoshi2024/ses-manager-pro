@@ -178,7 +178,8 @@
                         </div>
                         <div class="mb-3">
                             <label class="form-label text-muted small" th:text="#{customer.contactPerson}" for="cust-contactPerson">担当者名</label>
-                            <input type="text" id="cust-contactPerson" class="form-control form-control-dark bg-secondary text-white border-dark" maxlength="50">
+                            <input type="text" id="cust-contactPerson" class="form-control form-control-dark bg-secondary text-white border-dark" maxlength="50" aria-describedby="cust-contactPersonHint">
+                            <div class="form-text text-muted" id="cust-contactPersonHint" th:text="#{customer.contactPersonHint}">任意。電話番号を入れるときは必須です</div>
                         </div>
                         <div class="mb-3">
                             <label class="form-label text-muted small" th:text="#{customer.contactPhone}" for="cust-contactPhone">電話番号</label>

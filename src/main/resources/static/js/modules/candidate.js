@@ -135,7 +135,7 @@ function renderCandidates(records) {
                 <td><span class="status-badge ${stageBadgeClass(c.currentStage)}">${SES.escapeHtml(stageLabel(c.currentStage))}</span></td>
                 <td class="text-truncate" style="max-width: 220px;">${SES.escapeHtml(c.contactEmail || '-')}</td>
                 <td class="text-truncate" style="max-width: 260px;">${SES.escapeHtml(c.skillSummary || '-')}</td>
-                <td class="text-end tabular-nums text-nowrap">${c.desiredRate ? Number(c.desiredRate).toLocaleString() : '-'}</td>
+                <td class="text-end tabular-nums text-nowrap">${c.desiredRate != null ? Number(c.desiredRate).toLocaleString() : '-'}</td>
                 <td>${SES.escapeHtml(c.source || '-')}</td>
                 <td>${nextActionHtml}</td>
                 <td class="text-end pe-4">
@@ -206,7 +206,7 @@ function editCandidate(id) {
                 $('#cand-contactEmail').val(c.contactEmail || '');
                 $('#cand-contactPhone').val(c.contactPhone || '');
                 $('#cand-skillSummary').val(c.skillSummary || '');
-                $('#cand-desiredRate').val(c.desiredRate || '');
+                $('#cand-desiredRate').val(c.desiredRate ?? '');
                 $('#cand-source').val(c.source || '');
                 $('#cand-nextActionDate').val(c.nextActionDate || '');
                 $('#cand-remarks').val(c.remarks || '');
@@ -413,7 +413,7 @@ function renderCandidateDetail(c) {
     $('#info-currentStage').text(stageLabel(c.currentStage));
     $('#info-contactEmail').text(c.contactEmail || '-');
     $('#info-contactPhone').text(c.contactPhone || '-');
-    $('#info-desiredRate').text(c.desiredRate ? Number(c.desiredRate).toLocaleString() : '-');
+    $('#info-desiredRate').text(c.desiredRate != null ? Number(c.desiredRate).toLocaleString() : '-');
     $('#info-source').text(c.source || '-');
     $('#info-nextActionDate').text(c.nextActionDate || '-');
     $('#link-register-interview').attr('href', '/interview/list?subjectType=CANDIDATE&subjectId=' + candidateId);

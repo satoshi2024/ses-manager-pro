@@ -22,7 +22,7 @@ class Issue520CustomerSaveErrorUiContractTest {
                 .getContentAsString(StandardCharsets.UTF_8);
         String detail = new ClassPathResource("static/js/modules/customer-detail.js")
                 .getContentAsString(StandardCharsets.UTF_8);
-        for (String fn : new String[]{section(customer, "saveCustomer"), section(detail, "saveActivity")}) {
+        for (String fn : new String[]{section(customer, "sendCustomer"), section(detail, "saveActivity")}) {
             assertThat(fn).contains("Toast.error((err.responseJSON && err.responseJSON.message) || SES.i18n.t('error.networkError'))")
                     .doesNotContain("Toast.error(SES.i18n.t('error.networkError'))");
         }

@@ -144,8 +144,8 @@ public class AutocompleteApiController {
     public ApiResult<List<com.ses.dto.common.OptionDto>> getCustomerOptions() {
         java.util.Set<Long> ids = effectiveCustomerIds();
         String tenantId = AccountingTenantContextHolder.requireTenantContext();
-        return ApiResult.success(tenantOwnershipResolver.selectCustomers(tenantId, ids, null).stream()
-                .map(c -> new com.ses.dto.common.OptionDto(c.getId(), c.getCompanyName()))
+        return ApiResult.success(com.ses.common.util.CustomerOptionLabels.toOptions(
+                        tenantOwnershipResolver.selectCustomers(tenantId, ids, null)).stream()
                 .sorted(java.util.Comparator.comparing(com.ses.dto.common.OptionDto::getId))
                 .collect(Collectors.toList()));
     }

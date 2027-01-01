@@ -2316,6 +2316,9 @@ const SES = {
                 const top = Math.min.apply(null, covered.map(function(r) { return r.top; }));
                 lift = window.innerHeight - top;
             }
+            // 狭い画面のモーダルでは、ボタンを避けて持ち上げると入力欄に重なる。見出しの位置（上端）へ出す（#1789）
+            container.classList.toggle('ses-toast-top',
+                window.innerWidth <= 576 && !!document.querySelector('.modal.show'));
             container.style.setProperty('--ses-toast-lift', lift + 'px');
         },
 
@@ -2608,6 +2611,11 @@ if (typeof window !== 'undefined' && window.Swal && typeof window.Swal.fire === 
                 && typeof document !== 'undefined' && document.querySelectorAll) {
             const openModals = document.querySelectorAll('.modal.show');
             if (openModals.length) options.target = openModals[openModals.length - 1];
+        }
+        // 削除など赤い確定ボタンの確認では、Enterの押し間違いで実行しないよう「キャンセル」を初期選択にする（#1809）
+        if (options.showCancelButton && options.focusCancel === undefined
+                && /^#dc3545$/i.test(options.confirmButtonColor || '')) {
+            options.focusCancel = true;
         }
         return originalSwalFire.call(window.Swal, options);
     };
@@ -3020,6 +3028,180 @@ SES.menu = {
 
 // GET /api/** の失敗で読み込み表示が残らないよう観測する（#1232）
 SES.listLoadError.installFetchWatcher();
+
+// ================== 二重送信の防止（#1800） ==================
+// 「登録する」を素早く2回押すと同じ内容が2件できていた。画面ごとにボタンを止める方式では
+// 付け忘れた画面で再発するため、共通部品で全画面を守る。
+//  1) 1回目のクリックで更新の要求が出た後は、同じボタンのダブルクリックの2回目を止める。
+//  2) 全く同じ更新の要求が通信中なら、2回目は送らず、1回目の結果を両方へ返す（Enterの連打など）。
+// 1回目が終わった後に改めて押した操作は止めない（同じ内容をもう1件作る操作はできる）。
+SES.doubleSubmit = {
+    _click: null,
+    _inflight: {},
+
+    isWrite: function(method) {
+        return !/^(GET|HEAD|OPTIONS|TRACE)$/.test(String(method || 'GET').toUpperCase());
+    },
+
+    /** 比べられる本文（文字列か空）だけを対象にする。ファイルを含む送信は 1) で守る。 */
+    key: function(method, url, body) {
+        if (!this.isWrite(method)) return null;
+        if (body !== undefined && body !== null && typeof body !== 'string') return null;
+        return String(method).toUpperCase() + ' ' + url + '\n' + (body || '');
+    },
+
+    markWrite: function() {
+        if (this._click) this._click.wrote = true;
+    },
+
+    onClick: function(event) {
+        const target = event.target;
+        const button = target && target.closest
+            ? target.closest('button, input[type="submit"], input[type="button"], a.btn') : null;
+        const previous = this._click;
+        if (button && event.detail > 1 && previous && previous.button === button && previous.wrote) {
+            event.preventDefault();
+            event.stopImmediatePropagation();
+            return;
+        }
+        this._click = button ? { button: button, wrote: false } : null;
+    },
+
+    /** fetch を1回だけ実行し、通信中の同じ要求には応答の写しを返す。 */
+    shareFetch: function(method, url, body, run) {
+        if (this.isWrite(method)) this.markWrite();
+        const key = this.key(method, url, body);
+        if (!key) return run();
+        const self = this;
+        let pending = this._inflight[key];
+        if (!pending) {
+            pending = Promise.resolve(run());
+            this._inflight[key] = pending;
+            const clear = function() { if (self._inflight[key] === pending) delete self._inflight[key]; };
+            pending.then(clear, clear);
+        }
+        return pending.then(function(response) {
+            return response && typeof response.clone === 'function' ? response.clone() : response;
+        });
+    },
+
+    /** jQuery の要求。通信中の同じ要求があれば、その応答を待って同じ結果を渡す transport を返す。 */
+    ajaxTransport: function(options, originalOptions, jqXHR) {
+        const method = options.type || options.method || 'GET';
+        if (this.isWrite(method)) this.markWrite();
+        const key = options.async === false || (options.xhrFields && options.xhrFields.responseType)
+            ? null : this.key(method, options.url, options.data);
+        if (!key) return undefined;
+        const ajaxKey = 'ajax ' + key;
+        const existing = this._inflight[ajaxKey];
+        if (existing) {
+            let aborted = false;
+            return {
+                send: function(headers, complete) {
+                    existing.push(function(first) {
+                        if (!aborted) {
+                            complete(first.status, first.statusText,
+                                { text: first.responseText }, first.getAllResponseHeaders());
+                        }
+                    });
+                },
+                abort: function() { aborted = true; }
+            };
+        }
+        const self = this;
+        const waiters = [];
+        this._inflight[ajaxKey] = waiters;
+        jqXHR.always(function() {
+            delete self._inflight[ajaxKey];
+            waiters.forEach(function(deliver) { deliver(jqXHR); });
+        });
+        return undefined;
+    },
+
+    init: function() {
+        const self = this;
+        document.addEventListener('click', function(event) { self.onClick(event); }, true);
+        if (window.jQuery && typeof window.jQuery.ajaxTransport === 'function') {
+            window.jQuery.ajaxTransport('+*', function(options, originalOptions, jqXHR) {
+                return self.ajaxTransport(options, originalOptions, jqXHR);
+            });
+        }
+        if (typeof window.fetch === 'function') {
+            const originalFetch = window.fetch;
+            window.fetch = function(input, init) {
+                const context = this;
+                const args = arguments;
+                // Request オブジェクトは本文を比べられないので、そのまま送る。
+                if (typeof input !== 'string') return originalFetch.apply(context, args);
+                return self.shareFetch((init && init.method) || 'GET', input, init && init.body,
+                    function() { return originalFetch.apply(context, args); });
+            };
+        }
+    }
+};
+SES.doubleSubmit.init();
+
+// ================== 文字数の上限の案内（#1804） ==================
+// maxlength を超えた分はブラウザーが黙って捨てるため、全文が保存されたと誤解される。
+// 超えた分が入らなかったとき、または長い欄（50文字以上）が上限に達したときに、欄の下へ理由を出す。
+SES.maxLengthNote = {
+    LONG_FIELD: 50,
+
+    _eligible: function(el) {
+        return el && (el.tagName === 'TEXTAREA'
+                || (el.tagName === 'INPUT' && /^(text|search|email|url|tel)$/.test(el.type)))
+            && el.maxLength > 0 && !el.readOnly;
+    },
+
+    beforeInput: function(event) {
+        const el = event.target;
+        if (!this._eligible(el)) return;
+        const transfer = event.dataTransfer && event.dataTransfer.getData
+            ? event.dataTransfer.getData('text/plain') : '';
+        const inserted = event.data || transfer || '';
+        const selected = Math.max(0, (el.selectionEnd || 0) - (el.selectionStart || 0));
+        el._sesOverflow = inserted.length > 0 && el.value.length - selected + inserted.length > el.maxLength;
+        // 既に上限の欄では input が起きないので、ここで出す
+        if (el._sesOverflow) this.show(el);
+    },
+
+    input: function(event) {
+        const el = event.target;
+        if (!this._eligible(el)) return;
+        const full = el.value.length >= el.maxLength;
+        if (full && (el._sesOverflow || el.maxLength >= this.LONG_FIELD)) this.show(el);
+        else if (!full) this.hide(el);
+        el._sesOverflow = false;
+    },
+
+    show: function(el) {
+        if (el._sesMaxNote && el._sesMaxNote.isConnected) return;
+        const note = document.createElement('div');
+        note.className = 'form-text text-warning ses-maxlength-note';
+        note.setAttribute('role', 'status');
+        note.textContent = SES.i18n.t('common.maxLength.reached', [el.maxLength]);
+        const group = el.closest('.input-group');
+        (group || el).insertAdjacentElement('afterend', note);
+        el._sesMaxNote = note;
+    },
+
+    hide: function(el) {
+        if (el._sesMaxNote) { el._sesMaxNote.remove(); el._sesMaxNote = null; }
+    },
+
+    init: function() {
+        const self = this;
+        document.addEventListener('beforeinput', function(event) { self.beforeInput(event); }, true);
+        document.addEventListener('input', function(event) { self.input(event); }, true);
+        document.addEventListener('reset', function(event) {
+            event.target.querySelectorAll('input, textarea').forEach(function(el) { self.hide(el); });
+        }, true);
+        document.addEventListener('hidden.bs.modal', function(event) {
+            event.target.querySelectorAll('input, textarea').forEach(function(el) { self.hide(el); });
+        });
+    }
+};
+SES.maxLengthNote.init();
 
 // ================== jQuery グローバルAjaxハンドラー ==================
 // セッション切れ・未認証時に自動でログインページへリダイレクトする

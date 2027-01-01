@@ -219,16 +219,27 @@ public class LeadServiceImpl implements LeadService {
         if (STATUS_DISCARDED.equals(lead.getStatus())) throw BusinessException.of(400, "error.crm.leadDiscarded");
         assertVersion(lead, expectedVersion);
 
-        Customer customer = new Customer();
-        String tenantId = com.ses.service.accounting.AccountingTenantContextHolder.getExplicitTenantId();
-        if (tenantId != null) {
-            customer.setTenantId(tenantId);
+        // 転換先の片方だけが記録された転換済リードでは、既にある方を使い、足りない方だけを作る（#1793）。
+        Opportunity existingOpportunity = lead.getConvertedOpportunityId() == null ? null
+                : opportunityMapper.selectById(lead.getConvertedOpportunityId());
+        Long existingCustomerId = lead.getConvertedCustomerId() != null ? lead.getConvertedCustomerId()
+                : existingOpportunity == null ? null : existingOpportunity.getCustomerId();
+        Customer existingCustomer = existingCustomerId == null ? null : customerMapper.selectById(existingCustomerId);
+        boolean newCustomer = existingCustomer == null;
+        Customer customer = newCustomer ? new Customer() : existingCustomer;
+        if (newCustomer) {
+            String tenantId = com.ses.service.accounting.AccountingTenantContextHolder.getExplicitTenantId();
+            if (tenantId != null) {
+                customer.setTenantId(tenantId);
+            }
+            customer.setCompanyName(lead.getCompanyName());
+            requireService(customerService, "CUSTOMER_WRITE_BOUNDARY_UNAVAILABLE").save(customer);
+        } else {
+            legalEntityContextService.assertCurrent(customer.getLegalEntityId());
         }
-        customer.setCompanyName(lead.getCompanyName());
-        requireService(customerService, "CUSTOMER_WRITE_BOUNDARY_UNAVAILABLE").save(customer);
 
-        if (StringUtils.hasText(lead.getContactName()) || StringUtils.hasText(lead.getContactEmail())
-                || StringUtils.hasText(lead.getContactPhone())) {
+        if (newCustomer && (StringUtils.hasText(lead.getContactName()) || StringUtils.hasText(lead.getContactEmail())
+                || StringUtils.hasText(lead.getContactPhone()))) {
             CustomerContact contact = new CustomerContact();
             contact.setCustomerId(customer.getId());
             contact.setName(StringUtils.hasText(lead.getContactName()) ? lead.getContactName() : lead.getCompanyName());
@@ -241,16 +252,18 @@ public class LeadServiceImpl implements LeadService {
             customerContactMapper.insert(contact);
         }
 
-        Opportunity opportunity = new Opportunity();
-        opportunity.setCustomerId(customer.getId());
-        opportunity.setTitle(lead.getCompanyName() + " 商談");
-        opportunity.setStage("見込");
-        opportunity.setRequiredCount(1);
-        opportunity.setProbability(20);
-        opportunity.setOwnerUserId(lead.getOwnerUserId());
-        opportunity.setVersion(1);
-        opportunity.setLegalEntityId(customer.getLegalEntityId());
-        requireService(opportunityService, "OPPORTUNITY_WRITE_BOUNDARY_UNAVAILABLE").save(opportunity);
+        Opportunity opportunity = existingOpportunity != null ? existingOpportunity : new Opportunity();
+        if (existingOpportunity == null) {
+            opportunity.setCustomerId(customer.getId());
+            opportunity.setTitle(lead.getCompanyName() + " 商談");
+            opportunity.setStage("見込");
+            opportunity.setRequiredCount(1);
+            opportunity.setProbability(20);
+            opportunity.setOwnerUserId(lead.getOwnerUserId());
+            opportunity.setVersion(1);
+            opportunity.setLegalEntityId(customer.getLegalEntityId());
+            requireService(opportunityService, "OPPORTUNITY_WRITE_BOUNDARY_UNAVAILABLE").save(opportunity);
+        }
 
         UpdateWrapper<Lead> update = new UpdateWrapper<Lead>()
                 .eq("id", id).eq("version", lead.getVersion())

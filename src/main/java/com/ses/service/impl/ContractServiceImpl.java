@@ -905,6 +905,13 @@ public class ContractServiceImpl extends ServiceImpl<ContractMapper, Contract> i
         if (contract.getCustomerId() == null || contract.getProjectId() == null || contract.getEngineerId() == null
                 || baseMapper.countOwnedReferencesForTenant(contract.getCustomerId(), contract.getProjectId(),
                 contract.getEngineerId(), tenantId) != 1) {
+            // 案件は見えているのに顧客だけが違う場合は、直す所が分かる文言にする（#1795）。
+            Project project = contract.getProjectId() == null || contract.getCustomerId() == null ? null
+                    : projectMapper.selectByIdForTenant(contract.getProjectId(), tenantId);
+            if (project != null && project.getCustomerId() != null
+                    && !project.getCustomerId().equals(contract.getCustomerId())) {
+                throw BusinessException.of(400, "error.contract.projectCustomerMismatch");
+            }
             throw BusinessException.of(404, "error.scope.notFound");
         }
     }

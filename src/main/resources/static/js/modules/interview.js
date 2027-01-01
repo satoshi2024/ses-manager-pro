@@ -394,6 +394,16 @@
         }).then(result => result.isConfirmed);
     }
 
+    // 過去の日時は実績の記録として登録できるが、日付の間違いと区別するため確かめる（#1794）。
+    function confirmPast(start) {
+        if (!start || new Date(start) >= new Date()) return Promise.resolve(true);
+        return Swal.fire({
+            icon: 'warning', title: t('interview.pastConfirmTitle'),
+            text: SES.i18n.t('interview.pastConfirmText', [fmt(start)]), showCancelButton: true,
+            confirmButtonText: t('interview.pastConfirmButton'), cancelButtonText: t('common.btn.cancel')
+        }).then(result => result.isConfirmed);
+    }
+
     /** 取り消した面談を一覧から削除する（#1753）。 */
     function deleteInterview() {
         if (!current) return;
@@ -698,7 +708,10 @@
             const body = payload();
             const wasNew = !current;
             const interviewId = current ? current.id : null;
-            withBusy(event.currentTarget, () => (interviewId
+            const saveButton = event.currentTarget;
+            const startChanged = wasNew
+                || String(body.startAt || '').substring(0, 16) !== String(current.startAt || '').substring(0, 16);
+            const save = () => withBusy(saveButton, () => (interviewId
                 ? SES.api.put('/api/interviews/' + interviewId, body)
                 : SES.api.post('/api/interviews', body)).then(r => {
                 fill(r); load();
@@ -706,6 +719,8 @@
                 Toast.success(t('common.msg.saved'));
                 if (wasNew) maybeAdvanceStage(r);
             }).catch(report));
+            if (!startChanged || !body.startAt || new Date(body.startAt) >= new Date()) { save(); return; }
+            confirmPast(body.startAt).then(ok => { if (ok) save(); });
         });
         document.querySelectorAll('#interview-detail-actions [data-action]').forEach(btn =>
             btn.addEventListener('click', () => {
@@ -716,7 +731,16 @@
                 // 未保存の変更として確かめる（黙って消さない。#1347）。
                 const exclude = action === 'reschedule' ? ['startAt', 'endAt']
                     : action === 'complete' ? ['resultMemo'] : [];
-                confirmDiscardIfDirty(exclude).then(ok => ok && confirmCancel(action)).then(ok => {
+                if (action === 'reschedule') {
+                    // 日時を変えていないのに「変更しました」と出さない（#1809）
+                    const same = (id, v) => byId(id).value === (v ? String(v).substring(0, 16) : '');
+                    if (same('iv-start', current.startAt) && same('iv-end', current.endAt)) {
+                        Toast.info(t('interview.rescheduleUnchanged'));
+                        return;
+                    }
+                }
+                confirmDiscardIfDirty(exclude).then(ok => ok && confirmCancel(action))
+                    .then(ok => ok && (action === 'reschedule' ? confirmPast(byId('iv-start').value) : true)).then(ok => {
                     if (!ok) return;
                     const body = action === 'reschedule'
                         ? { startAt: document.getElementById('iv-start').value,
@@ -733,9 +757,9 @@
             if (!current || !start) return;
             const end = localIso(new Date(new Date(start).getTime()
                 + Number(document.getElementById('iv-slot-minutes').value) * 60000));
-            withBusy(byId('btn-add-slot'), () =>
+            confirmPast(start).then(ok => ok && withBusy(byId('btn-add-slot'), () =>
                 SES.api.post(`/api/interviews/${current.id}/slots`, { slots: [{ startAt: start, endAt: end }] })
-                    .then(loadSlots).catch(report));
+                    .then(loadSlots).catch(report)));
         });
         const copySlots = language => {
             if (!current) return;

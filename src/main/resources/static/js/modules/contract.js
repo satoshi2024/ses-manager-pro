@@ -747,7 +747,8 @@ function preCheckBpCompliance(id) {
             icon: 'warning',
             title: SES.i18n.t('contract.bpCompliance.section'),
             html: '<p>' + SES.escapeHtml(SES.i18n.t('contract.bpCompliance.missingBeforeActivation'))
-                + '</p><ul class="text-start">' + items + '</ul>',
+                + '</p><ul class="text-start">' + items + '</ul>'
+                + '<p class="small mb-0">' + SES.escapeHtml(SES.i18n.t('contract.bpCompliance.howToFix')) + '</p>',
             confirmButtonText: SES.i18n.t('common.confirm')
         }).then(function () { return false; });
     }).catch(function () { return true; });

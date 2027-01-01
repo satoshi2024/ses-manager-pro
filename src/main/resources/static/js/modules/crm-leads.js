@@ -74,7 +74,7 @@ function openLeadModal(lead) {
     $('#lead-version').val(lead && lead.version != null ? lead.version : '');
     $('#lead-modal-title').text(SES.i18n.t(lead ? 'crm.lead.modal.edit' : 'crm.lead.modal.create'));
     $('#lead-status').html(leadStatusOptions(lead ? lead.status : null));
-    if (lead) { $('#lead-company').val(lead.companyName); $('#lead-contact-name').val(lead.contactName); $('#lead-email').val(lead.contactEmail); $('#lead-phone').val(lead.contactPhone); $('#lead-source').val(lead.source); $('#lead-source-cost').val(lead.sourceCost); $('#lead-status').val(lead.status); $('#lead-owner').val(lead.ownerUserId || ''); }
+    if (lead) { $('#lead-company').val(lead.companyName); $('#lead-contact-name').val(lead.contactName); $('#lead-email').val(lead.contactEmail); $('#lead-phone').val(lead.contactPhone); $('#lead-source').val(lead.source); $('#lead-source-cost').val(lead.sourceCost ?? ''); $('#lead-status').val(lead.status); $('#lead-owner').val(lead.ownerUserId || ''); }
     $('#lead-duplicate-warning').addClass('d-none'); bootstrap.Modal.getOrCreateInstance(document.getElementById('leadModal')).show();
 }
 

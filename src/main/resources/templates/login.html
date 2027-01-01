@@ -200,7 +200,7 @@
             <a th:href="${langSwitchBase} + 'ko'" th:classappend="${#locale.toLanguageTag() == 'ko' ? 'text-white fw-bold' : 'text-muted'}" class="text-decoration-none mx-1">한국어</a>
         </div>
 
-        <div class="text-center mt-3 text-muted small" th:text="#{footer.copyright}">
+        <div class="text-center mt-3 text-muted small" th:text="#{footer.copyright(${#temporals.year(#temporals.createNowForTimeZone('Asia/Tokyo')) + ''})}">
             &copy; 2026 SES Manager Pro
         </div>
     </div>
