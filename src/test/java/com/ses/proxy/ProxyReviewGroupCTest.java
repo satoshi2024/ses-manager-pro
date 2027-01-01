@@ -222,7 +222,7 @@ class ProxyReviewGroupCTest {
         assertThat(js).contains("if (expenseProxyDraftId) {");
         assertThat(js).contains("/api/expense-requests/proxy/applications");
         // 統合: 再開した下書きは提出前に現在の入力で代行修正APIへ更新する
-        assertThat(js).contains("updateDraftFromInputs(expenseProxyDraftId)");
+        assertThat(js).contains("updateDraftFromInputs(draftId, engineerId)");
         assertThat(js).contains("SES.api.put('/api/expense-requests/' + encodeURIComponent(draftId) + '/proxy'");
         assertThat(js).contains("clearProxyInputs();");
         assertThat(js).contains(".catch(reportProxyError)");
