@@ -764,7 +764,9 @@
                 assertExactKeys(nested, ['careers'], 'change-request.payload');
                 if (!Array.isArray(nested.careers)) rejectPayload(uiText('pwa.error.payload.invalidValue', '{0}が不正です', 'change-request.careers'));
                 nested.careers.forEach(item => assertExactKeys(item, ['periodFrom', 'periodTo', 'projectName', 'clientIndustry',
-                    'role', 'description', 'techStack', 'teamSize'], 'change-request.careers'));
+                    'role', 'description', 'techStack', 'teamSize',
+                    // 担当工程・OS・DB・フレームワークは #1692 から毎回送る（無いと申請を全部断る。#1721）
+                    'phases', 'os', 'db', 'framework'], 'change-request.careers'));
             } else {
                 rejectPayload(uiText('pwa.error.payload.invalidValue', '{0}が不正です', 'change-request.requestType'));
             }

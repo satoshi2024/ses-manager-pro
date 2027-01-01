@@ -85,9 +85,18 @@ const DispatchRecords = (function () {
                 fillFilterOptions();
                 loadList();
             });
-        } else {
-            loadList();
         }
+        // 契約詳細では、契約形態が分かってから showForContract が読む（#1730）。
+    }
+
+    /** 契約詳細の契約形態が分かった時に呼ぶ。派遣でない契約では API を呼ばず、カードも出さない（#1730）。 */
+    function showForContract(contractType) {
+        if (mode !== 'contract') return;
+        if (contractType !== '派遣') {
+            $('#dispatch-records-card').addClass('d-none');
+            return;
+        }
+        loadList();
     }
 
     // ---------------------------------------------------------------
@@ -123,7 +132,7 @@ const DispatchRecords = (function () {
         $.ajax({
             url: listUrl(),
             method: 'GET',
-            // #1060: 契約詳細では派遣でない契約の400（と権限の403）は「カードを出さない」
+            // #1060: 契約詳細では権限の403（と、画面を開いた後に契約形態が変わった時の400）は「カードを出さない」
             // 判定に使うだけなので、共通のエラートーストを出さない。本当の失敗は
             // error側でカードを出して理由を表示する。
             sesErrorHandledByScreen: mode === 'contract',
@@ -662,6 +671,7 @@ const DispatchRecords = (function () {
     return {
         selectKind: selectKind,
         loadList: loadList,
+        showForContract: showForContract,
         openAdd: openAdd,
         openProcessing: openProcessing,
         openCorrect: openCorrect,

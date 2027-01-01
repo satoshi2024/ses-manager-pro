@@ -9,6 +9,8 @@
 const ContractCompliance = (function () {
     let contractId = null;
     let detail = null;
+    // 派遣の記録は、契約形態が分かった最初の1回だけ読む（保存の後の再表示では読み直さない。#1730）
+    let dispatchRecordsRequested = false;
 
     // 原価閲覧権限（contract.cost.view）。BP注文書の発行・PDF取得はサーバが403で
     // 拒否するため、権限が無い利用者にはボタンを出さない（#868。単価改定 #684 と同型）。
@@ -191,6 +193,10 @@ const ContractCompliance = (function () {
 
         renderBreaks(detail.breakDetails || []);
         applyContractType(detail.contractType);
+        if (!dispatchRecordsRequested && typeof DispatchRecords !== 'undefined') {
+            dispatchRecordsRequested = true;
+            DispatchRecords.showForContract(detail.contractType);
+        }
         updateRecipientWishVisibility();
         $('#cd-doc-type, #cd-doc-method').off('change.cppWish')
             .on('change.cppWish', updateRecipientWishVisibility);

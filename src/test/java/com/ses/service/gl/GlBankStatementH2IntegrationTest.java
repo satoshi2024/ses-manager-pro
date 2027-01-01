@@ -404,6 +404,45 @@ class GlBankStatementH2IntegrationTest {
         assertThat(rec.getGlOnlyCount()).isZero();
     }
 
+    /** #1718: 税区分を空にした規則でも、向きに合う返還の税区分で仕訳になる。合わない税区分は足す時に断る。 */
+    @Test
+    void 税区分を空にした入金規則は仕入返還で仕訳になり向きの合わない税区分は足す時に断る() {
+        RuleSaveRequest rule = new RuleSaveRequest();
+        rule.setLegalEntityId(ENTITY_ID);
+        rule.setDirection("DEPOSIT");
+        rule.setPattern("テスウリヨウモドシ");
+        rule.setAccountCode("6180");
+        bankService.saveRule(rule);
+
+        bankService.importStatement(MAIN_ACCOUNT, csvFile("refund.csv",
+                mainRow("2026-9-1", "2026-9-30", "", "", "", "", "", "¥0"),
+                mainRow("2026-9-1", "2026-9-30", "9", "15", "¥110", "", "テスウリヨウモドシ", "¥110")));
+        LineView line = bankService.listLines(MAIN_ACCOUNT, "UNPROCESSED", null, null, 50).get(0);
+        assertThat(line.getCandidates()).anySatisfy(c -> {
+            assertThat(c.getNote()).isEqualTo("RULE");
+            assertThat(c.getTaxCode()).isNull();
+        });
+        MatchAccountRequest request = new MatchAccountRequest();
+        request.setAccountCode("6180");
+        Long entryId = bankService.matchAccount(lineId("DEPOSIT", "110", "2026-09-15"), request).getGlEntryId();
+        assertThat(jdbcTemplate.queryForObject("SELECT amount FROM t_gl_line WHERE entry_id = ? "
+                + "AND account_code = '6180' AND side = 'CREDIT' AND tax_code = 'PUR_RETURN_10'",
+                BigDecimal.class, entryId)).isEqualByComparingTo("100");
+        assertThat(jdbcTemplate.queryForObject("SELECT amount FROM t_gl_line WHERE entry_id = ? "
+                + "AND account_code = '1170' AND side = 'CREDIT'",
+                BigDecimal.class, entryId)).isEqualByComparingTo("10");
+
+        RuleSaveRequest mismatch = new RuleSaveRequest();
+        mismatch.setLegalEntityId(ENTITY_ID);
+        mismatch.setDirection("DEPOSIT");
+        mismatch.setPattern("ムキチガイ");
+        mismatch.setAccountCode("6180");
+        mismatch.setTaxCode("PUR_10_INV");
+        assertThatThrownBy(() -> bankService.saveRule(mismatch))
+                .isInstanceOfSatisfying(BusinessException.class,
+                        e -> assertThat(e.getMessageKey()).isEqualTo("error.gl.bank.taxDirectionMismatch"));
+    }
+
     @Test
     void 既支払BPリンクは仕訳を増やさず未払BPと経費と手数料を複数対応できる() {
         // 先に支払済にしたBP支払（仕訳も作成済み）
