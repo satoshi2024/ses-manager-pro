@@ -1,0 +1,14 @@
+<!DOCTYPE html>
+<html xmlns:th="http://www.thymeleaf.org">
+<body>
+<!--/* always=true の画面では、すべて済んでいても「済み」と任意の残りを出す（#1602） */-->
+    <div class="card bg-card border-dark shadow-sm mb-4 d-none no-print" id="setup-checklist" th:fragment="card(always)" th:data-always="${always}" th:if="${#authorization.expression('hasRole(''管理者'')')}">
+        <div class="card-header border-dark bg-transparent">
+            <h5 class="mb-1 fw-bold"><i class="bi bi-list-check me-2 text-warning"></i><span th:text="#{dashboard.setup.title}">初期設定のチェックリスト</span>
+                <span class="badge bg-warning text-dark ms-2" id="setup-checklist-count"></span></h5>
+            <p class="text-muted small mb-0" th:text="#{dashboard.setup.note}">足りない設定があると、利用者が入力や申請をした時に初めて止まります。先に済ませてください。</p>
+        </div>
+        <ul class="list-group list-group-flush" id="setup-checklist-items"></ul>
+    </div>
+</body>
+</html>

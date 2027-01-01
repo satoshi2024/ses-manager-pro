@@ -91,6 +91,11 @@ public class PortalMailServiceImpl implements PortalMailService {
         throwIfLocalHostInProd(configuredDomain());
     }
 
+    @Override
+    public boolean isPublicHostConfigured() {
+        return !isLocalHost(configuredDomain());
+    }
+
     private String configuredDomain() {
         // portal.base-domain は host[:port] を含めて設定できる（S13-R1-P2-06: ポート固定を廃止）。
         // 未設定時は開発既定 localhost:8080。

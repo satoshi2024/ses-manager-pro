@@ -81,12 +81,26 @@ function renderPagination(pageData, loadFuncName) {
     paginationContainer.html(html);
 }
 
+// 一覧の「所属／紐付け」。engineerLinked は要員の行だけに付く（ほかのロールは null）。
+// 要員マスタと紐付いていない要員アカウントは、ログインしても勤怠などを使えないため印で知らせる。
+function affiliationText(user) {
+    const badge = (label, hint) => `<span class="status-badge status-warning" title="${SES.escapeHtml(SES.i18n.t(hint))}">${SES.escapeHtml(SES.i18n.t(label))}</span>`;
+    if (user.engineerLinked === false) {
+        return badge('user.engineerLink.unlinked', 'user.engineerLink.unlinked.hint');
+    }
+    if (user.organizationMissing) {
+        return badge('user.organization.missing', 'user.organization.missing.hint');
+    }
+    const names = user.engineerLinked ? [user.engineerName] : (user.organizationNames || []);
+    return SES.escapeHtml(names.filter(Boolean).join('、') || '-');
+}
+
 function renderUsers(records) {
     const tbody = $('#user-table-body');
     tbody.empty();
 
     if (!records || records.length === 0) {
-        tbody.append(`<tr><td colspan="6" class="text-center text-muted py-4">${SES.i18n.t('common.msg.noData')}</td></tr>`);
+        tbody.append(`<tr><td colspan="7" class="text-center text-muted py-4">${SES.i18n.t('common.msg.noData')}</td></tr>`);
         return;
     }
 
@@ -95,12 +109,8 @@ function renderUsers(records) {
             ? `<span class="status-badge status-success">${SES.i18n.t('user.status.active')}</span>`
             : `<span class="status-badge status-secondary">${SES.i18n.t('user.status.inactive')}</span>`;
 
-        // 要員ロールなのに要員マスタと紐付いていないアカウントは、ログインしても
-        // マイ勤怠が常に403になり何も操作できない。一覧で気づけるよう明示する。
-        // engineerLinked が null の行（要員以外のロール）には何も出さない。
-        const unlinkedBadge = user.engineerLinked === false
-            ? ` <span class="status-badge status-warning" title="${SES.escapeHtml(SES.i18n.t('user.engineerLink.unlinked.hint'))}">${SES.escapeHtml(SES.i18n.t('user.engineerLink.unlinked'))}</span>`
-            : '';
+        // 所属（営業・HR・マネージャー）か、紐付いた要員（要員）。足りない行は印で知らせる（#1601）。
+        const affiliationCell = affiliationText(user);
         // 印だけの button にも名前を付ける（title と読み上げ。有効・無効の切替えは今の状態で文言を変える）
         const editLabel = SES.escapeHtml(SES.i18n.t('common.btn.edit'));
         const toggleLabel = SES.escapeHtml(SES.i18n.t(user.status === 1 ? 'user.btn.disable' : 'user.btn.enable'));
@@ -119,7 +129,8 @@ function renderUsers(records) {
             <tr>
                 <td class="ps-4 py-3 fw-bold text-light">${SES.escapeHtml(user.username)}</td>
                 <td class="text-nowrap">${SES.escapeHtml(user.realName || '-')}</td>
-                <td class="text-nowrap"><span class="status-badge status-primary">${SES.i18n.e('userRole', user.role)}</span>${unlinkedBadge}</td>
+                <td class="text-nowrap"><span class="status-badge status-primary">${SES.i18n.e('userRole', user.role)}</span></td>
+                <td>${affiliationCell}</td>
                 <td>${SES.escapeHtml(user.email || '-')}</td>
                 <td>${statusBadge}</td>
                 <td class="text-end pe-4">
@@ -149,6 +160,29 @@ function toggleUserEngineer() {
     }
 }
 
+// 営業・HR・マネージャーを作る時だけ、主所属を選ばせる（#1601）。編集では組織管理で行う。
+const STAFF_ROLES = ['営業', 'HR', 'マネージャー'];
+
+function toggleUserOrganization() {
+    const shown = !$('#user-id').val() && STAFF_ROLES.indexOf($('#user-role').val()) !== -1;
+    $('#user-organization-area').toggleClass('d-none', !shown);
+    if (!shown) {
+        $('#user-organization').val('');
+        return;
+    }
+    const select = document.getElementById('user-organization');
+    if (select.options.length > 2) return;
+    SES.api.get('/api/organizations').then(function (organizations) {
+        if (select.options.length > 2) return;
+        (organizations || []).forEach(function (organization) {
+            const option = document.createElement('option');
+            option.value = organization.id;
+            option.textContent = organization.name;
+            select.appendChild(option);
+        });
+    }).catch(function (error) { console.error(error); });
+}
+
 // 候補は、まだアカウントに紐付いていない要員（退社済みは一覧に出ない）。
 function loadUnlinkedEngineers() {
     const select = document.getElementById('user-engineer');
@@ -170,7 +204,7 @@ function loadUnlinkedEngineers() {
 
 // 作成しただけでは使えないアカウントについて、次にする設定と画面を伝える（#1601・#1589）。
 function showNextStepAfterCreate(role, linked) {
-    if (role === '管理者' || (role === '要員' && linked)) {
+    if (role === '管理者' || linked) {
         return;
     }
     const employee = role === '要員';
@@ -188,7 +222,10 @@ function showNextStepAfterCreate(role, linked) {
     });
 }
 
-$(document).on('change', '#user-role', toggleUserEngineer);
+$(document).on('change', '#user-role', function () {
+    toggleUserEngineer();
+    toggleUserOrganization();
+});
 
 let editingUserVersion = null; // 編集画面を開いた時の版（#1696）
 
@@ -205,6 +242,7 @@ function editUser(id) {
                 $('#user-realName').val(user.realName);
                 $('#user-role').val(user.role);
                 toggleUserEngineer();
+                toggleUserOrganization();
                 $('#user-email').val(user.email);
                 $('#user-password').val('');
                 $('#user-password-required, #user-password-create-hint').hide();
@@ -261,6 +299,17 @@ function saveUser() {
     if (engineerId) {
         data.engineerId = Number(engineerId);
     }
+    const affiliating = !id && STAFF_ROLES.indexOf(role) !== -1;
+    const organizationId = affiliating ? $('#user-organization').val() : '';
+    if (affiliating && !organizationId) {
+        Toast.error(SES.i18n.t('user.msg.organizationRequired'));
+        $('#user-organization').focus();
+        return;
+    }
+    const affiliated = affiliating && organizationId !== 'later';
+    if (affiliated) {
+        data.organizationId = Number(organizationId);
+    }
 
     adminOperation(function (reason) {
         return $.ajax({
@@ -278,9 +327,11 @@ function saveUser() {
             bootstrap.Modal.getOrCreateInstance(document.getElementById('userModal')).hide();
             $('#user-form')[0].reset();
             $('#user-id').val('');
+            toggleUserEngineer();
+            toggleUserOrganization();
             loadUsers(1);
             if (!id) {
-                showNextStepAfterCreate(role, !!engineerId);
+                showNextStepAfterCreate(role, !!engineerId || affiliated);
             }
         } else {
             Toast.error(res.message || SES.i18n.t('common.msg.saveFail'));

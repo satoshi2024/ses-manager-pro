@@ -49,6 +49,7 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 class LoginStallProbeBrowserTest {
 
     private String USERNAME;
+    private static volatile int MODE;
     private static final String PASSWORD = "Local-Mode-First-2026";
     private static final String DB_NAME = "login_stall_" + UUID.randomUUID().toString().replace("-", "");
     private static final AdvancingClock CLOCK = new AdvancingClock();
@@ -56,6 +57,21 @@ class LoginStallProbeBrowserTest {
 
     @TestConfiguration
     static class ClockConfiguration {
+
+        /** 遅い server を再現する（調査用）。 */
+        @Bean
+        jakarta.servlet.Filter probeDelay() {
+            return (request, response, chain) -> {
+                int mode = MODE;
+                boolean asset = ((jakarta.servlet.http.HttpServletRequest) request).getRequestURI().matches("/(css|js|lib)/.*");
+                int max = mode == 1 && asset ? 150 : mode == 2 && asset ? 600 : mode == 3 ? 250 : 0;
+                if (max > 0) {
+                    try { Thread.sleep(java.util.concurrent.ThreadLocalRandom.current().nextInt(max)); }
+                    catch (InterruptedException e) { Thread.currentThread().interrupt(); }
+                }
+                chain.doFilter(request, response);
+            };
+        }
 
         @Bean
         @Primary
@@ -112,11 +128,20 @@ class LoginStallProbeBrowserTest {
     @DisplayName("ENT-AUTH-F1: LOCAL の方式で「初めての方」から設定コード・パスワード・認証アプリを設定してログインする（375px）")
     void repeat() throws Exception {
         int failed = 0;
-        for (int i = 0; i < 70; i++) {
+        for (int i = 0; i < 120; i++) {
             USERNAME = "stall_user_" + i;
-            try { once(); } catch (AssertionError | Exception e) { failed++; System.err.println("[PROBE] " + i + " " + e.getMessage()); }
+            MODE = i % 6;
+            java.util.List<Thread> load = new java.util.ArrayList<>();
+            if (MODE >= 4) {
+                for (int t = 0; t < (MODE == 4 ? 4 : 12); t++) {
+                    Thread thread = new Thread(() -> { while (!Thread.currentThread().isInterrupted()) { Math.sin(System.nanoTime()); } });
+                    thread.setDaemon(true); thread.start(); load.add(thread);
+                }
+            }
+            try { once(); } catch (AssertionError | Exception e) { failed++; System.err.println("[PROBE] " + i + " mode=" + MODE + " " + e.getMessage()); }
+            load.forEach(Thread::interrupt);
         }
-        System.err.println("[PROBE] failed " + failed + "/70");
+        System.err.println("[PROBE] failed " + failed + "/120");
         assertEquals(0, failed);
     }
 

@@ -93,6 +93,7 @@
                                     <th scope="col" class="ps-4" th:text="#{user.label.loginId}">ログインID</th>
                                     <th scope="col" th:text="#{user.table.name}">氏名</th>
                                     <th scope="col" th:text="#{user.label.role}">ロール</th>
+                                    <th scope="col" th:text="#{user.table.affiliation}">所属／紐付け</th>
                                     <th scope="col" th:text="#{user.table.email}">メールアドレス</th>
                                     <th scope="col" th:text="#{user.label.status}">ステータス</th>
                                     <th scope="col" class="text-end pe-4" th:text="#{user.table.actions}">アクション</th>
@@ -509,7 +510,7 @@
 
     <!-- User Registration Modal -->
     <div class="modal fade" id="userModal" tabindex="-1" aria-hidden="true">
-        <div class="modal-dialog modal-dialog-centered">
+        <div class="modal-dialog modal-dialog-centered modal-dialog-scrollable">
             <div class="modal-content bg-card border-dark shadow-lg">
                 <div class="modal-header border-dark bg-dark">
                     <h5 class="modal-title text-white fw-bold"><i class="bi bi-person-plus me-2 text-info"></i><span id="user-modal-title-text" th:text="#{user.modal.title}">ユーザー登録</span></h5>
@@ -552,6 +553,15 @@
                             </select>
                             <div class="form-text text-muted" th:text="#{user.engineer.hint}">紐付けるまで、本人は勤怠・休暇・経費を使えません</div>
                         </div>
+                        <!-- 営業・HR・マネージャーは、所属が無いと顧客・案件・契約などを登録できない（#1601・#1589） -->
+                        <div class="mb-3 d-none" id="user-organization-area">
+                            <label class="form-label text-muted small" for="user-organization"><th:block th:text="#{user.organization.label}">主所属の組織</th:block> <span class="text-danger">*</span></label>
+                            <select id="user-organization" class="form-select form-select-dark bg-secondary text-white border-dark">
+                                <option value="" th:text="#{common.select}">選択してください</option>
+                                <option value="later" th:text="#{user.organization.later}">後で登録する</option>
+                            </select>
+                            <div class="form-text text-muted" th:text="#{user.organization.hint}">今日からの主所属として登録します。</div>
+                        </div>
                         <div class="mb-3">
                             <label class="form-label text-muted small" th:text="#{user.table.email}" for="user-email">メールアドレス</label>
                             <input type="email" id="user-email" class="form-control form-control-dark bg-secondary text-white border-dark" maxlength="100" th:placeholder="#{user.placeholder.email}">
@@ -580,6 +590,7 @@
             document.getElementById('user-form').reset();
             document.getElementById('user-id').value = '';
             toggleUserEngineer();
+            toggleUserOrganization();
             $('#user-password-hint').hide();
             $('#user-password-required, #user-password-create-hint').show();
             document.getElementById('user-modal-title-text').textContent = SES.i18n.t('user.modal.title');

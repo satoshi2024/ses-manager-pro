@@ -40,4 +40,9 @@ public interface PortalMailService {
      * portal通知メールを送信する（R4.1）。relativeLinkはportal内の相対パスのみ。
      */
     void sendNotification(String to, String subject, String body, String relativeLink);
+
+    /** 公開hostが設定済みか（初期値の localhost・ループバック・空でないか）。初期設定のチェックリスト（#1602）で使う。 */
+    default boolean isPublicHostConfigured() {
+        return true;
+    }
 }

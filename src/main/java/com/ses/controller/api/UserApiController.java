@@ -31,6 +31,10 @@ public class UserApiController {
     @org.springframework.beans.factory.annotation.Autowired
     private org.springframework.beans.factory.ObjectProvider<com.ses.service.EmployeeAccountCreationService> employeeAccountCreation;
 
+    /** 一覧に出す所属組織・紐付いた要員（#1601）。上と同じ理由で任意注入。 */
+    @org.springframework.beans.factory.annotation.Autowired
+    private org.springframework.beans.factory.ObjectProvider<com.ses.service.UserAffiliationQuery> userAffiliationQuery;
+
     /** 対象が管理者の操作の確認・理由・記録・通知（ENT-AUTH-E D1）。sliceで未配線の場合は従来どおり。 */
     private final org.springframework.beans.factory.ObjectProvider<com.ses.service.security.AdministratorOperationService>
             administratorOperations;
@@ -85,6 +89,11 @@ public class UserApiController {
                     && u.getUsername() != null && u.getUsername().equals(authentication.getName()));
             records.add(dto);
         }
+        com.ses.service.UserAffiliationQuery affiliations =
+                userAffiliationQuery == null ? null : userAffiliationQuery.getIfAvailable();
+        if (affiliations != null) {
+            affiliations.fill(records);
+        }
 
         Page<com.ses.dto.user.SysUserListDto> dtoPage =
                 new Page<>(result.getCurrent(), result.getSize(), result.getTotal());
@@ -114,6 +123,10 @@ public class UserApiController {
         SysUser created = sysUser.toEntity();
         if (sysUser.getEngineerId() != null) {
             employeeAccountCreation.getObject().createLinked(created, sysUser.getEngineerId(), authentication);
+            return ApiResult.success(true);
+        }
+        if (sysUser.getOrganizationId() != null) {
+            employeeAccountCreation.getObject().createAffiliated(created, sysUser.getOrganizationId(), authentication);
             return ApiResult.success(true);
         }
         if (operations == null || !"管理者".equals(sysUser.getRole())) {

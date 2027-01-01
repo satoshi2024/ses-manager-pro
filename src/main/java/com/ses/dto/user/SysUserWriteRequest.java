@@ -20,6 +20,9 @@ public class SysUserWriteRequest extends SysUser {
     /** 作成と同時に紐付ける要員（ロールが要員の時だけ。省略できる。#1601）。 */
     private Long engineerId;
 
+    /** 作成と同時に登録する主所属（ロールが営業・HR・マネージャーの時だけ。省略できる。#1601）。 */
+    private Long organizationId;
+
     /** 保存に使う entity（理由を持たない）。 */
     public SysUser toEntity() {
         SysUser entity = new SysUser();

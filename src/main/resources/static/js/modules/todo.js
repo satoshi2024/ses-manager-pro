@@ -435,7 +435,8 @@ function renderTable(records) {
                     </div>
                 </td>
                 <td class="text-end pe-4">
-<div class="d-flex flex-wrap justify-content-end align-items-center gap-1"><button class="btn btn-sm btn-outline-primary" onclick="convertNotificationToTask(event, ${item.id})" title="${SES.escapeHtml(SES.i18n.t('todo.task.btn.toTaskTitle'))}" aria-label="${SES.escapeHtml(SES.i18n.t('todo.task.btn.toTaskTitle'))}"><i class="bi bi-plus-square" aria-hidden="true"></i>${SES.i18n.t('todo.task.btn.toTask')}</button>
+<div class="d-flex flex-wrap justify-content-end align-items-center gap-1">${item.linkUrl ? `<a class="btn btn-sm btn-primary" href="${safeUrl}" onclick="openNotification(event, ${item.id}, this.href)"><i class="bi bi-box-arrow-up-right me-1" aria-hidden="true"></i>${SES.escapeHtml(SES.i18n.t('todo.list.btn.open'))}</a>` : ''}
+                    <button class="btn btn-sm btn-outline-primary" onclick="convertNotificationToTask(event, ${item.id})" title="${SES.escapeHtml(SES.i18n.t('todo.task.btn.toTaskTitle'))}" aria-label="${SES.escapeHtml(SES.i18n.t('todo.task.btn.toTaskTitle'))}"><i class="bi bi-plus-square" aria-hidden="true"></i>${SES.i18n.t('todo.task.btn.toTask')}</button>
                     ${!isRead ? `<button class="btn btn-sm btn-outline-secondary" onclick="markAsRead(event, ${item.id})">${SES.i18n.t('todo.list.badge.read')}</button>` : ''}
                 </div>
 </td>
@@ -495,21 +496,32 @@ function renderPagination(pageData) {
     controls.innerHTML = html;
 }
 
-// 行クリックハンドラ
+// 行クリックハンドラ。対象の画面がある通知は既読にして開く。無い通知は既読にするだけ。
 async function handleRowClick(e, id, url) {
-    if (e.target.tagName === 'BUTTON' || e.target.closest('button')) return;
-    
+    if (e.target.closest('button, a')) return;
+    if (url && url !== '#') {
+        await openNotification(e, id, url);
+        return;
+    }
     try {
         await SES.api.put(`/api/notifications/${id}/read`, {});
-        if (url && url !== '#') {
-            window.location.href = url;
-        } else {
-            loadTodos(1);
-            SES.notification.load();
-        }
+        loadTodos(1);
+        SES.notification.load();
     } catch (err) {
         console.error(err);
     }
+}
+
+// 通知の対象の画面を開く（#1767）。別のタブで開く操作は browser に任せる。既読にできなくても画面は開く。
+async function openNotification(e, id, url) {
+    if (e.ctrlKey || e.metaKey || e.shiftKey) return;
+    e.preventDefault();
+    try {
+        await SES.api.put(`/api/notifications/${id}/read`, {});
+    } catch (err) {
+        console.error(err);
+    }
+    window.location.href = url;
 }
 
 // 既読にするボタンハンドラ

@@ -24,4 +24,13 @@ public class SysUserListDto extends SysUser {
 
     /** ログイン中の本人の行か。本人は無効化・削除できないため、画面でボタンを無効化する（#1193）。 */
     private boolean selfAccount;
+
+    /** 今日有効な所属組織（主所属が先）。無ければ空。 */
+    private java.util.List<String> organizationNames = java.util.List.of();
+
+    /** 所属が無いと業務の登録ができないロール（営業・HR・マネージャー）なのに、今日有効な所属が無いか（#1601）。 */
+    private boolean organizationMissing;
+
+    /** 紐付いている要員の氏名（ロールが要員の時だけ）。 */
+    private String engineerName;
 }
