@@ -1449,7 +1449,10 @@ public class FreeeIntegrationServiceImpl extends ServiceImpl<FreeeConnectionMapp
      * <p>印は読み取りの403（FORBIDDEN_SUSPECT / FORBIDDEN_CONFIRMED）と書き込みの403
      * （FORBIDDEN_SUSPECT_WRITE / FORBIDDEN_CONFIRMED_WRITE）を分ける。書き込みの印は
      * 書き込みの成功でだけ消えるため、送信前のGETが成功しても残り、待機明けの送信403で
-     * 権限不足と確定する。読み取りの確定印はGET成功で消えるため、権限を直した後の
+     * 権限不足と確定する。書き込みの疑いの印がある接続で読み取りの403が確定しても、
+     * 読み取り確定へ落とさず書き込み確定へ寄せる（読み取り確定にするとGET成功で消え、
+     * 書き込みの印まで失われるため。会計側 IntegrationConnectionServiceImpl と同じ）。
+     * 読み取りの確定印はGET成功で消えるため、権限を直した後の
      * 一時的な403は初回として待つ。印を付けてから1時間を超えた後の403は、待機直後の
      * 試行ではないため初回として扱い直す（会計側 IntegrationConnectionServiceImpl と
      * 同じ考え方）。</p>
@@ -1457,7 +1460,11 @@ public class FreeeIntegrationServiceImpl extends ServiceImpl<FreeeConnectionMapp
     private Integer registerForbidden(FreeeConnection c, String code, HttpMethod method) {
         LocalDateTime now = LocalDateTime.now();
         boolean write = isWriteMethod(method);
-        String confirmedKind = write ? "FORBIDDEN_CONFIRMED_WRITE" : "FORBIDDEN_CONFIRMED";
+        // 確定の印は、今回の403が読み取りでも、書き込みの疑いの印が既にあれば
+        // 書き込み確定へ寄せて印を落とさない（下の待機明け確定と
+        // user_do_not_have_permission の即時確定の両方に効く）。
+        String confirmedKind = write || "FORBIDDEN_SUSPECT_WRITE".equals(c.getSendSuspensionKind())
+                ? "FORBIDDEN_CONFIRMED_WRITE" : "FORBIDDEN_CONFIRMED";
         if ("FORBIDDEN_CONFIRMED".equals(c.getSendSuspensionKind())
                 || "FORBIDDEN_CONFIRMED_WRITE".equals(c.getSendSuspensionKind())) {
             // 既に権限不足と確定している。反対側の403で印を上書きしない

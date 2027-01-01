@@ -406,6 +406,60 @@ class FreeeIntegrationServiceApiTest {
     }
 
     @Test
+    void 書き込み403の疑いの印がある接続で読み取り403が確定しても印を落とさない_1711() {
+        // 書き込みの疑いの印の待機明けに読み取りが403: 読み取り確定
+        // （FORBIDDEN_CONFIRMED、GET成功で消える）へ落とさず、書き込み確定へ寄せる
+        connection.setSendSuspensionKind("FORBIDDEN_SUSPECT_WRITE");
+        connection.setSendSuspendedUntil(LocalDateTime.now().minusMinutes(1));
+        server.expect(once(), requestTo("https://api.freee.co.jp/hr/api/v1/attendance/updated"))
+                .andExpect(method(HttpMethod.GET))
+                .andRespond(withStatus(org.springframework.http.HttpStatus.FORBIDDEN)
+                        .body("{\"error\":\"access_denied\"}")
+                        .contentType(MediaType.APPLICATION_JSON));
+        BusinessException confirmed = assertThrows(BusinessException.class,
+                () -> service.apiGet("/hr/api/v1/attendance/updated"));
+        assertEquals(403, confirmed.getCode());
+        assertEquals("error.payroll.permissionDenied", confirmed.getMessage());
+        verify(connectionMapper).suspendSending(any(),
+                org.mockito.ArgumentMatchers.eq("FORBIDDEN_CONFIRMED_WRITE"), any(), any());
+        verify(connectionMapper, never()).suspendSending(any(),
+                org.mockito.ArgumentMatchers.eq("FORBIDDEN_CONFIRMED"), any(), any());
+        server.verify();
+
+        // 寄せた書き込み確定の印は、その後のGET成功でも消えない
+        server.reset();
+        connection.setSendSuspensionKind("FORBIDDEN_CONFIRMED_WRITE");
+        connection.setSendSuspendedUntil(null);
+        server.expect(once(), requestTo("https://api.freee.co.jp/hr/api/v1/attendance/updated"))
+                .andRespond(withSuccess("{\"records\":[]}", MediaType.APPLICATION_JSON));
+        service.apiGet("/hr/api/v1/attendance/updated");
+        server.verify();
+        verify(connectionMapper, never()).clearSendSuspension(any(), any());
+        verify(connectionMapper, never()).clearReadSendSuspension(any(), any());
+        assertEquals("FORBIDDEN_CONFIRMED_WRITE", connection.getSendSuspensionKind(),
+                "読み取りの成功で書き込みの権限確定の印を消さない");
+
+        // user_do_not_have_permission による即時確定でも同じく印を落とさない
+        server.reset();
+        connection.setSendSuspensionKind("FORBIDDEN_SUSPECT_WRITE");
+        connection.setSendSuspendedUntil(LocalDateTime.now().minusMinutes(1));
+        server.expect(once(), requestTo("https://api.freee.co.jp/hr/api/v1/attendance/updated"))
+                .andExpect(method(HttpMethod.GET))
+                .andRespond(withStatus(org.springframework.http.HttpStatus.FORBIDDEN)
+                        .body("{\"code\":\"user_do_not_have_permission\"}")
+                        .contentType(MediaType.APPLICATION_JSON));
+        BusinessException confirmedByCode = assertThrows(BusinessException.class,
+                () -> service.apiGet("/hr/api/v1/attendance/updated"));
+        assertEquals(403, confirmedByCode.getCode());
+        assertEquals("error.payroll.permissionDenied", confirmedByCode.getMessage());
+        verify(connectionMapper, times(2)).suspendSending(any(),
+                org.mockito.ArgumentMatchers.eq("FORBIDDEN_CONFIRMED_WRITE"), any(), any());
+        verify(connectionMapper, never()).suspendSending(any(),
+                org.mockito.ArgumentMatchers.eq("FORBIDDEN_CONFIRMED"), any(), any());
+        server.verify();
+    }
+
+    @Test
     void 書き込み403の印は429で上書きされず期限だけ延びる_1711() {
         connection.setSendSuspensionKind("FORBIDDEN_SUSPECT_WRITE");
         connection.setSendSuspendedUntil(LocalDateTime.now().minusMinutes(1));
