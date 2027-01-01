@@ -447,7 +447,7 @@ class QaFixesUiContractTest {
     @DisplayName("#229 休暇申請0件の月は空表示メッセージを出す")
     void leaveManagement_showsEmptyMessage() throws Exception {
         assertThat(read("static/js/modules/leave-management.js"))
-                .contains("leave.empty", "colspan=\"7\"");
+                .contains("leave.empty", "colspan=\"8\"");
         assertThat(read("messages.properties")).contains("leave.empty=該当する休暇申請はありません");
     }
 

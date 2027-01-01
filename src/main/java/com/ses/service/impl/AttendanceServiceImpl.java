@@ -75,6 +75,10 @@ public class AttendanceServiceImpl implements AttendanceService {
     private final NotificationService notificationService;
     private final java.time.Clock clock;
 
+    /** 代行入力者の氏名解決（#1757中4）。テストslice互換のため任意注入（未配線時はIDだけ出す）。 */
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    private com.ses.mapper.SysUserMapper sysUserMapper;
+
     /** 月次締めガード（#1143）。未配線の単体テストでは判定を省く（本番では配線される）。 */
     @org.springframework.beans.factory.annotation.Autowired(required = false)
     private com.ses.service.MonthlyClosingService monthlyClosingService;
@@ -144,12 +148,17 @@ public class AttendanceServiceImpl implements AttendanceService {
                         .ge(EmployeeAttendance::getWorkDate, target.atDay(1))
                         .le(EmployeeAttendance::getWorkDate, target.atEndOfMonth())
                         .orderByAsc(EmployeeAttendance::getWorkDate));
-        return days.stream().map(this::toDayDto).toList();
+        return toDayDtos(days);
     }
 
     @Override
     @Transactional(rollbackFor = Exception.class)
     public void saveMyDay(AttendanceDayRequest request) {
+        // 締め済み月の拒否を本人連携の確認より先に行う（#1143。代行経路への分離で順序が逆転していた）。
+        if (request == null || request.getWorkDate() == null) {
+            throw BusinessException.of(400, "error.attendance.invalidDate");
+        }
+        assertMonthOpenForUpdate(YearMonth.from(request.getWorkDate()));
         saveDay(currentEngineerId(), request, null);
     }
 
@@ -259,6 +268,8 @@ public class AttendanceServiceImpl implements AttendanceService {
     @Override
     @Transactional(rollbackFor = Exception.class)
     public void submitMyMonth(String month) {
+        // 締め済み月の拒否を本人連携の確認より先に行う（#1143）。
+        assertMonthOpenForUpdate(parseMonth(month));
         submitMonth(currentEngineerId(), month, null);
     }
 
@@ -319,7 +330,8 @@ public class AttendanceServiceImpl implements AttendanceService {
         }
         casUpdate(current, INPUT, update -> update
                 .set(AttendanceMonth::getSubmittedAt, null)
-                .set(AttendanceMonth::getSubmittedBy, null));
+                .set(AttendanceMonth::getSubmittedBy, null)
+                .set(AttendanceMonth::getProxySubmittedBy, null));
         notifyWithdrawn(current, engineerId, target, trimmedReason);
     }
 
@@ -338,7 +350,7 @@ public class AttendanceServiceImpl implements AttendanceService {
                 "ATTENDANCE_WITHDRAWN",
                 "勤怠提出が取り下げられました",
                 message,
-                "/work-record/attendance?month=" + target,
+                com.ses.common.constant.NotificationLinks.attendance(target.toString(), engineerId),
                 "attendance-withdrawn-" + current.getId() + "-" + (value(current.getVersion()) + 1));
     }
 
@@ -365,13 +377,27 @@ public class AttendanceServiceImpl implements AttendanceService {
     public void approve(Long engineerId, String month) {
         requireManagerRole();
         AttendanceMonth current = lockExistingMonth(allowedEngineerId(engineerId, month), month);
-        // 自己承認禁止（#1757）: 提出した本人・代行者は承認できない。
-        if (SecurityUtils.currentUserId() != null
-                && (SecurityUtils.currentUserId().equals(current.getSubmittedBy())
-                || SecurityUtils.currentUserId().equals(current.getProxySubmittedBy()))) {
+        // 自己承認禁止（#1757、PR #1785 review 低2）: 提出した本人・代行提出者に加え、
+        // その月の日次を代行入力した人も承認できない。別の人が提出しても、自分が入れた
+        // 実績を自分で承認する形になるため。対象月の代行入力行が1件でもあれば禁止する。
+        Long operatorId = SecurityUtils.currentUserId();
+        if (operatorId != null
+                && (operatorId.equals(current.getSubmittedBy())
+                || operatorId.equals(current.getProxySubmittedBy())
+                || hasProxyInputBy(current, operatorId))) {
             throw BusinessException.of(403, "error.approval.selfApproveForbidden");
         }
         transition(current, SUBMITTED, APPROVED, SecurityUtils.currentUserId());
+    }
+
+    /** 対象月に、その人が代行入力した日次行があるか（自己承認禁止の判定。#1757）。 */
+    private boolean hasProxyInputBy(AttendanceMonth month, Long userId) {
+        YearMonth target = YearMonth.from(month.getWorkMonth());
+        return employeeAttendanceMapper.selectCount(new LambdaQueryWrapper<EmployeeAttendance>()
+                .eq(EmployeeAttendance::getEngineerId, month.getEngineerId())
+                .ge(EmployeeAttendance::getWorkDate, target.atDay(1))
+                .le(EmployeeAttendance::getWorkDate, target.atEndOfMonth())
+                .eq(EmployeeAttendance::getProxyInputBy, userId)) > 0;
     }
 
     @Override
@@ -498,13 +524,36 @@ public class AttendanceServiceImpl implements AttendanceService {
         dto.setLeaveMinutes(month.getLeaveMinutes());
         dto.setStatus(month.getStatus());
         dto.setSubmittedBy(month.getSubmittedBy());
-        dto.setProxySubmittedBy(month.getProxySubmittedBy());
+        // 代行提出の表示は提出が有効な状態だけ（差戻し・取下げ後に残って見えないようにする）。
+        dto.setProxySubmittedBy(SUBMITTED.equals(month.getStatus()) || APPROVED.equals(month.getStatus())
+                || CLOSED.equals(month.getStatus()) ? month.getProxySubmittedBy() : null);
         dto.setVersion(month.getVersion());
-        dto.setDays(days.stream().map(this::toDayDto).toList());
+        dto.setDays(toDayDtos(days));
         return dto;
     }
 
-    private AttendanceDayDto toDayDto(EmployeeAttendance day) {
+    /** 代行入力者の氏名をまとめて解決して日次DTO化する（#1757中4。N+1にしない）。 */
+    private List<AttendanceDayDto> toDayDtos(List<EmployeeAttendance> days) {
+        Map<Long, String> names = Map.of();
+        if (sysUserMapper != null) {
+            Set<Long> proxyIds = days.stream().map(EmployeeAttendance::getProxyInputBy)
+                    .filter(java.util.Objects::nonNull).collect(Collectors.toSet());
+            if (!proxyIds.isEmpty()) {
+                String tenantId = com.ses.service.accounting.AccountingTenantContextHolder
+                        .getTenantContext();
+                names = sysUserMapper.selectBatchIds(proxyIds).stream()
+                        .filter(u -> u.getRealName() != null)
+                        .filter(u -> tenantId == null || tenantId.equals(u.getTenantId()))
+                        .collect(Collectors.toMap(com.ses.entity.SysUser::getId,
+                                com.ses.entity.SysUser::getRealName, (a, b) -> a));
+            }
+        }
+        Map<Long, String> resolved = names;
+        return days.stream()
+                .map(day -> toDayDto(day, resolved.get(day.getProxyInputBy()))).toList();
+    }
+
+    private AttendanceDayDto toDayDto(EmployeeAttendance day, String proxyInputByName) {
         AttendanceDayDto dto = new AttendanceDayDto();
         dto.setId(day.getId());
         dto.setEngineerId(day.getEngineerId());
@@ -527,6 +576,8 @@ public class AttendanceServiceImpl implements AttendanceService {
         dto.setWorkplaceType(day.getWorkplaceType());
         dto.setStatus(day.getStatus());
         dto.setRemarks(day.getRemarks());
+        dto.setProxyInputBy(day.getProxyInputBy());
+        dto.setProxyInputByName(proxyInputByName);
         dto.setVersion(day.getVersion());
         return dto;
     }

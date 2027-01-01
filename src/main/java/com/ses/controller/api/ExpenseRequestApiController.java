@@ -8,6 +8,7 @@ import org.springframework.security.access.prepost.PreAuthorize;
 import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.PathVariable;
 import org.springframework.web.bind.annotation.PostMapping;
+import org.springframework.web.bind.annotation.PutMapping;
 import org.springframework.web.bind.annotation.RequestBody;
 import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.RequestParam;
@@ -54,6 +55,13 @@ public class ExpenseRequestApiController {
                 request.getEngineerId(), request.toCommand()));
     }
 
+    /** 自分が代行した下書きの一覧（#1757中1）。再読み込み後も再開できるよう返す。 */
+    @GetMapping("/proxy/drafts")
+    @PreAuthorize("hasAnyRole('管理者','HR')")
+    public ApiResult<java.util.List<ExpenseRequestService.ExpenseRequestDto>> myProxyDrafts() {
+        return ApiResult.success(expenseRequestService.listMyProxyDrafts());
+    }
+
     /** 代行下書きへの領収書添付（#1757）。代行者本人だけが行える。 */
     @PostMapping("/{id}/proxy-receipt")
     @PreAuthorize("hasAnyRole('管理者','HR')")
@@ -75,6 +83,38 @@ public class ExpenseRequestApiController {
     @PreAuthorize("hasAnyRole('管理者','HR')")
     public ApiResult<ExpenseRequestService.ExpenseRequestDto> submitOnBehalf(@PathVariable Long id) {
         return ApiResult.success(expenseRequestService.submitOnBehalf(id));
+    }
+
+    /** 代行した経費の修正（PR #1785 review 高3）。代行者本人だけが行える。 */
+    @PutMapping("/{id}/proxy")
+    @PreAuthorize("hasAnyRole('管理者','HR')")
+    public ApiResult<ExpenseRequestService.ExpenseRequestDto> updateDraftOnBehalf(
+            @PathVariable Long id, @RequestBody ProxyDraftRequest request) {
+        return ApiResult.success(expenseRequestService.updateDraftOnBehalf(id, request.toCommand()));
+    }
+
+    /** 代行した経費の取下げ（PR #1785 review 高3）。代行者本人だけが行える。 */
+    @PostMapping("/{id}/proxy-withdraw")
+    @PreAuthorize("hasAnyRole('管理者','HR')")
+    public ApiResult<ExpenseRequestService.ExpenseRequestDto> withdrawOnBehalf(
+            @PathVariable Long id, @RequestBody(required = false) WithdrawRequest request) {
+        return ApiResult.success(expenseRequestService.withdrawOnBehalf(id,
+                request == null ? null : request.getComment()));
+    }
+
+    /** 代行した経費の差戻し再申請（PR #1785 review 高3）。代行者本人だけが行える。 */
+    @PostMapping("/{id}/proxy-resubmit")
+    @PreAuthorize("hasAnyRole('管理者','HR')")
+    public ApiResult<ExpenseRequestService.ExpenseRequestDto> resubmitOnBehalf(@PathVariable Long id) {
+        return ApiResult.success(expenseRequestService.resubmitOnBehalf(id));
+    }
+
+    /** 取下げリクエスト（コメント任意）。 */
+    public static class WithdrawRequest {
+        private String comment;
+
+        public String getComment() { return comment; }
+        public void setComment(String comment) { this.comment = comment; }
     }
 
     @PostMapping("/{id}/mark-paid")

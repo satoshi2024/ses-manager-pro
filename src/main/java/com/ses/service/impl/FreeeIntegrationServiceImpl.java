@@ -79,8 +79,6 @@ public class FreeeIntegrationServiceImpl extends ServiceImpl<FreeeConnectionMapp
     private static final int MAX_PAGES = 1000;
     /** freee APIの1page上限。 */
     private static final int PAGE_SIZE = 100;
-    /** ドライラン（#1762）の対象者上限。テスト要員等の限定確認用で、全員一括の代替にしない。 */
-    static final int DRY_RUN_MAX_TARGETS = 50;
     /** 外部待機の総上限（ms）。 */
     private static final long MAX_BACKOFF_MS = 30_000L;
     /** 利用制限の可能性がある403で送信を止める秒数（#1711。公式仕様: 約10分で再び使える）。 */

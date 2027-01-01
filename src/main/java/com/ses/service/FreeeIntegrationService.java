@@ -7,6 +7,8 @@ import com.ses.dto.payroll.PayrollEngineerCandidateDto;
 import com.ses.dto.payroll.PayrollStatementDto;
 import java.util.List;
 public interface FreeeIntegrationService {
+    /** ドライラン（#1762）の対象者上限。API側の先行確認とservice側で同じ値を使う。 */
+    int DRY_RUN_MAX_TARGETS = 50;
     String authorizationUrl(String state);
     void handleCallback(String code, String state, Long userId);
     /**

@@ -28,22 +28,26 @@ public interface ApprovalEngineService {
     /** 差戻し。申請者による修正・再申請待ちの状態にする。差戻し理由（comment）は必須（#792）。 */
     void returnForRevision(Long requestId, Long actingUserId, String comment);
 
-    /** 差戻し後の再申請。current_stepを先頭へ戻し、routeを再解決せずsnapshotのまま進める。 */
-    default ApprovalRequest resubmit(Long requestId, Long applicantId, Map<String, Object> updatedPayload,
+    /** 差戻し後の再申請。操作者は申請者本人か代行申請の代行者本人（#1757）。 */
+    default ApprovalRequest resubmit(Long requestId, Long actingUserId, Map<String, Object> updatedPayload,
                               Map<String, Object> updatedDiff, BigDecimal updatedAmountSnapshot) {
-        return resubmit(requestId, applicantId, updatedPayload, updatedDiff, updatedAmountSnapshot, null);
+        return resubmit(requestId, actingUserId, updatedPayload, updatedDiff, updatedAmountSnapshot, null);
     }
 
     /**
      * 差戻し後の再申請（#793）。再申請コメントは履歴（RESUBMIT行）へ残す。
+     * 操作者は申請者本人か代行申請の代行者本人で、履歴には操作者を残す（#1757）。
      * 専用画面（休暇・経費等）からの再申請はコメント入力が無いため従来入口を使う。
      */
-    ApprovalRequest resubmit(Long requestId, Long applicantId, Map<String, Object> updatedPayload,
+    ApprovalRequest resubmit(Long requestId, Long actingUserId, Map<String, Object> updatedPayload,
                               Map<String, Object> updatedDiff, BigDecimal updatedAmountSnapshot,
                               String comment);
 
-    /** 取下げ。申請者本人のみ、終端状態でなければ可能。履歴・コメントは承認/却下と同様に記録する（#326）。 */
-    void withdraw(Long requestId, Long applicantId, String comment);
+    /**
+     * 取下げ。申請者本人か代行申請の代行者本人だけが、終端状態でなければ可能。
+     * 履歴・コメントは承認/却下と同様に記録し、履歴の操作者は実際に取り下げた人（#326、#1757）。
+     */
+    void withdraw(Long requestId, Long actingUserId, String comment);
 
     /**
      * 対象を削除する時に、その対象の終わっていない申請（審査中・差戻し）を取り下げる（#1751）。

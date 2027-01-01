@@ -214,6 +214,9 @@ class AttendanceWorkflowServiceTest {
         attendanceService.saveMyDay(request);
         attendanceService.submitMyMonth("2026-08");
         assertEquals("提出済", month().getStatus());
+        // 代行提出だった月を本人が取り下げた場合も想定し、代行提出者を残しておく。
+        jdbcTemplate.update("UPDATE t_attendance_month SET proxy_submitted_by = 93001 WHERE id = ?",
+                month().getId());
 
         // 提出済の間は編集できないが、取下げで入力中へ戻れば編集・再提出できる（#1779）。
         assertThrows(BusinessException.class, () -> attendanceService.saveMyDay(request));
@@ -222,12 +225,18 @@ class AttendanceWorkflowServiceTest {
         assertEquals("入力中", withdrawn.getStatus());
         org.junit.jupiter.api.Assertions.assertNull(withdrawn.getSubmittedAt());
         org.junit.jupiter.api.Assertions.assertNull(withdrawn.getSubmittedBy());
+        // 取下げ後は「代行提出」表示が残らないよう代行提出者も消える。
+        org.junit.jupiter.api.Assertions.assertNull(withdrawn.getProxySubmittedBy());
 
         // 理由付きの通知が対象組織（承認者側）へ1件だけ残る。
         assertEquals(1, jdbcTemplate.queryForObject(
                 "SELECT COUNT(*) FROM t_notification WHERE type = 'ATTENDANCE_WITHDRAWN' "
                         + "AND organization_id = ? AND message LIKE '%退勤時刻を誤入力したため%'",
                 Integer.class, organizationId));
+        // 通知リンクは対象要員の行まで指す（NotificationLinks.attendance）。
+        assertEquals(1, jdbcTemplate.queryForObject(
+                "SELECT COUNT(*) FROM t_notification WHERE type = 'ATTENDANCE_WITHDRAWN' AND link_url = ?",
+                Integer.class, "/work-record/attendance?month=2026-08&engineerId=" + engineerId));
 
         // 繰り返し取下げは不正遷移で拒否され、状態も通知も増えない。
         BusinessException repeated = assertThrows(BusinessException.class,
@@ -276,6 +285,34 @@ class AttendanceWorkflowServiceTest {
         assertEquals(0, jdbcTemplate.queryForObject(
                 "SELECT COUNT(*) FROM t_notification WHERE type = 'ATTENDANCE_WITHDRAWN'",
                 Integer.class));
+    }
+
+    @Test
+    void 差戻し後は代行提出の表示が残らない() {
+        AttendanceDayRequest request = new AttendanceDayRequest();
+        request.setWorkDate(LocalDate.of(2026, 8, 3));
+        request.setClockIn(LocalTime.of(9, 0));
+        request.setClockOut(LocalTime.of(18, 0));
+        request.setWorkType("通常");
+        attendanceService.saveMyDay(request);
+        attendanceService.submitMyMonth("2026-08");
+        jdbcTemplate.update("UPDATE t_attendance_month SET proxy_submitted_by = 93001 WHERE id = ?",
+                month().getId());
+
+        authenticate(93001L, "管理者");
+        // 提出済の間は代行提出者が見える。
+        assertEquals(93001L, managementRow().getProxySubmittedBy());
+        attendanceService.reject(engineerId, "2026-08");
+        assertEquals("差戻し", month().getStatus());
+        // 差戻し後は一覧DTOに出さない（履歴として列自体は残る）。
+        org.junit.jupiter.api.Assertions.assertNull(managementRow().getProxySubmittedBy());
+        assertEquals(93001L, month().getProxySubmittedBy());
+    }
+
+    private com.ses.dto.attendance.AttendanceMonthDto managementRow() {
+        return attendanceService.management("2026-08", 1L, 100L).getMonths().stream()
+                .filter(row -> row.getEngineerId() == engineerId)
+                .findFirst().orElseThrow();
     }
 
     @Test

@@ -210,9 +210,26 @@ public interface ExpenseRequestService {
     /** 代行下書きの提出。代行者本人だけが提出でき、代行者は自己承認できない。 */
     ExpenseRequestDto submitOnBehalf(Long id);
 
+    /**
+     * 自分が代行した下書きの一覧（#1757中1）。再読み込み後も下書きへ戻れるよう、
+     * 代行者本人の下書きだけを返す。他人の代行下書きは含めない。
+     */
+    default java.util.List<ExpenseRequestDto> listMyProxyDrafts() {
+        return java.util.List.of();
+    }
+
     /** 代行下書きへの領収書添付。代行者本人だけが行える。 */
     ExpenseRequestDto attachReceiptOnBehalf(Long id, String originalName, String contentType,
                                             InputStream content);
+
+    /** 代行した経費の修正（下書き・差戻し等）。代行者本人だけが行える（PR #1785 review 高3）。 */
+    ExpenseRequestDto updateDraftOnBehalf(Long id, ExpenseDraftCommand command);
+
+    /** 代行した経費の取下げ。代行者本人だけが行える（PR #1785 review 高3）。 */
+    ExpenseRequestDto withdrawOnBehalf(Long id, String comment);
+
+    /** 代行した経費の差戻し再申請。代行者本人だけが行える（PR #1785 review 高3）。 */
+    ExpenseRequestDto resubmitOnBehalf(Long id);
 
     /** 会計連携済→支払済（状態CAS）。支払い通知EXPENSE_PAIDを本人へ発行する。 */
     ExpenseRequestDto markPaid(Long id);

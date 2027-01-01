@@ -48,6 +48,7 @@
             const canClose = flags.canClose === 'true';
             const canReopen = flags.canReopen === 'true';
             const canProxy = flags.canProxy === 'true';
+            const currentUserId = flags.currentUserId ? Number(flags.currentUserId) : null;
             const months = page.months || [];
             document.getElementById('attendanceManagementBody').innerHTML = months.length === 0
                 ? `<tr><td colspan="7" class="text-muted">${esc(SES.i18n.t('attendance.empty', '該当する勤怠がありません'))}</td></tr>`
@@ -56,7 +57,13 @@
                 const m = encodeURIComponent(listMonth);
                 // 承認・締めの前に日次明細を確認できるよう、状態・権限によらず明細ボタンを出す（#206）
                 let actions = `<button type="button" class="btn btn-sm btn-outline-info text-nowrap" data-attendance-detail="${id}" data-month="${m}" data-engineer-name="${esc(row.engineerName || row.engineerId)}">${esc(SES.i18n.t('workRecord.btn.daily', '日次明細'))}</button>`;
-                if (canApprove && row.status === '提出済') actions += action(`/api/work-records/attendance/${id}/reject?month=${m}`, 'attendance.reject', '差戻し', 'btn-outline-warning') + action(`/api/work-records/attendance/${id}/approve?month=${m}`, 'attendance.approve', '承認', 'btn-outline-success');
+                if (canApprove && row.status === '提出済') {
+                    actions += action(`/api/work-records/attendance/${id}/reject?month=${m}`, 'attendance.reject', '差戻し', 'btn-outline-warning');
+                    // 提出者・代行提出者は自己承認できないため、承認ボタン自体を出さない。
+                    const selfSubmitted = currentUserId !== null
+                        && (Number(row.submittedBy) === currentUserId || Number(row.proxySubmittedBy) === currentUserId);
+                    if (!selfSubmitted) actions += action(`/api/work-records/attendance/${id}/approve?month=${m}`, 'attendance.approve', '承認', 'btn-outline-success');
+                }
                 // #763: 再オープン承認後は「承認済」になる。API（AttendanceServiceImpl.reject）は
                 // 承認済からの差戻しも受けるため、差戻しボタンを出して要員が再編集できる状態に戻せるようにする。
                 // canApprove（管理者/マネージャー）はサーバー側 requireManagerRole と一致する。
@@ -72,7 +79,7 @@
                 const lateNightDisplay = minutesWithHours(row.lateNightMinutes);
                 const holidayDisplay = minutesWithHours(row.holidayMinutes);
                 const highlighted = highlightEngineerId && String(row.engineerId) === highlightEngineerId;
-                return `<tr data-engineer-id="${esc(row.engineerId)}"${highlighted ? ' class="table-warning"' : ''}><td class="text-nowrap">${esc(row.engineerName || row.engineerId)}</td><td class="text-nowrap">${statusBadge(row.status)}${row.proxySubmittedBy ? ' <span class="status-badge status-warning text-nowrap">' + esc(SES.i18n.t('attendance.proxy.submittedBadge', '代行提出')) + '</span>' : ''}</td><td class="text-end text-nowrap">${hoursDisplay}</td><td class="text-end text-nowrap">${overtimeDisplay}</td><td class="text-end text-nowrap">${lateNightDisplay}</td><td class="text-end text-nowrap">${holidayDisplay}</td><td class="text-end text-nowrap"><div class="d-inline-flex flex-nowrap justify-content-end gap-1">${actions || '<span class="text-muted">—</span>'}</div></td></tr>`;
+                return `<tr data-engineer-id="${esc(row.engineerId)}"${highlighted ? ' class="table-warning"' : ''}><td class="text-nowrap">${esc(row.engineerName || row.engineerId)}</td><td class="text-nowrap">${statusBadge(row.status)}${row.proxySubmittedBy && ['提出済', '承認済', '締め済'].includes(row.status) ? ' <span class="status-badge status-warning text-nowrap">' + esc(SES.i18n.t('attendance.proxy.submittedBadge', '代行提出')) + '</span>' : ''}</td><td class="text-end text-nowrap">${hoursDisplay}</td><td class="text-end text-nowrap">${overtimeDisplay}</td><td class="text-end text-nowrap">${lateNightDisplay}</td><td class="text-end text-nowrap">${holidayDisplay}</td><td class="text-end text-nowrap"><div class="d-inline-flex flex-nowrap justify-content-end gap-1">${actions || '<span class="text-muted">—</span>'}</div></td></tr>`;
             }).join('');
             const highlightedRow = document.querySelector('#attendanceManagementBody tr.table-warning');
             // 対象の要員が後ろのページにいる時は、見つかるまで順に送る（最初の1回だけ。#991）。
@@ -103,7 +110,8 @@
         const saveBtn = document.getElementById('attendanceProxySave');
         if (!saveBtn) return;
         const select = document.getElementById('attendanceProxyEngineer');
-        fetch('/api/engineers/options').then(r => r.json()).then(data => {
+        // 中2: 休職中の要員も代行対象に選べるよう含める。
+        fetch('/api/engineers/options?includeOnLeave=true').then(r => r.json()).then(data => {
             if (data.code !== 200) return;
             (data.data || []).forEach(e => {
                 const opt = document.createElement('option');
@@ -112,16 +120,50 @@
                 select.appendChild(opt);
             });
         }).catch(() => {});
-        saveBtn.addEventListener('click', () => {
+        saveBtn.addEventListener('click', async () => {
             const engineerId = select.value;
             const workDate = document.getElementById('attendanceProxyDate').value;
-            if (!engineerId || !workDate) {
+            // 低1: 足りない項目ごとに文言を分ける。
+            if (!engineerId) {
                 SES.toast.error(SES.i18n.t('error.proxy.engineerRequired', '代行申請の対象要員を指定してください'));
+                return;
+            }
+            if (!workDate) {
+                SES.toast.error(SES.i18n.t('error.attendance.dateRequired', '日付を入力してください'));
                 return;
             }
             const breakStart = document.getElementById('attendanceProxyBreakStart').value;
             const breakEnd = document.getElementById('attendanceProxyBreakEnd').value;
             saveBtn.disabled = true;
+            // 中4: 既存の入力がある日は、既存値を示して上書き確認を取ってから保存する。
+            // 既存値を確認できないときは上書きせず止める（fail-closed）。
+            try {
+                const monthKey = workDate.slice(0, 7);
+                const res = await fetch(`/api/work-records/attendance/${encodeURIComponent(engineerId)}/days?month=${encodeURIComponent(monthKey)}`);
+                const data = await res.json();
+                if (data.code !== 200) throw new Error(data.message || '');
+                const existing = (data.data || []).find(day => day.workDate === workDate);
+                if (existing) {
+                    const breaks = existing.breaks || [];
+                    const result = await Swal.fire({
+                        title: SES.i18n.t('attendance.proxy.saveDay', '代行入力を保存'),
+                        text: SES.i18n.t('attendance.proxy.existingConfirm',
+                            [existing.clockIn || '-', existing.clockOut || '-',
+                                existing.breakMinutes ?? 0, breaks.length],
+                            '対象日には既存の勤怠があります。代行入力の内容で上書きしますか？'),
+                        icon: 'warning',
+                        showCancelButton: true,
+                        confirmButtonText: SES.i18n.t('attendance.proxy.saveDay', '代行入力を保存'),
+                        cancelButtonText: SES.i18n.t('common.cancel', 'キャンセル'),
+                        ...(SES.swal && typeof SES.swal.themeConfig === 'function' ? SES.swal.themeConfig() : {})
+                    });
+                    if (!result.isConfirmed) { saveBtn.disabled = false; return; }
+                }
+            } catch (error) {
+                showError(error);
+                saveBtn.disabled = false;
+                return;
+            }
             fetch(`/api/work-records/attendance/${encodeURIComponent(engineerId)}/proxy-day`, {
                 method: 'POST',
                 headers: Object.assign({ 'Content-Type': 'application/json' }, SES.csrf.header()),
@@ -158,7 +200,7 @@
                 if (!body) return;
                 body.innerHTML = days.length === 0
                     ? `<tr><td colspan="10" class="text-muted">${esc(SES.i18n.t('attendance.noRecord', 'まだ入力がありません'))}</td></tr>`
-                    : days.map(day => `<tr><td class="text-nowrap">${esc(day.workDate || '-')}</td>`
+                    : days.map(day => `<tr><td class="text-nowrap">${esc(day.workDate || '-')}${day.proxyInputBy ? ' <span class="status-badge status-warning text-nowrap">' + esc(SES.i18n.t('attendance.proxy.inputBadge', '代行入力')) + '</span>' + (day.proxyInputByName ? ' <span class="text-muted small">' + esc(day.proxyInputByName) + '</span>' : '') : ''}</td>`
                         + `<td class="text-nowrap">${esc(day.clockIn || '-')}</td>`
                         + `<td class="text-nowrap">${esc(SES.util.clockOutLabel(day.clockIn, day.clockOut) || '-')}</td>`
                         + `<td class="text-end">${esc(day.breakMinutes ?? 0)}</td>`
@@ -241,7 +283,7 @@
                 approve: ['attendance.confirm.approve', 'この勤怠を承認しますか？', 'attendance.approve', '承認'],
                 reject: ['attendance.confirm.reject', 'この勤怠を差戻ししますか？', 'attendance.reject', '差戻し'],
                 close: ['attendance.confirm.close', 'この勤怠を締めますか？締め後は再オープン申請が必要です。', 'attendance.close', '締め'],
-                submit: ['attendance.submitConfirm', 'この月の勤怠を提出します。提出後は編集できません。よろしいですか？', 'attendance.proxy.submit', '代行提出']
+                submit: ['attendance.proxy.submitConfirm', 'この要員の勤怠を代行提出します。提出後は編集できず、代行者自身は取り下げられません。よろしいですか？', 'attendance.proxy.submit', '代行提出']
             };
             const entry = confirmTexts[name];
             if (entry) {

@@ -38,7 +38,13 @@ public interface LeaveService {
     /** 差戻し（approval status=returned）からの再提出。engineのresubmitへ委譲する。 */
     void resubmit(Long leaveId);
 
-    /** 申請中（未承認）の本人取下げ。approval engineのwithdrawへ委譲する（#483）。 */
+    /**
+     * 差戻し中の内容修正。本人か代行申請の代行者だけが行え、対象要員は変更できない。
+     * 修正後に {@link #resubmit(Long)} で再提出する（PR #1785 review 高3）。
+     */
+    void updateReturned(Long leaveId, LeaveApplyRequest request);
+
+    /** 申請中（未承認）の取下げ。本人か代行申請の代行者。approval engineのwithdrawへ委譲する（#483、#1757）。 */
     void withdraw(Long leaveId, String comment);
 
     /** HR/管理者が付与（GRANT）を台帳へ追加する。 */

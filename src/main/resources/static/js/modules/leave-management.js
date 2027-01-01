@@ -33,7 +33,8 @@
             return;
         }
         if (!startDate) {
-            SES.toast.error(t('leave.error', '休暇の処理に失敗しました'));
+            // 低1: 足りない項目（開始日）を伝える。
+            SES.toast.error(t('error.leave.startDateRequired', '休暇の開始日を入力してください'));
             return;
         }
         const btn = document.getElementById('leaveProxySubmit');
@@ -61,7 +62,8 @@
         const selects = ['leaveBalanceEngineer', 'leaveGrantEngineer', 'leaveProxyEngineer']
             .map(id => document.getElementById(id)).filter(Boolean);
         if (!selects.length) return;
-        fetch('/api/engineers/options').then(read).then(data => {
+        // 中2: 休職中の要員も代行対象に選べるよう含める（残数・付与の候補も同じ一覧）。
+        fetch('/api/engineers/options?includeOnLeave=true').then(read).then(data => {
             if (data.code !== 200) return;
             selects.forEach(sel => {
                 const placeholder = sel.querySelector('option[value=""]');

@@ -104,6 +104,38 @@ class PayrollDryRunApiControllerTest {
     }
 
     @Test
+    @DisplayName("上限50名を超える場合は権限確認より先に400で拒否する")
+    void 上限超過は権限確認より先に拒否する() {
+        List<Long> ids = java.util.stream.LongStream.rangeClosed(1, 51).boxed().toList();
+
+        BusinessException e = assertThrows(BusinessException.class,
+                () -> controller.dryRun(request(ids)));
+
+        assertEquals(400, e.getCode());
+        assertEquals("error.payroll.dryRun.tooManyTargets", e.getMessageKey());
+        // 対象者ごとの権限確認もserviceも走らない。
+        verify(dataScopeService, never()).assertAllowedEngineer(any());
+        verify(service, never()).dryRunStatements(anyList(), anyInt(), anyInt(), anyString());
+        verify(auditLogService).record(any(), eq("POST"),
+                eq("/api/payroll/statements/dry-run"), eq(400), eq("PAYROLL_DRY_RUN_202607"), eq(false));
+    }
+
+    @Test
+    @DisplayName("重複を除いて上限以内なら上限では拒否しない")
+    void 重複は上限の人数に数えない() {
+        PayrollDryRunResultDto dto = new PayrollDryRunResultDto();
+        dto.setRequestedCount(1);
+        dto.setStatements(List.of());
+        dto.setMissingEngineerIds(List.of());
+        when(service.dryRunStatements(anyList(), anyInt(), anyInt(), anyString())).thenReturn(dto);
+        List<Long> ids = java.util.Collections.nCopies(51, 7L);
+
+        ResponseEntity<ApiResult<PayrollDryRunResultDto>> res = controller.dryRun(request(ids));
+
+        assertEquals(200, res.getStatusCode().value());
+    }
+
+    @Test
     @DisplayName("対象未指定は400で、serviceは呼ばれない")
     void 対象未指定を拒否する() {
         BusinessException e = assertThrows(BusinessException.class,

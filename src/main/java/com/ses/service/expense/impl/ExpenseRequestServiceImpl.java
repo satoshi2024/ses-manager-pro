@@ -192,8 +192,14 @@ public class ExpenseRequestServiceImpl implements ExpenseRequestService {
     @Override
     @Transactional(rollbackFor = Exception.class)
     public ExpenseRequestDto updateDraft(Long engineerId, Long id, ExpenseDraftCommand command) {
+        return updateDraft(requireOwned(engineerId, id), command);
+    }
+
+    /** 本人編集・代行者編集（差戻し修正。PR #1785 review 高3）の共通経路。所有判定は呼出元で済ませる。 */
+    private ExpenseRequestDto updateDraft(ExpenseRequest expense, ExpenseDraftCommand command) {
+        Long engineerId = expense.getEngineerId();
+        Long id = expense.getId();
         validateDraft(engineerId, command, false);
-        ExpenseRequest expense = requireOwned(engineerId, id);
         // #645: 学習計画の費用は計画が正本。却下・取下げ後も本人編集で下書きへ戻すと
         // 計画金額と脱同期し、計画の再提出（新しい計画）と二重に申請できてしまう。
         assertNotLearningPlanExpense(expense);
@@ -241,7 +247,7 @@ public class ExpenseRequestServiceImpl implements ExpenseRequestService {
         if (updated != 1) {
             throw BusinessException.of(409, "error.common.optimisticLock");
         }
-        return toDto(requireOwned(engineerId, id), null);
+        return toDto(require(id), null);
     }
 
     /** 経費に紐付く承認申請のstatus（無ければnull）。 */
@@ -374,8 +380,8 @@ public class ExpenseRequestServiceImpl implements ExpenseRequestService {
                 || (!"returned".equals(approval.getStatus()) && !"conflict".equals(approval.getStatus()))) {
             throw BusinessException.of(400, "error.expense.notReturned");
         }
-        // 代行者の再申請は申請者（対象者）名義で渡す（#1757）。
-        approvalEngineService.resubmit(approval.getId(), approval.getApplicantId(), null, null, null);
+        // 操作者（本人または代行者）を渡し、履歴に実際の操作者を残す（#1757、PR #1785 review 高3）。
+        approvalEngineService.resubmit(approval.getId(), SecurityUtils.currentUserId(), null, null, null);
         return toDto(require(id), null);
     }
 
@@ -403,9 +409,10 @@ public class ExpenseRequestServiceImpl implements ExpenseRequestService {
         if (!"in_review".equals(approval.getStatus()) && !"returned".equals(approval.getStatus())) {
             throw BusinessException.of(400, "error.expense.notWithdrawable");
         }
-        // engine側でも申請者本人・終端状態を再検証し、履歴へWITHDRAWを記録する。
+        // engine側でも操作者（本人または代行者）・終端状態を再検証し、履歴へWITHDRAWを
+        // 操作者名義で記録する（#1757、PR #1785 review 高3）。
         // 並行取下げはengineの行ロック＋CASで片方だけが通り、もう片方は終端状態で拒否される。
-        approvalEngineService.withdraw(approval.getId(), approval.getApplicantId(),
+        approvalEngineService.withdraw(approval.getId(), SecurityUtils.currentUserId(),
                 comment == null || comment.isBlank() ? null : comment.trim());
         return toDto(require(id), null);
     }
@@ -563,10 +570,53 @@ public class ExpenseRequestServiceImpl implements ExpenseRequestService {
     }
 
     @Override
+    @Transactional(readOnly = true)
+    public java.util.List<ExpenseRequestDto> listMyProxyDrafts() {
+        Long proxyUserId = com.ses.service.proxy.ProxyApplicationGuard.requireProxyOperator();
+        String tenantId = com.ses.service.accounting.AccountingTenantContextHolder.requireTenantContext();
+        java.util.List<ExpenseRequest> drafts =
+                expenseRequestMapper.selectMyProxyDrafts(proxyUserId, tenantId);
+        if (drafts == null || drafts.isEmpty()) {
+            return java.util.List.of();
+        }
+        Map<Long, String> engineerNames = engineerNameOf(drafts.stream()
+                .map(ExpenseRequest::getEngineerId).collect(Collectors.toSet()));
+        return drafts.stream()
+                .map(draft -> toDto(draft, engineerNames.get(draft.getEngineerId())))
+                .toList();
+    }
+
+    @Override
     @Transactional(rollbackFor = Exception.class)
     public ExpenseRequestDto attachReceiptOnBehalf(Long id, String originalName, String contentType,
                                                    InputStream content) {
         return attachReceipt(requireProxyOwned(id), originalName, contentType, content);
+    }
+
+    /**
+     * 代行した経費の修正（PR #1785 review 高3）。代行者本人だけが、下書き・差戻し・
+     * 却下・取下げ後の内容を本人編集と同じ規則で直せる。対象要員は変更できない。
+     */
+    @Override
+    @Transactional(rollbackFor = Exception.class)
+    public ExpenseRequestDto updateDraftOnBehalf(Long id, ExpenseDraftCommand command) {
+        return updateDraft(requireProxyOwned(id), command);
+    }
+
+    /** 代行した経費の取下げ（PR #1785 review 高3）。代行者本人だけが行える。 */
+    @Override
+    @Transactional(rollbackFor = Exception.class)
+    public ExpenseRequestDto withdrawOnBehalf(Long id, String comment) {
+        ExpenseRequest expense = requireProxyOwned(id);
+        return withdraw(expense.getEngineerId(), id, comment);
+    }
+
+    /** 代行した経費の差戻し再申請（PR #1785 review 高3）。代行者本人だけが行える。 */
+    @Override
+    @Transactional(rollbackFor = Exception.class)
+    public ExpenseRequestDto resubmitOnBehalf(Long id) {
+        ExpenseRequest expense = requireProxyOwned(id);
+        return resubmit(expense.getEngineerId(), id);
     }
 
     /** 代行下書きは代行者本人だけが領収書添付・提出できる（責任の所在を曖昧にしない）。 */

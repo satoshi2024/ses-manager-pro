@@ -145,8 +145,14 @@ public class FreeePayrollApiController {
         String type = request != null && request.getType() != null ? request.getType() : "salary";
         String code = "PAYROLL_DRY_RUN_" + String.format("%04d%02d", year, month);
         try {
-            if (request == null || request.getEngineerIds() == null || request.getEngineerIds().isEmpty()) {
+            if (request == null || request.getEngineerIds() == null || request.getEngineerIds().isEmpty()
+                    || request.getEngineerIds().stream().anyMatch(java.util.Objects::isNull)) {
                 throw BusinessException.of(400, "error.payroll.dryRun.noTarget");
+            }
+            // 上限（重複を除いた人数）を対象者ごとの権限確認より先に確かめる。
+            if (new java.util.HashSet<>(request.getEngineerIds()).size()
+                    > FreeeIntegrationService.DRY_RUN_MAX_TARGETS) {
+                throw BusinessException.of(400, "error.payroll.dryRun.tooManyTargets");
             }
             for (Long engineerId : request.getEngineerIds()) {
                 dataScopeService.assertAllowedEngineer(engineerId);
