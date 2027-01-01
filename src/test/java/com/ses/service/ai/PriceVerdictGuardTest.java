@@ -38,7 +38,7 @@ class PriceVerdictGuardTest {
     @Test
     void 事実文は判定と金額と差額を確定して伝える() {
         assertThat(MatchScoreCalculator.priceVerdictFact(yen(940_000), yen(900_000), yen(900_000)))
-                .isEqualTo("単価レンジ外（規則判定: 希望単価940000円は案件単価上限900000円を40000円上回る）");
+                .isEqualTo("単価レンジ外（計算結果: 希望単価940000円は案件単価上限900000円を40000円上回る）");
         assertThat(MatchScoreCalculator.priceVerdictFact(yen(600_000), yen(500_000), yen(700_000)))
                 .contains("単価レンジ内").contains("600000円").contains("500000円").contains("700000円");
         assertThat(MatchScoreCalculator.priceVerdictFact(null, yen(500_000), yen(700_000)))

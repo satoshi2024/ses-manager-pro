@@ -15,6 +15,11 @@ $(document).ready(function() {
         runMatching();
     });
 
+    // 要員→案件・案件→要員のどちらか一方で探す。片方を選んだらもう片方を外し、選んだ対象が無視されないようにする（#1732）
+    $('#matchEngineer').on('change', function() { if (this.value) $('#matchProject').val(''); syncMatchingButton(); });
+    $('#matchProject').on('change', function() { if (this.value) $('#matchEngineer').val(''); syncMatchingButton(); });
+    syncMatchingButton();
+
     // Enter key to send
     $('#chatInput').on('keypress', function(e) {
         if (e.which == 13 && !e.shiftKey) {
@@ -163,6 +168,7 @@ function loadContextData() {
             const engId = new URLSearchParams(location.search).get('engineerId');
             if (engId) {
                 selects.forEach(select => select.val(engId));
+                $('#matchEngineer').trigger('change');
             }
         }
     });
@@ -178,25 +184,40 @@ function loadContextData() {
             });
             const projId = new URLSearchParams(location.search).get('projectId');
             if (projId) {
-                selects.forEach(select => select.val(projId));
+                $('#contextProject').val(projId);
+                // 両方がURLにあるときは要員を優先する（マッチングは片方だけで探す）
+                if (!new URLSearchParams(location.search).get('engineerId')) {
+                    $('#matchProject').val(projId).trigger('change');
+                }
             }
         }
     });
 }
 
+// 対象を選ぶまで実行ボタンを押せないようにする（#1732）。実行中は終わるまで押せないままにする。
+let matchingRunning = false;
+function syncMatchingButton() {
+    const selected = !!($('#matchEngineer').val() || $('#matchProject').val());
+    $('#runMatchingBtn').prop('disabled', matchingRunning || !selected)
+        .attr('title', selected ? null : SES.i18n.t('ai.matching.required'));
+}
+
 // #724 AI-09: /ai/matching のマッチング欄。既定 rule では規則スコアが返る。
-// 要員を選べば要員→案件、案件だけ選べば案件→要員。両方選んだ場合は要員を優先する。
+// 要員を選べば要員→案件、案件を選べば案件→要員（同時には選べない）。
 function runMatching() {
     const engineerId = $('#matchEngineer').val();
     const projectId = $('#matchProject').val();
     const box = $('#matchingResults');
     if (!engineerId && !projectId) {
-        box.html('<p class="mb-0 text-muted small">' + SES.escapeHtml(SES.i18n.t('ai.matching.selectTarget')) + '</p>');
+        Toast.warning(SES.i18n.t('ai.matching.required'));
         return;
     }
-    const btn = $('#runMatchingBtn');
-    btn.prop('disabled', true);
-    const done = function() { btn.prop('disabled', false); };
+    matchingRunning = true;
+    syncMatchingButton();
+    // 前の結果を残すと処理中か分からないため、読込中の表示へ置き換える（#1732）
+    box.html('<p class="mb-0 text-muted small"><span class="spinner-border spinner-border-sm me-2" aria-hidden="true"></span>'
+        + SES.escapeHtml(SES.i18n.t('ai.matching.running')) + '</p>');
+    const done = function() { matchingRunning = false; syncMatchingButton(); };
     const render = function(res) {
         done();
         if (!res || res.code !== 200) {

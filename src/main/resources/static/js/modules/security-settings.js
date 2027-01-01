@@ -1,4 +1,4 @@
-// 自分の安全の設定（templates/security/settings.html）。認証アプリの状態・回復コードの残数と作り直し・ログイン中の端末・最近のログイン。
+// セキュリティ設定（templates/security/settings.html）。認証アプリの状態・回復コードの残数と作り直し・ログイン中の端末・最近のログイン。
 document.addEventListener('DOMContentLoaded', function () {
     'use strict';
 

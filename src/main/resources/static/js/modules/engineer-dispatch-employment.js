@@ -55,6 +55,9 @@
         $('#dispatch-employment-bp').toggleClass('d-none', !isBp);
         $('#dispatch-employment-readonly').toggleClass('d-none', canEdit);
         $('#dispatch-employment-add').prop('disabled', !canEdit || isBp);
+        // 雇入れ時の待遇明示書は、雇用している会社が渡す。BP の要員では作らせない（#1735）
+        $('#hiring-treatment-bp').toggleClass('d-none', !isBp);
+        $('#hiring-treatment-generate').prop('disabled', !canEdit || isBp);
         // 労働条件台帳（#1257）と食い違う項目をこちらの画面にも出す。自動で上書きしない。
         $.ajax({
             url: '/api/labor-conditions?engineerId=' + encodeURIComponent(engineerId),
@@ -290,12 +293,36 @@
         }).join(''));
     }
 
+    /** 明示書は交付の記録として残るため、渡し方を選んで確かめてから作る（#1735）。 */
     window.generateHiringTreatmentStatement = function () {
+        const options = ['PORTAL', 'EMAIL', 'PAPER', 'FAX', 'OTHER'].map(function (method) {
+            return '<option value="' + method + '">' + SES.escapeHtml(t('cpp.document.method.' + method, method)) + '</option>';
+        }).join('');
+        Swal.fire({
+            title: t('hiringTreatmentStatement.confirm.title', '明示書を生成して渡しますか？'),
+            html: '<p class="small">' + SES.escapeHtml(t('hiringTreatmentStatement.confirm.text',
+                    '実行すると、明示書と交付の記録が残ります。渡し方を選んでください。')) + '</p>'
+                + '<label class="form-label small" for="swalHiringDeliveryMethod">'
+                + SES.escapeHtml(t('cpp.document.method', '交付方法')) + '</label>'
+                + '<select id="swalHiringDeliveryMethod" class="form-select">' + options + '</select>',
+            icon: 'question',
+            showCancelButton: true,
+            confirmButtonText: t('hiringTreatmentStatement.btn.generate', '明示書を生成して渡す'),
+            cancelButtonText: t('common.cancel', 'キャンセル'),
+            preConfirm: function () { return document.getElementById('swalHiringDeliveryMethod').value; },
+            ...(SES.swal && typeof SES.swal.themeConfig === 'function' ? SES.swal.themeConfig() : {})
+        }).then(function (result) {
+            if (result.isConfirmed && result.value) requestHiringTreatmentStatement(result.value);
+        });
+    };
+
+    function requestHiringTreatmentStatement(deliveryMethod) {
+        const button = $('#hiring-treatment-generate').prop('disabled', true);
         $.ajax({
             url: '/api/engineers/' + engineerId + '/hiring-treatment-statements/generate',
             method: 'POST',
             contentType: 'application/json',
-            data: JSON.stringify({ documentType: 'HIRING_TREATMENT_STATEMENT', deliveryMethod: 'PORTAL' }),
+            data: JSON.stringify({ documentType: 'HIRING_TREATMENT_STATEMENT', deliveryMethod: deliveryMethod }),
             success: function (res) {
                 if (res.code === 200) {
                     Toast.success(t('hiringTreatmentStatement.msg.generated', '雇入れ時の待遇明示書を生成しました'));
@@ -307,9 +334,10 @@
             error: function (xhr) {
                 Toast.error((xhr.responseJSON && xhr.responseJSON.message)
                     || t('dispatchEmployment.loadFailed', '取得に失敗しました'));
-            }
+            },
+            complete: function () { button.prop('disabled', false); }
         });
-    };
+    }
 
     // #1092: 契約の帳票と同じく、受け取った日とメモを入れてから記録する。
     window.confirmHiringTreatmentStatement = function (deliveryId) {
