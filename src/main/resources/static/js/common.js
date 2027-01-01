@@ -1330,9 +1330,10 @@ const SES = {
             const container = document.getElementById('notification-list');
             if (!container) return;
 
+            let list;
             try {
-                const list = await SES.api.get('/api/notifications');
-                SES.notification.render(list || []);
+                list = await SES.api.get('/api/notifications') || [];
+                SES.notification.render(list);
             } catch (e) {
                 SES.notification.renderError();
                 return;
@@ -1341,6 +1342,12 @@ const SES = {
             try {
                 const count = await SES.api.get('/api/notifications/unread-count');
                 SES.notification.updateBadge(count || 0);
+                // 一覧と件数は別々に取るため、間に届いた通知で「未読N件」と「通知はありません」が
+                // 並ぶことがある。食い違った時は一覧を取り直し、それでも空なら再試行を案内する（#1778）。
+                if (count > 0 && list.length === 0) {
+                    const latest = await SES.api.get('/api/notifications').catch(() => []) || [];
+                    if (latest.length) SES.notification.render(latest); else SES.notification.renderError();
+                }
             } catch (e) { /* バッジは前回表示のまま */ }
         },
 
