@@ -119,27 +119,33 @@ public interface IntegrationConnectionMapper extends BaseMapper<IntegrationConne
                        @Param("until") LocalDateTime until,
                        @Param("now") LocalDateTime now);
 
-    /** 送信抑制を解除する（成功時・接続し直し時。#1711）。 */
-    @Update("UPDATE m_integration_connection SET send_suspended_until = NULL, "
-            + "send_suspension_kind = NULL, updated_at = #{now} "
-            + "WHERE id = #{id} AND send_suspension_kind IS NOT NULL AND deleted_flag = 0")
-    int clearSendSuspension(@Param("id") Long id, @Param("now") LocalDateTime now);
-
-    /** 読み取りの403が利用制限の可能性という印だけを解除する（取得の成功時。#1711）。 */
-    @Update("UPDATE m_integration_connection SET send_suspended_until = NULL, "
-            + "send_suspension_kind = NULL, updated_at = #{now} "
-            + "WHERE id = #{id} AND send_suspension_kind = 'FORBIDDEN_SUSPECT' AND deleted_flag = 0")
-    int clearForbiddenSuspectSending(@Param("id") Long id, @Param("now") LocalDateTime now);
-
     /**
-     * 読み取り・書き込み両方の403の印を解除する（書き込みの成功時。#1711）。
-     * 書き込みが成功すれば利用制限も書き込み権限不足も解けている。
+     * 読み取りの成功で解除してよい403の印だけを解除する（#1711）。
+     * 読み取りの利用制限の疑い（FORBIDDEN_SUSPECT）と読み取りの権限確定
+     * （FORBIDDEN_CONFIRMED）はGET成功で解けたと言えるため消す。書き込みの印
+     * （FORBIDDEN_SUSPECT_WRITE / FORBIDDEN_CONFIRMED_WRITE）は読み取り権限だけでは
+     * 解けたと言えないため残す。429の抑制（RATE_LIMITED）も、抑制中に成功した
+     * 読み取りでRetry-Afterより早く送信を再開しないよう残す。
      */
     @Update("UPDATE m_integration_connection SET send_suspended_until = NULL, "
             + "send_suspension_kind = NULL, updated_at = #{now} "
-            + "WHERE id = #{id} AND send_suspension_kind IN ('FORBIDDEN_SUSPECT', 'FORBIDDEN_SUSPECT_WRITE') "
+            + "WHERE id = #{id} AND send_suspension_kind IN ('FORBIDDEN_SUSPECT', 'FORBIDDEN_CONFIRMED') "
             + "AND deleted_flag = 0")
-    int clearForbiddenSuspectWriteSending(@Param("id") Long id, @Param("now") LocalDateTime now);
+    int clearReadForbiddenSending(@Param("id") Long id, @Param("now") LocalDateTime now);
+
+    /**
+     * 書き込みの成功で解除してよい403の印を解除する（#1711）。
+     * 利用制限の疑いは読み取り・書き込みとも、書き込みが通れば解けているため消す。
+     * 権限確定は書き込みの確定（FORBIDDEN_CONFIRMED_WRITE）だけを消し、読み取りの
+     * 確定（FORBIDDEN_CONFIRMED）はGET成功でだけ消す（書き込み権限があっても
+     * 読み取り権限が無いことがあるため）。429の抑制も残す（読み取り側と同じ理由）。
+     */
+    @Update("UPDATE m_integration_connection SET send_suspended_until = NULL, "
+            + "send_suspension_kind = NULL, updated_at = #{now} "
+            + "WHERE id = #{id} AND send_suspension_kind IN "
+            + "('FORBIDDEN_SUSPECT', 'FORBIDDEN_SUSPECT_WRITE', 'FORBIDDEN_CONFIRMED_WRITE') "
+            + "AND deleted_flag = 0")
+    int clearWriteForbiddenSending(@Param("id") Long id, @Param("now") LocalDateTime now);
 
     /** 当日のAPI呼び出し回数を1増やす。日が変わっていたら1から数え直す（#1716）。 */
     @Update("UPDATE m_integration_connection SET "

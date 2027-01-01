@@ -468,7 +468,13 @@ public class IntegrationConnectionServiceImpl
         // 読み取りの403の印と書き込みの403の印を分ける。書き込みの印は読み取りの
         // 成功では消えないため、送信前のGETが成功しても待機後の送信403で確定できる。
         String suspectKind = write ? "FORBIDDEN_SUSPECT_WRITE" : "FORBIDDEN_SUSPECT";
-        if ("FORBIDDEN_CONFIRMED".equals(kind)) {
+        if ("FORBIDDEN_CONFIRMED".equals(kind) || "FORBIDDEN_CONFIRMED_WRITE".equals(kind)) {
+            // 既に権限不足と確定している。反対側の403で印を上書きしない
+            // （書き込み確定を読み取り確定へ落とすとGET成功で消え、送信403が
+            // 再び初回扱いになって確定が遅れるため）。429で延ばされていた期限だけ戻す。
+            if (conn.getSendSuspendedUntil() != null) {
+                baseMapper.suspendSending(connectionId, kind, null, now);
+            }
             return FORBIDDEN_CONFIRMED;
         }
         if ("FORBIDDEN_SUSPECT".equals(kind) || "FORBIDDEN_SUSPECT_WRITE".equals(kind)) {
@@ -494,8 +500,13 @@ public class IntegrationConnectionServiceImpl
                         FORBIDDEN_SUSPEND_SECONDS, connectionId);
                 return FORBIDDEN_SUSPECTED;
             }
-            // 約10分待った後の試行でも403。権限・プラン誤りと確定する
-            baseMapper.suspendSending(connectionId, "FORBIDDEN_CONFIRMED", null, now);
+            // 約10分待った後の試行でも403。権限・プラン誤りと確定する。
+            // 確定の印も読み取りと書き込みを分ける。書き込みの疑いの印が付いていた
+            // 接続で読み取りが403になっても、書き込み確定へ寄せて印を落とさない
+            // （読み取り確定にするとGET成功で消え、書き込みの印まで失われるため）。
+            String confirmedKind = write || "FORBIDDEN_SUSPECT_WRITE".equals(kind)
+                    ? "FORBIDDEN_CONFIRMED_WRITE" : "FORBIDDEN_CONFIRMED";
+            baseMapper.suspendSending(connectionId, confirmedKind, null, now);
             log.warn("freee会計の403が待機後も続くため権限・プラン誤りと確定します: connectionId={}", connectionId);
             return FORBIDDEN_CONFIRMED;
         }
@@ -507,8 +518,19 @@ public class IntegrationConnectionServiceImpl
     }
 
     @Override
-    public void registerForbiddenConfirmed(Long connectionId) {
-        baseMapper.suspendSending(connectionId, "FORBIDDEN_CONFIRMED", null, LocalDateTime.now());
+    public void registerForbiddenConfirmed(Long connectionId, boolean write) {
+        IntegrationConnection conn = connectionId == null ? null : getById(connectionId);
+        if (conn == null) {
+            return;
+        }
+        // 確定の印も読み取りと書き込みを分ける。書き込みの印（疑い・確定）が既に
+        // ある接続で読み取りの権限不足が確定しても、読み取り確定へ落とさない
+        // （GET成功で書き込みの印まで消えてしまうため）。
+        String kind = conn.getSendSuspensionKind();
+        String confirmedKind = write || "FORBIDDEN_SUSPECT_WRITE".equals(kind)
+                || "FORBIDDEN_CONFIRMED_WRITE".equals(kind)
+                ? "FORBIDDEN_CONFIRMED_WRITE" : "FORBIDDEN_CONFIRMED";
+        baseMapper.suspendSending(connectionId, confirmedKind, null, LocalDateTime.now());
     }
 
     @Override
@@ -517,25 +539,19 @@ public class IntegrationConnectionServiceImpl
             return;
         }
         try {
-            // 読み取りの成功では読み取りの印だけを消す。書き込みの印は書き込みの
-            // 成功でだけ消す（読み取りの権限があっても書き込みの権限が無いことがある）。
+            // 読み取りの成功では読み取りの印（疑い・確定）だけを消す。書き込みの印は
+            // 書き込みの成功でだけ消す（読み取りの権限があっても書き込みの権限が
+            // 無いことがある）。書き込みの成功でも読み取りの確定は消さない。
             if (write) {
-                baseMapper.clearForbiddenSuspectWriteSending(connectionId, LocalDateTime.now());
+                baseMapper.clearWriteForbiddenSending(connectionId, LocalDateTime.now());
             } else {
-                baseMapper.clearForbiddenSuspectSending(connectionId, LocalDateTime.now());
+                baseMapper.clearReadForbiddenSending(connectionId, LocalDateTime.now());
             }
         } catch (Exception e) {
             // 取得・送信自体は成功している。印の解除失敗で成功を失敗に変えない
             // （次の成功で解除し直す。古い印は1時間超で初回扱いになる）。
             log.warn("freee会計の403の印の解除に失敗しました: connectionId={} error_type={}",
                     connectionId, e.getClass().getSimpleName());
-        }
-    }
-
-    @Override
-    public void clearSendSuspension(Long connectionId) {
-        if (connectionId != null) {
-            baseMapper.clearSendSuspension(connectionId, LocalDateTime.now());
         }
     }
 
@@ -561,7 +577,14 @@ public class IntegrationConnectionServiceImpl
         if (conn.getSendSuspendedUntil() != null && conn.getSendSuspendedUntil().isAfter(until)) {
             return; // 既により長い抑制がかかっている
         }
-        baseMapper.suspendSending(connectionId, "RATE_LIMITED", until, now);
+        // 権限確定・書き込みの印は429で上書きしない。RATE_LIMITEDに変わると
+        // 読み取りの成功等で印が消え、送信403が再び「初めての403」になって
+        // 権限確定が遅れるため、印は残して期限だけRetry-Afterまで延ばす。
+        String kind = conn.getSendSuspensionKind();
+        String suspensionKind = "FORBIDDEN_CONFIRMED".equals(kind)
+                || "FORBIDDEN_CONFIRMED_WRITE".equals(kind)
+                || "FORBIDDEN_SUSPECT_WRITE".equals(kind) ? kind : "RATE_LIMITED";
+        baseMapper.suspendSending(connectionId, suspensionKind, until, now);
         log.warn("freee会計の429で接続の送信を{}秒止めます: connectionId={}", waitSeconds, connectionId);
     }
 

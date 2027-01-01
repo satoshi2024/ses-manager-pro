@@ -2382,7 +2382,7 @@ class FreeeAccountingProviderTest {
         assertThat(second.getErrorCode()).isEqualTo("PLAN_LIMITATION");
         assertThat(second.isRetryable()).isFalse();
         assertThat(connectionService.getById(testConnection.getId()).getSendSuspensionKind())
-                .isEqualTo("FORBIDDEN_CONFIRMED");
+                .isEqualTo("FORBIDDEN_CONFIRMED_WRITE");
     }
 
     @Test
@@ -2425,6 +2425,82 @@ class FreeeAccountingProviderTest {
         mockServer.verify();
         assertThat(result.isFetchFailed()).isFalse();
         assertThat(connectionService.getById(testConnection.getId()).getSendSuspensionKind()).isNull();
+    }
+
+
+    @Test
+    @DisplayName("#1711: 権限不足と分かる書き込み403は書き込み確定になり、GET成功では消えず書き込み成功で消えること")
+    void writePermissionForbidden_confirmedWrite_clearedOnlyByWriteSuccess() {
+        CanonicalSalesInvoice invoice = CanonicalSalesInvoice.builder()
+                .invoiceId(1712L).invoiceNo("INV-WRITE-CONFIRMED").total(new BigDecimal("200000"))
+                .details(List.of(CanonicalSalesInvoice.Detail.builder()
+                        .description("SES請求").amount(new BigDecimal("200000"))
+                        .accountItemCode("4001").taxCode("129").build()))
+                .build();
+        mockServer.expect(requestTo("https://api.freee.co.jp/api/1/deals"))
+                .andExpect(method(HttpMethod.POST))
+                .andRespond(withStatus(HttpStatus.FORBIDDEN)
+                        .body("{\"code\": \"user_do_not_have_permission\"}")
+                        .contentType(MediaType.APPLICATION_JSON));
+        CanonicalDealResult denied = freeeProvider.upsertSalesInvoice(testConnection, invoice);
+        mockServer.verify();
+        assertThat(denied.isSuccess()).isFalse();
+        assertThat(denied.getErrorCode()).isEqualTo("PLAN_LIMITATION");
+        assertThat(connectionService.getById(testConnection.getId()).getSendSuspensionKind())
+                .isEqualTo("FORBIDDEN_CONFIRMED_WRITE");
+
+        // GETが成功しても書き込みの確定は消えない
+        mockServer.reset();
+        String depositsUrl = "https://api.freee.co.jp/api/1/wallet_txns?company_id=99999"
+                + "&walletable_type=bank_account&entry_side=income"
+                + "&start_date=2026-08-01&end_date=2026-08-31&limit=100&offset=0";
+        mockServer.expect(requestTo(depositsUrl)).andExpect(method(HttpMethod.GET))
+                .andRespond(withSuccess("{\"wallet_txns\": []}", MediaType.APPLICATION_JSON));
+        assertThat(freeeProvider.fetchBankDeposits(testConnection,
+                LocalDate.of(2026, 8, 1), LocalDate.of(2026, 8, 31))).isEmpty();
+        mockServer.verify();
+        assertThat(connectionService.getById(testConnection.getId()).getSendSuspensionKind())
+                .isEqualTo("FORBIDDEN_CONFIRMED_WRITE");
+
+        // 書き込みが成功したら消える
+        mockServer.reset();
+        mockServer.expect(requestTo("https://api.freee.co.jp/api/1/deals"))
+                .andExpect(method(HttpMethod.POST))
+                .andRespond(withSuccess("{\"deal\": {\"id\": 57112, \"company_id\": 99999, \"amount\": 200000}}",
+                        MediaType.APPLICATION_JSON));
+        CanonicalDealResult created = freeeProvider.upsertSalesInvoice(testConnection, invoice);
+        mockServer.verify();
+        assertThat(created.isSuccess()).isTrue();
+        assertThat(connectionService.getById(testConnection.getId()).getSendSuspensionKind()).isNull();
+    }
+
+    @Test
+    @DisplayName("#1711: 権限不足と分かる読み取り403は読み取り確定になり、GET成功で消えること")
+    void readPermissionForbidden_confirmedRead_clearedByGetSuccess() {
+        String depositsUrl = "https://api.freee.co.jp/api/1/wallet_txns?company_id=99999"
+                + "&walletable_type=bank_account&entry_side=income"
+                + "&start_date=2026-08-01&end_date=2026-08-31&limit=100&offset=0";
+        mockServer.expect(requestTo(depositsUrl)).andExpect(method(HttpMethod.GET))
+                .andRespond(withStatus(HttpStatus.FORBIDDEN)
+                        .body("{\"code\": \"user_do_not_have_permission\"}")
+                        .contentType(MediaType.APPLICATION_JSON));
+        assertThatThrownBy(() -> freeeProvider.fetchBankDeposits(testConnection,
+                LocalDate.of(2026, 8, 1), LocalDate.of(2026, 8, 31)))
+                .isInstanceOf(com.ses.common.exception.BusinessException.class)
+                .hasMessage("error.accounting.freeeForbidden");
+        mockServer.verify();
+        assertThat(connectionService.getById(testConnection.getId()).getSendSuspensionKind())
+                .isEqualTo("FORBIDDEN_CONFIRMED");
+
+        mockServer.reset();
+        mockServer.expect(requestTo(depositsUrl)).andExpect(method(HttpMethod.GET))
+                .andRespond(withSuccess("{\"wallet_txns\": []}", MediaType.APPLICATION_JSON));
+        assertThat(freeeProvider.fetchBankDeposits(testConnection,
+                LocalDate.of(2026, 8, 1), LocalDate.of(2026, 8, 31))).isEmpty();
+        mockServer.verify();
+        IntegrationConnection cleared = connectionService.getById(testConnection.getId());
+        assertThat(cleared.getSendSuspensionKind()).isNull();
+        assertThat(cleared.getSendSuspendedUntil()).isNull();
     }
 
 }

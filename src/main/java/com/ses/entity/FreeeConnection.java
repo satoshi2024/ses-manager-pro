@@ -32,7 +32,9 @@ public class FreeeConnection extends BaseEntity {
     /**
      * 送信抑制の種別（#1711）: FORBIDDEN_SUSPECT（読み取りの403）/
      * FORBIDDEN_SUSPECT_WRITE（書き込みの403。書き込みの成功でだけ消える）/
-     * FORBIDDEN_CONFIRMED / RATE_LIMITED。
+     * FORBIDDEN_CONFIRMED（読み取りの権限確定。GET成功で消える）/
+     * FORBIDDEN_CONFIRMED_WRITE（書き込みの権限確定。書き込みの成功でだけ消える）/
+     * RATE_LIMITED。
      */
     private String sendSuspensionKind;
 }

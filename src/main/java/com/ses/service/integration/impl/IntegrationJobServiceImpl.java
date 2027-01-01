@@ -227,11 +227,10 @@ public class IntegrationJobServiceImpl extends ServiceImpl<IntegrationJobMapper,
             return;
         }
 
-        // #1711: 送信（書き込み）が成功したら接続の送信抑制をすべて解く
-        // （書き込みの403の印もここで消える）
-        if (integrationConnectionMapper != null && job.getConnectionId() != null) {
-            integrationConnectionMapper.clearSendSuspension(job.getConnectionId(), LocalDateTime.now());
-        }
+        // #1711: ここでは接続の送信抑制を解かない。ジョブの成功には、既存取引の
+        // 採用・取消済みの確認など読み取りだけで終わる成功も含まれるため、無条件に
+        // 解くと書き込みの403の印・権限確定まで消えてしまう。実際に書き込みが
+        // 成功した場合はProvider側（executeWith401Recovery）が書き込みの印を消す。
         recordEvent(jobId, fromStatus, "SUCCEEDED", SafeErrorPolicy.safeJobMessage("SUCCESS", safeDetail));
     }
 

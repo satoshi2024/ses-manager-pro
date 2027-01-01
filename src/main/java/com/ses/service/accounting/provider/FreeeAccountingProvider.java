@@ -1494,8 +1494,8 @@ public class FreeeAccountingProvider implements AccountingProvider {
     }
 
     /**
-     * @param write 書き込み（POST・DELETE）なら true。成功したら読み取り・書き込み
-     *              両方の403の印を消す。読み取りの成功では読み取りの印だけを消す。
+     * @param write 書き込み（POST・DELETE）なら true。成功したら利用制限の疑い（両方）と
+     *              書き込みの権限確定を消す。読み取りの成功では読み取りの印だけを消す。
      */
     private <T> ResponseEntity<T> executeWith401Recovery(IntegrationConnection connection,
                                                          RestExecution<T> execution,
@@ -1515,10 +1515,10 @@ public class FreeeAccountingProvider implements AccountingProvider {
             // #1716: 日次上限の接近を数える（401後の再送も1回として数える）
             connectionService.recordApiCall(connection.getId());
             ResponseEntity<T> response = execution.execute(headers);
-            // #1711: 成功すれば利用制限の可能性という403の印は解けたものとして消す。
-            // ただし読み取りの成功で消すのは読み取りの印だけ。書き込みの印まで消すと、
-            // 送信前のGETが成功するたびに印が消え、書き込み権限不足の403がいつまでも
-            // 「利用制限の可能性」のまま確定しない。
+            // #1711: 成功すれば解けたと言える403の印だけを消す。読み取りの成功で消すのは
+            // 読み取りの印（疑い・確定）だけ。書き込みの印まで消すと、送信前のGETが
+            // 成功するたびに印が消え、書き込み権限不足の403がいつまでも
+            // 「利用制限の可能性」のまま確定しない。書き込みの成功では書き込みの確定を消す。
             connectionService.clearForbiddenSuspect(connection.getId(), write);
             return response;
         } catch (HttpClientErrorException httpEx) {
@@ -1636,7 +1636,7 @@ public class FreeeAccountingProvider implements AccountingProvider {
         String errorType = safeFreeeErrorType(httpEx);
         String reqId = extractRequestId(httpEx.getResponseHeaders());
         if ("user_do_not_have_permission".equals(errorType)) {
-            connectionService.registerForbiddenConfirmed(connection.getId());
+            connectionService.registerForbiddenConfirmed(connection.getId(), write);
             log.warn("freee forbidden (permission): status_code=403 error_type={} error_code=PLAN_LIMITATION",
                     errorType);
             return CanonicalDealResult.builder()

@@ -311,7 +311,7 @@ class FreeeIntegrationServiceApiTest {
         assertEquals(403, second.getCode());
         assertEquals("error.payroll.permissionDenied", second.getMessage());
         verify(connectionMapper).suspendSending(any(),
-                org.mockito.ArgumentMatchers.eq("FORBIDDEN_CONFIRMED"), any(), any());
+                org.mockito.ArgumentMatchers.eq("FORBIDDEN_CONFIRMED_WRITE"), any(), any());
         server.verify();
     }
 
@@ -344,6 +344,65 @@ class FreeeIntegrationServiceApiTest {
         verify(connectionMapper).suspendSending(any(),
                 org.mockito.ArgumentMatchers.eq("FORBIDDEN_SUSPECT_WRITE"), any(), any());
         server.verify();
+    }
+
+    @Test
+    void 読み取り403で権限確定した後に取得成功で印が消え_次の403は初回として待つ_1711() {
+        // 待機明けの読み取り403で権限不足と確定する（読み取りの確定印）
+        connection.setSendSuspensionKind("FORBIDDEN_SUSPECT");
+        connection.setSendSuspendedUntil(LocalDateTime.now().minusMinutes(1));
+        server.expect(once(), requestTo("https://api.freee.co.jp/hr/api/v1/attendance/updated"))
+                .andRespond(withStatus(org.springframework.http.HttpStatus.FORBIDDEN)
+                        .body("{\"error\":\"access_denied\"}")
+                        .contentType(MediaType.APPLICATION_JSON));
+        BusinessException confirmed = assertThrows(BusinessException.class,
+                () -> service.apiGet("/hr/api/v1/attendance/updated"));
+        assertEquals(403, confirmed.getCode());
+        assertEquals("error.payroll.permissionDenied", confirmed.getMessage());
+        verify(connectionMapper).suspendSending(any(),
+                org.mockito.ArgumentMatchers.eq("FORBIDDEN_CONFIRMED"), any(), any());
+
+        // freee側で権限を直してGETが成功したら、読み取りの確定印は消える
+        server.verify();
+        server.reset();
+        connection.setSendSuspensionKind("FORBIDDEN_CONFIRMED");
+        connection.setSendSuspendedUntil(null);
+        server.expect(once(), requestTo("https://api.freee.co.jp/hr/api/v1/attendance/updated"))
+                .andRespond(withSuccess("{\"records\":[]}", MediaType.APPLICATION_JSON));
+        service.apiGet("/hr/api/v1/attendance/updated");
+        server.verify();
+        verify(connectionMapper).clearReadSendSuspension(any(), any());
+        assertEquals(null, connection.getSendSuspensionKind(),
+                "読み取りの権限確定の印はGET成功で消える");
+
+        // 後日の一時的な403は権限不足と即断せず、初回として約10分待つ
+        server.reset();
+        server.expect(once(), requestTo("https://api.freee.co.jp/hr/api/v1/attendance/updated"))
+                .andRespond(withStatus(org.springframework.http.HttpStatus.FORBIDDEN)
+                        .body("{\"error\":\"access_denied\"}")
+                        .contentType(MediaType.APPLICATION_JSON));
+        BusinessException firstAgain = assertThrows(BusinessException.class,
+                () -> service.apiGet("/hr/api/v1/attendance/updated"));
+        assertEquals(429, firstAgain.getCode(), "印が消えた後の403は初回として待つ");
+        assertEquals("error.payroll.rateLimitSuspected", firstAgain.getMessage());
+        assertEquals(600, firstAgain.getRetryAfterSeconds());
+        verify(connectionMapper).suspendSending(any(),
+                org.mockito.ArgumentMatchers.eq("FORBIDDEN_SUSPECT"), any(), any());
+        server.verify();
+    }
+
+    @Test
+    void 書き込み403で権限確定した印は取得成功で消えない_1711() {
+        connection.setSendSuspensionKind("FORBIDDEN_CONFIRMED_WRITE");
+        connection.setSendSuspendedUntil(null);
+        server.expect(once(), requestTo("https://api.freee.co.jp/hr/api/v1/attendance/updated"))
+                .andRespond(withSuccess("{\"records\":[]}", MediaType.APPLICATION_JSON));
+        service.apiGet("/hr/api/v1/attendance/updated");
+        server.verify();
+        verify(connectionMapper, never()).clearSendSuspension(any(), any());
+        verify(connectionMapper, never()).clearReadSendSuspension(any(), any());
+        assertEquals("FORBIDDEN_CONFIRMED_WRITE", connection.getSendSuspensionKind(),
+                "読み取りの成功で書き込みの権限確定の印を消さない");
     }
 
     @Test

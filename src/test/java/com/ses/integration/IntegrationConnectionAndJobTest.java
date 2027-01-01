@@ -635,7 +635,7 @@ class IntegrationConnectionAndJobTest {
         assertThat(connectionService.registerForbidden(conn.getId(), true))
                 .isEqualTo(IntegrationConnectionService.FORBIDDEN_CONFIRMED);
         assertThat(connectionService.getById(conn.getId()).getSendSuspensionKind())
-                .isEqualTo("FORBIDDEN_CONFIRMED");
+                .isEqualTo("FORBIDDEN_CONFIRMED_WRITE");
 
         // 書き込みの印は書き込みの成功で消える（1時間超の古い印は初回扱いのまま）
         IntegrationConnection stale = connectionService.getOrCreateConnection("tenant-1711-write-stale", 115L, "freee", "accounting");
@@ -714,6 +714,138 @@ class IntegrationConnectionAndJobTest {
         assertThat(jobService.listEvents(unknownThenWait.getId()))
                 .extracting(com.ses.entity.IntegrationJobEvent::getToStatus)
                 .contains(IntegrationJobService.RESULT_UNKNOWN_EVENT);
+    }
+
+    @Test
+    @DisplayName("#1711: 権限確定の印は読み取りと書き込みで分かれ、反対側の成功では消えないこと")
+    void forbiddenConfirmed_splitByReadWrite_clearedOnlyBySameSideSuccess() {
+        // 読み取りの確定: 書き込みの成功では消えず、GET成功で消える
+        IntegrationConnection readConn = connectionService.getOrCreateConnection(
+                "tenant-1711-confirmed-read", 116L, "freee", "accounting");
+        connectionService.registerForbiddenConfirmed(readConn.getId(), false);
+        assertThat(connectionService.getById(readConn.getId()).getSendSuspensionKind())
+                .isEqualTo("FORBIDDEN_CONFIRMED");
+        connectionService.clearForbiddenSuspect(readConn.getId(), true);
+        assertThat(connectionService.getById(readConn.getId()).getSendSuspensionKind())
+                .isEqualTo("FORBIDDEN_CONFIRMED");
+        connectionService.clearForbiddenSuspect(readConn.getId(), false);
+        assertThat(connectionService.getById(readConn.getId()).getSendSuspensionKind()).isNull();
+
+        // 書き込みの確定: GET成功では消えず、書き込みの成功で消える。
+        // 反対側（読み取り）の403でも読み取り確定へ落とさない
+        IntegrationConnection writeConn = connectionService.getOrCreateConnection(
+                "tenant-1711-confirmed-write", 117L, "freee", "accounting");
+        connectionService.registerForbiddenConfirmed(writeConn.getId(), true);
+        assertThat(connectionService.getById(writeConn.getId()).getSendSuspensionKind())
+                .isEqualTo("FORBIDDEN_CONFIRMED_WRITE");
+        assertThat(connectionService.registerForbidden(writeConn.getId(), false))
+                .isEqualTo(IntegrationConnectionService.FORBIDDEN_CONFIRMED);
+        assertThat(connectionService.getById(writeConn.getId()).getSendSuspensionKind())
+                .isEqualTo("FORBIDDEN_CONFIRMED_WRITE");
+        connectionService.clearForbiddenSuspect(writeConn.getId(), false);
+        assertThat(connectionService.getById(writeConn.getId()).getSendSuspensionKind())
+                .isEqualTo("FORBIDDEN_CONFIRMED_WRITE");
+        connectionService.clearForbiddenSuspect(writeConn.getId(), true);
+        assertThat(connectionService.getById(writeConn.getId()).getSendSuspensionKind()).isNull();
+
+        // 書き込みの疑いの印がある接続で読み取りの権限不足が確定しても印を落とさない
+        IntegrationConnection suspectWrite = connectionService.getOrCreateConnection(
+                "tenant-1711-confirmed-no-downgrade", 118L, "freee", "accounting");
+        assertThat(connectionService.registerForbidden(suspectWrite.getId(), true))
+                .isEqualTo(IntegrationConnectionService.FORBIDDEN_SUSPECTED);
+        connectionService.registerForbiddenConfirmed(suspectWrite.getId(), false);
+        assertThat(connectionService.getById(suspectWrite.getId()).getSendSuspensionKind())
+                .isEqualTo("FORBIDDEN_CONFIRMED_WRITE");
+
+        // 書き込みの疑いの印の待機明けに読み取りが403でも書き込み確定へ寄せる
+        IntegrationConnection crossConn = connectionService.getOrCreateConnection(
+                "tenant-1711-confirmed-cross", 119L, "freee", "accounting");
+        assertThat(connectionService.registerForbidden(crossConn.getId(), true))
+                .isEqualTo(IntegrationConnectionService.FORBIDDEN_SUSPECTED);
+        jdbcTemplate.update("UPDATE m_integration_connection SET send_suspended_until = ? WHERE id = ?",
+                java.sql.Timestamp.valueOf(java.time.LocalDateTime.now().minusMinutes(1)), crossConn.getId());
+        assertThat(connectionService.registerForbidden(crossConn.getId(), false))
+                .isEqualTo(IntegrationConnectionService.FORBIDDEN_CONFIRMED);
+        assertThat(connectionService.getById(crossConn.getId()).getSendSuspensionKind())
+                .isEqualTo("FORBIDDEN_CONFIRMED_WRITE");
+    }
+
+    @Test
+    @DisplayName("#1711/#1716: 429は権限確定・書き込みの印を上書きせず期限だけ延ばすこと")
+    void registerRateLimited_preservesConfirmedAndWriteSuspect() {
+        // 書き込みの疑いの印: 429でRATE_LIMITEDに変わらず、期限だけ延びる
+        IntegrationConnection suspectWrite = connectionService.getOrCreateConnection(
+                "tenant-1716-keep-write-suspect", 123L, "freee", "accounting");
+        assertThat(connectionService.registerForbidden(suspectWrite.getId(), true))
+                .isEqualTo(IntegrationConnectionService.FORBIDDEN_SUSPECTED);
+        connectionService.registerRateLimited(suspectWrite.getId(), 3600);
+        IntegrationConnection kept = connectionService.getById(suspectWrite.getId());
+        assertThat(kept.getSendSuspensionKind()).isEqualTo("FORBIDDEN_SUSPECT_WRITE");
+        assertThat(kept.getSendSuspendedUntil())
+                .isAfter(java.time.LocalDateTime.now().plusMinutes(50));
+
+        // 書き込みの確定: 429でも印は残り、待機明けの403で期限が確定状態に戻る
+        IntegrationConnection confirmedWrite = connectionService.getOrCreateConnection(
+                "tenant-1716-keep-confirmed-write", 124L, "freee", "accounting");
+        connectionService.registerForbiddenConfirmed(confirmedWrite.getId(), true);
+        connectionService.registerRateLimited(confirmedWrite.getId(), 600);
+        IntegrationConnection keptConfirmed = connectionService.getById(confirmedWrite.getId());
+        assertThat(keptConfirmed.getSendSuspensionKind()).isEqualTo("FORBIDDEN_CONFIRMED_WRITE");
+        assertThat(keptConfirmed.getSendSuspendedUntil())
+                .isAfter(java.time.LocalDateTime.now().plusMinutes(9));
+        jdbcTemplate.update("UPDATE m_integration_connection SET send_suspended_until = ? WHERE id = ?",
+                java.sql.Timestamp.valueOf(java.time.LocalDateTime.now().minusMinutes(1)),
+                confirmedWrite.getId());
+        assertThat(connectionService.registerForbidden(confirmedWrite.getId(), true))
+                .isEqualTo(IntegrationConnectionService.FORBIDDEN_CONFIRMED);
+        IntegrationConnection reconfirmed = connectionService.getById(confirmedWrite.getId());
+        assertThat(reconfirmed.getSendSuspensionKind()).isEqualTo("FORBIDDEN_CONFIRMED_WRITE");
+        assertThat(reconfirmed.getSendSuspendedUntil()).isNull();
+
+        // 読み取りの確定も429で上書きしない
+        IntegrationConnection confirmedRead = connectionService.getOrCreateConnection(
+                "tenant-1716-keep-confirmed-read", 125L, "freee", "accounting");
+        connectionService.registerForbiddenConfirmed(confirmedRead.getId(), false);
+        connectionService.registerRateLimited(confirmedRead.getId(), 600);
+        assertThat(connectionService.getById(confirmedRead.getId()).getSendSuspensionKind())
+                .isEqualTo("FORBIDDEN_CONFIRMED");
+
+        // 印が無ければ従来どおりRATE_LIMITEDになる
+        IntegrationConnection plain = connectionService.getOrCreateConnection(
+                "tenant-1716-plain-rate-limited", 126L, "freee", "accounting");
+        connectionService.registerRateLimited(plain.getId(), 600);
+        assertThat(connectionService.getById(plain.getId()).getSendSuspensionKind())
+                .isEqualTo("RATE_LIMITED");
+    }
+
+    @Test
+    @DisplayName("#1711: ジョブの成功では接続の送信抑制を解かないこと（読み取りだけの成功で書き込みの印を消さない）")
+    void markSucceeded_doesNotClearSendSuspension() {
+        // 書き込みの権限確定が付いた接続のジョブが成功しても確定は残る
+        IntegrationConnection confirmed = connectionService.getOrCreateConnection(
+                "tenant-1711-job-success-confirmed", 127L, "freee", "accounting");
+        connectionService.registerForbiddenConfirmed(confirmed.getId(), true);
+        IntegrationJob confirmedJob = jobService.createJob(confirmed.getId(), "SALES_INVOICE_SYNC",
+                "INVOICE", 17113L, "INV-1711-JOB-SUCCESS-CONFIRMED", "hash-job-success-confirmed");
+        assertThat(jobService.claimJob(confirmedJob.getId())).isNotNull();
+        jobService.markSucceeded(confirmedJob.getId(), "EXT-17113", "REQ-17113", "連携成功");
+        assertThat(jobService.getById(confirmedJob.getId()).getStatus()).isEqualTo("SUCCEEDED");
+        assertThat(connectionService.getById(confirmed.getId()).getSendSuspensionKind())
+                .isEqualTo("FORBIDDEN_CONFIRMED_WRITE");
+
+        // 書き込みの疑いの印（待機明け）もジョブ成功では消えない
+        IntegrationConnection suspect = connectionService.getOrCreateConnection(
+                "tenant-1711-job-success-suspect", 128L, "freee", "accounting");
+        assertThat(connectionService.registerForbidden(suspect.getId(), true))
+                .isEqualTo(IntegrationConnectionService.FORBIDDEN_SUSPECTED);
+        jdbcTemplate.update("UPDATE m_integration_connection SET send_suspended_until = ? WHERE id = ?",
+                java.sql.Timestamp.valueOf(java.time.LocalDateTime.now().minusMinutes(1)), suspect.getId());
+        IntegrationJob suspectJob = jobService.createJob(suspect.getId(), "DEPOSIT_RECONCILE_SYNC",
+                "BANK_DEPOSIT", 17114L, "DEPOSIT-RECONCILE:JOB-SUCCESS", "hash-job-success-suspect");
+        assertThat(jobService.claimJob(suspectJob.getId())).isNotNull();
+        jobService.markSucceeded(suspectJob.getId(), "EXT-17114", "REQ-17114", "連携成功");
+        assertThat(connectionService.getById(suspect.getId()).getSendSuspensionKind())
+                .isEqualTo("FORBIDDEN_SUSPECT_WRITE");
     }
 
 }
