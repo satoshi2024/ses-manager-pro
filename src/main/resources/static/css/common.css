@@ -192,6 +192,21 @@
     color: var(--text-primary) !important;
     border-color: var(--border-color) !important;
 }
+/* 上で個別に挙げていない .bg-light / .bg-white（カードの見出し・枠・バッジ・入力欄・モーダルの中）も
+   白いまま残さない（#1744）。画像の下地の白（ロゴ・角印の .img-thumbnail）は画像の見え方が変わるので残す。 */
+:root:not([data-bs-theme="light"]) .bg-light:not(.img-thumbnail),
+[data-bs-theme="dark"] .bg-light:not(.img-thumbnail),
+:root:not([data-bs-theme="light"]) .bg-white:not(.img-thumbnail),
+[data-bs-theme="dark"] .bg-white:not(.img-thumbnail) {
+    background-color: var(--bg-tertiary) !important;
+    border-color: var(--border-color) !important;
+}
+:root:not([data-bs-theme="light"]) .bg-light:not(.img-thumbnail):not(.text-muted),
+[data-bs-theme="dark"] .bg-light:not(.img-thumbnail):not(.text-muted),
+:root:not([data-bs-theme="light"]) .bg-white:not(.img-thumbnail):not(.text-muted),
+[data-bs-theme="dark"] .bg-white:not(.img-thumbnail):not(.text-muted) {
+    color: var(--text-primary) !important;
+}
 :root:not([data-bs-theme="light"]) .content-area .text-danger,
 [data-bs-theme="dark"] .content-area .text-danger,
 :root:not([data-bs-theme="light"]) .modal .text-danger,

@@ -67,14 +67,26 @@ const DispatchReport = (function () {
             method: 'GET',
             success: function (res) {
                 const select = $('#dr-office');
+                const previous = select.val();
+                const offices = res.data || [];
                 select.empty();
-                (res.data || []).forEach(function (office) {
+                offices.forEach(function (office) {
                     select.append('<option value="' + office.id + '">' + esc(office.name) + '</option>');
                 });
-                if ((res.data || []).length) load();
+                // 取り直しても、選んでいた事業所が残っていれば選んだままにし、入力中の内容を読み直しで消さない（#1742）。
+                if (offices.some(function (office) { return String(office.id) === previous; })) {
+                    select.val(previous);
+                    return;
+                }
+                if (offices.length) load();
             },
             error: function (err) { Toast.error(errorMessage(err)); }
         });
+    }
+
+    // 「派遣元事業所」タブで変わったときに選択肢を取り直す（#1742）。画面に無いタブでは何もしない。
+    function refreshOffices() {
+        if (document.getElementById('dispatch-report-pane')) loadOffices();
     }
 
     function officeId() { return Number($('#dr-office').val()); }
@@ -101,7 +113,11 @@ const DispatchReport = (function () {
 
     function load() {
         // 事業所未選択でも、空欄の事業年度は知らせを出す（短絡で握り潰さない。#1117）。
-        if (!fiscalYearValid() || !officeId()) return;
+        if (!fiscalYearValid()) return;
+        if (!officeId()) {
+            Toast.warning(t('dispatchReport.validation.officeRequired'));
+            return;
+        }
         $.ajax({
             url: '/api/dispatch-management/annual-report/summary?officeId=' + officeId()
                 + '&fiscalYear=' + fiscalYear(),
@@ -587,6 +603,7 @@ const DispatchReport = (function () {
 
     return {
         load: load,
+        refreshOffices: refreshOffices,
         saveDraft: saveDraft,
         confirm: confirm,
         addAdjustment: addAdjustment,

@@ -156,6 +156,15 @@ function dispatchOfficePayload(office) {
     };
 }
 
+// 事業所の登録・編集・有効無効・削除の後は、一覧だけでなく「情報提供」「事業報告」「管理台帳」タブの
+// 事業所の選択肢も取り直す（#1742）。画面を読み直すまで選べないままにしない。
+function refreshDispatchOffices() {
+    loadDispatchOffices();
+    if (typeof DispatchMargin !== 'undefined') DispatchMargin.refreshOffices();
+    if (typeof DispatchReport !== 'undefined') DispatchReport.refreshOffices();
+    if (typeof DispatchLedger !== 'undefined') DispatchLedger.refreshOffices();
+}
+
 function saveDispatchOffice() {
     if (!$('#dispatch-office-form')[0].checkValidity()) {
         $('#dispatch-office-form')[0].reportValidity();
@@ -191,7 +200,7 @@ function saveDispatchOffice() {
             if (res.code === 200) {
                 Toast.success(SES.i18n.t('dispatchMgmt.msg.saved'));
                 dispatchOfficeModal.hide();
-                loadDispatchOffices();
+                refreshDispatchOffices();
             } else {
                 Toast.error(res.message || SES.i18n.t('common.msg.saveFail'));
             }
@@ -201,7 +210,7 @@ function saveDispatchOffice() {
             // 入力エラー・競合（400・409）はサーバーの理由を表示し、通信エラーに丸めない。
             Toast.error(dispatchMgmtErrorMessage(err) || SES.i18n.t('common.msg.saveFail'));
             if (err && err.status === 409) {
-                loadDispatchOffices();
+                refreshDispatchOffices();
             }
         }
     }));
@@ -230,7 +239,7 @@ function toggleDispatchOfficeStatus(id) {
             success: function (res) {
                 if (res.code === 200) {
                     Toast.success(SES.i18n.t('dispatchMgmt.msg.saved'));
-                    loadDispatchOffices();
+                    refreshDispatchOffices();
                 } else {
                     Toast.error(res.message || SES.i18n.t('common.msg.saveFail'));
                 }
@@ -238,7 +247,7 @@ function toggleDispatchOfficeStatus(id) {
             error: function (err) {
                 console.error(err);
                 Toast.error(dispatchMgmtErrorMessage(err) || SES.i18n.t('common.msg.saveFail'));
-                loadDispatchOffices();
+                refreshDispatchOffices();
             }
         });
     });
@@ -264,7 +273,7 @@ function deleteDispatchOffice(id) {
             success: function (res) {
                 if (res.code === 200) {
                     Toast.success(SES.i18n.t('dispatchMgmt.msg.deleted'));
-                    loadDispatchOffices();
+                    refreshDispatchOffices();
                 } else {
                     Toast.error(res.message || SES.i18n.t('common.msg.deleteFail'));
                 }
@@ -273,7 +282,7 @@ function deleteDispatchOffice(id) {
                 console.error(err);
                 // 使用中で消せない場合（409）はサーバーの理由を表示する。
                 Toast.error(dispatchMgmtErrorMessage(err) || SES.i18n.t('common.msg.deleteFail'));
-                loadDispatchOffices();
+                refreshDispatchOffices();
             }
         });
     });
