@@ -147,7 +147,7 @@ $(function () {
     }
 
     function renderRowsTable(sections) {
-        let html = '<table class="table table-sm table-bordered mb-0"><thead><tr><th>' + GL.esc(t('gl.ye.code')) + '</th><th>' + GL.esc(t('gl.ye.account')) + '</th><th class="text-end">' + GL.esc(t('gl.ye.js.amountYen')) + '</th></tr></thead><tbody>';
+        let html = '<div class="table-responsive"><table class="table table-sm table-bordered mb-0"><thead><tr><th>' + GL.esc(t('gl.ye.code')) + '</th><th>' + GL.esc(t('gl.ye.account')) + '</th><th class="text-end">' + GL.esc(t('gl.ye.js.amountYen')) + '</th></tr></thead><tbody>';
         sections.forEach(function (sec) {
             if (sec.header) html += '<tr class="table-light"><td colspan="3" class="fw-bold small">' + GL.esc(sec.header) + '</td></tr>';
             (sec.rows || []).forEach(function (r) {
@@ -155,7 +155,7 @@ $(function () {
             });
             html += '<tr class="' + (sec.highlight ? 'table-primary fw-bold' : 'fw-bold') + '"><td colspan="2" class="text-end">' + GL.esc(sec.totalLabel) + '</td><td class="text-end">' + GL.yen(sec.total) + '</td></tr>';
         });
-        html += '</tbody></table>';
+        html += '</tbody></table></div>';
         return html;
     }
 
@@ -215,7 +215,7 @@ $(function () {
             ]));
 
             const sce = b.equityChanges;
-            let sHtml = '<table class="table table-sm table-bordered mb-0"><thead><tr><th>' + GL.esc(t('gl.ye.js.sceItem')) + '</th>';
+            let sHtml = '<div class="table-responsive"><table class="table table-sm table-bordered mb-0"><thead><tr><th>' + GL.esc(t('gl.ye.js.sceItem')) + '</th>';
             (sce.columns || []).forEach(function (c) { sHtml += '<th class="text-end">' + GL.esc(c.accountName) + '</th>'; });
             sHtml += '<th class="text-end">' + GL.esc(t('gl.js.total')) + '</th></tr></thead><tbody>';
             (sce.rows || []).forEach(function (r) {
@@ -225,7 +225,7 @@ $(function () {
                 });
                 sHtml += '<td class="text-end fw-bold">' + GL.yen(r.total) + '</td></tr>';
             });
-            sHtml += '</tbody></table>';
+            sHtml += '</tbody></table></div>';
             $('#yeSceBox').html(sHtml);
 
             if (b.notes) {

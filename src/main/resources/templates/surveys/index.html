@@ -31,7 +31,10 @@
     </div>
 
     <div class="card bg-card border-dark shadow-sm mb-3">
-        <div class="card-header bg-transparent text-light" th:text="#{survey.templates}">テンプレート</div>
+        <div class="card-header bg-transparent text-light d-flex justify-content-between align-items-center">
+            <span th:text="#{survey.templates}">テンプレート</span>
+            <button type="button" class="btn btn-sm btn-outline-primary" data-bs-toggle="modal" data-bs-target="#templateModal" sec:authorize="hasAnyRole('管理者','HR')" th:text="#{survey.newTemplate}">テンプレート作成</button>
+        </div>
         <div class="card-body">
             <div class="table-responsive">
                 <table class="table table-dark table-striped align-middle small">
@@ -40,7 +43,6 @@
                     <tbody id="template-body"></tbody>
                 </table>
             </div>
-            <button type="button" class="btn btn-sm btn-outline-primary" data-bs-toggle="modal" data-bs-target="#templateModal" sec:authorize="hasAnyRole('管理者','HR')" th:text="#{survey.newTemplate}">テンプレート作成</button>
         </div>
     </div>
 
@@ -92,8 +94,10 @@
             <div class="modal-header"><h5 class="modal-title" th:text="#{survey.newTemplate}">テンプレート作成</h5>
                 <button type="button" class="btn-close btn-close-white" data-bs-dismiss="modal" th:aria-label="#{common.close}" aria-label="閉じる"></button></div>
             <div class="modal-body">
-                <input type="text" id="template-key" maxlength="50" class="form-control bg-dark border-secondary text-light mb-2" th:placeholder="#{survey.templateKey}" th:aria-label="#{survey.templateKey}">
-                <input type="text" id="template-title" maxlength="200" class="form-control bg-dark border-secondary text-light mb-2" th:placeholder="#{survey.title}" th:aria-label="#{survey.title}">
+                <label for="template-key" class="form-label" th:text="#{survey.templateKey}">キー</label>
+                <input type="text" id="template-key" maxlength="50" class="form-control bg-dark border-secondary text-light mb-2" th:placeholder="#{survey.templateKey}">
+                <label for="template-title" class="form-label" th:text="#{survey.title}">タイトル</label>
+                <input type="text" id="template-title" maxlength="200" class="form-control bg-dark border-secondary text-light mb-2" th:placeholder="#{survey.title}">
                 <div id="question-rows"></div>
                 <button type="button" class="btn btn-sm btn-outline-secondary mt-2 survey-question-add" id="question-add" th:text="#{survey.addQuestion}">+ 質問を追加</button>
             </div>

@@ -334,7 +334,7 @@
             document.getElementById('cert-gap-course-description').value = item.description || '';
             document.getElementById('cert-gap-course-active').value = item.activeFlag == null ? 1 : item.activeFlag;
             const select = document.getElementById('cert-gap-course-skills');
-            select.innerHTML = skillTags.map(function (tag) { return '<option value="' + esc(tag.id) + '">' + esc(tag.category || '') + ' / ' + esc(tag.skillName || '') + '</option>'; }).join('');
+            select.innerHTML = skillTags.map(function (tag) { return '<option value="' + esc(tag.id) + '">' + esc(tag.category || '') + ' / ' + esc(tag.skillName || ('#' + tag.id)) + '</option>'; }).join('');
             const selected = new Set((item.skills || []).map(function (skill) { return String(skill.skillId); }));
             Array.from(select.options).forEach(function (option) { option.selected = selected.has(option.value); });
             bootstrap.Modal.getOrCreateInstance(document.getElementById('cert-gap-course-modal')).show();
@@ -371,5 +371,20 @@
         }
     }
 
-    document.addEventListener('DOMContentLoaded', function () { loadCertificationLearningGap(1); loadCatalogs(); openFocusedCertification(); });
+    /** 案件は番号の手入力ではなく案件名で選ばせる（#1746）。候補は案件一覧と同じ可視範囲。 */
+    async function loadProjectOptions() {
+        const select = document.getElementById('cert-gap-project');
+        if (!select) return;
+        try {
+            const options = await SES.api.get('/api/autocomplete/project-options');
+            (options || []).forEach(function (option) {
+                const el = document.createElement('option');
+                el.value = option.id;
+                el.textContent = (option.name || '') + ' (#' + option.id + ')';
+                select.appendChild(el);
+            });
+        } catch (e) { showCertificationError(e, t('certGap.loadFailed')); }
+    }
+
+    document.addEventListener('DOMContentLoaded', function () { loadProjectOptions(); loadCertificationLearningGap(1); loadCatalogs(); openFocusedCertification(); });
 }());

@@ -2058,22 +2058,29 @@ input[data-ses-picker-type="datetime-local"] {
     display: flex;
     flex-wrap: wrap;
     gap: 0.5rem;
-    align-items: center;
+    align-items: end;
 }
-.survey-question-fields .q-key {
+/* 可視ラベル付きの欄（#1746）。幅の配分はラッパー側で持ち、入力は全幅にする */
+.survey-question-fields .q-field label {
+    display: block;
+    margin-bottom: 0;
+}
+.survey-question-fields .q-field-key {
     flex: 1 1 12rem;
     min-width: 0;
-    min-height: 2.75rem;
 }
-.survey-question-fields .q-text {
+.survey-question-fields .q-field-text {
     flex: 2 1 16rem;
     min-width: 0;
-    min-height: 2.75rem;
 }
-.survey-question-fields .q-type {
+.survey-question-fields .q-field-type {
     flex: 0 1 11.25rem;
-    width: auto;
     min-width: 9rem;
+}
+.survey-question-fields .q-key,
+.survey-question-fields .q-text,
+.survey-question-fields .q-type {
+    width: 100%;
     min-height: 2.75rem;
 }
 .survey-question-fields .q-conf-label {

@@ -10,7 +10,7 @@
 <div layout:fragment="content">
     <div class="gl-header d-flex flex-wrap justify-content-between align-items-center mb-3 gap-2">
         <div class="gl-header-title">
-            <h4 class="mb-0" th:text="#{gl.switch.title}">正式な帳簿への切り替え</h4>
+            <h4 class="mb-0"><i class="bi bi-clipboard-check me-2 text-primary" aria-hidden="true"></i><th:block th:text="#{gl.switch.title}">正式な帳簿への切り替え</th:block></h4>
             <div class="text-muted small" th:text="#{gl.switch.subtitle}">確認表の項目が全部済んだら、freeeへの送信を止めて、このシステムを正式な帳簿に切り替えます。</div>
         </div>
         <div class="d-flex flex-wrap align-items-center gap-2">

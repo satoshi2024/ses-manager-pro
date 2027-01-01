@@ -43,6 +43,7 @@ function makeSandbox(detail) {
         is() { return false; },
         attr() { return el; },
         removeClass() { return el; }, addClass() { return el; }, toggleClass() { return el; },
+        hasClass() { return false; },
         show() { return el; }, hide() { return el; },
         find() { return element(selector + ' *'); },
         each() { return el; },

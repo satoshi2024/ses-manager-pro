@@ -27,6 +27,12 @@ public interface LifecycleTaskService extends IService<LifecycleTask> {
      */
     void assertCanRequestWaiveException(Long taskId, Long userId);
 
+    /**
+     * タスク免除に使える承認済み例外申請の選択肢（#1746。申請番号で選ばせ、数値IDを手入力させない）。
+     * 免除操作と同じtenant・権限・scopeで判定し、このタスク宛てで承認済みの申請だけを返す。
+     */
+    List<com.ses.dto.common.OptionDto> listWaiveApprovals(Long taskId, Long userId);
+
     void reassignTask(Long taskId, Long newAssigneeUserId, Long actorUserId, String reason);
 
     List<LifecycleTaskDto> getTasksByCaseId(Long caseId, SysUser currentUser);

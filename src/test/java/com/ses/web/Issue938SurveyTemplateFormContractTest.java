@@ -21,24 +21,32 @@ class Issue938SurveyTemplateFormContractTest {
     @Test
     void 質問行は折り返してキーと質問文の幅を確保する() throws IOException {
         String js = read("src/main/resources/static/js/modules/survey-management.js");
-        assertThat(js).contains("survey-question-fields", "q-key", "q-text", "q-type",
-                "q-conf-label", "q-remove");
+        assertThat(js).contains("survey-question-fields", "q-field-key", "q-field-text", "q-field-type",
+                "q-key", "q-text", "q-type", "q-conf-label", "q-remove");
         // 固定幅セレクトと折り返さない横並びが残っていない
         assertThat(js).doesNotContain("style=\"width:180px\"", "d-flex gap-2 mb-1");
         String css = read("src/main/resources/static/css/common.css");
-        assertThat(css).contains(".survey-question-fields {", "flex-wrap: wrap",
-                ".survey-question-fields .q-key {", "flex: 1 1 12rem",
-                ".survey-question-fields .q-text {", "flex: 2 1 16rem",
-                ".survey-question-fields .q-type {", "flex: 0 1 11.25rem");
+        // #1746: 可視ラベル付きラッパー（.q-field-*）側が幅の配分を持ち、入力はその中で全幅
+        assertThat(css).contains(".survey-question-fields {", "flex-wrap: wrap");
+        assertThat(cssBlock(css, ".survey-question-fields .q-field-key")).contains("flex: 1 1 12rem");
+        assertThat(cssBlock(css, ".survey-question-fields .q-field-text")).contains("flex: 2 1 16rem");
+        assertThat(cssBlock(css, ".survey-question-fields .q-field-type")).contains("flex: 0 1 11.25rem");
+        for (String input : new String[]{".q-key", ".q-text", ".q-type"}) {
+            assertThat(cssBlock(css, ".survey-question-fields " + input)).as(input).contains("width: 100%");
+        }
     }
 
     @Test
     void HR限定と削除と追加は44pxの押せる範囲になる() throws IOException {
         String css = read("src/main/resources/static/css/common.css");
-        assertThat(css).contains(".survey-question-fields .q-conf-label {",
-                ".survey-question-fields .q-remove {", ".survey-question-add {");
-        // ラベル・削除・追加のいずれも min-height 2.75rem（44px）
-        assertThat(css.split("min-height: 2.75rem").length - 1).isGreaterThanOrEqualTo(5);
+        // 件数ではなく selector ごとに、44px（2.75rem）の押せる範囲を持つことを検査する
+        for (String selector : new String[]{".survey-question-fields .q-key",
+                ".survey-question-fields .q-text", ".survey-question-fields .q-type",
+                ".survey-question-fields .q-conf-label", ".survey-question-fields .q-remove",
+                ".survey-question-add"}) {
+            assertThat(cssBlock(css, selector)).as(selector).contains("min-height: 2.75rem");
+        }
+        assertThat(cssBlock(css, ".survey-question-fields .q-remove")).contains("min-width: 2.75rem");
         String html = read("src/main/resources/templates/surveys/index.html");
         assertThat(html).contains("survey-question-add\" id=\"question-add\"");
     }
@@ -75,6 +83,17 @@ class Issue938SurveyTemplateFormContractTest {
                         .doesNotContain("・", "要员").doesNotMatch(".*[\\u3040-\\u30FF].*");
             }
         }
+    }
+
+    /** selector が属する宣言ブロック（グループ化された selector でも同じブロックを返す）。 */
+    private String cssBlock(String css, String selector) {
+        int at = css.indexOf(selector);
+        assertThat(at).as(selector).isNotNegative();
+        int open = css.indexOf('{', at);
+        int close = css.indexOf('}', open);
+        assertThat(open).as(selector).isNotNegative();
+        assertThat(close).as(selector).isGreaterThan(open);
+        return css.substring(open, close);
     }
 
     private String read(String path) throws IOException {

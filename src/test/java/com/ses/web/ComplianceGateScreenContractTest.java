@@ -122,7 +122,11 @@ class ComplianceGateScreenContractTest {
     @Test
     void 状態が変わった後は一覧と審査ポリシーを読み直す() throws Exception {
         assertThat(js()).contains("$('#tab-mapping').on('shown.bs.tab', loadMappings)");
-        assertThat(function("transitionMapping")).contains("loadMappings()", "loadPolicyTab()");
+        // #1745: 凍結は確認を通ってから確定側が API を呼ぶ。確認側では呼ばない
+        assertThat(function("transitionMapping"))
+                .contains("gateConfirm(", "transitionMappingConfirmed(id, toStatus)")
+                .doesNotContain("$.ajax", "/transition");
+        assertThat(function("transitionMappingConfirmed")).contains("loadMappings()", "loadPolicyTab()");
     }
 
     @Test
@@ -132,8 +136,24 @@ class ComplianceGateScreenContractTest {
         assertThat(function("gateCanPromote"))
                 .contains("mapping.status === 'PROVISIONAL_REVIEWED' && mapping.futureSlot === 1");
         assertThat(js()).contains("else if (canManage && gateCanPromote(m))");
-        assertThat(function("cancelReservation")).contains("/cancel-reservation`");
-        assertThat(function("activateMapping")).contains("res.data.status !== 'ACTIVE'", "compliance.gate.active.reserved");
+        // #1745: 予約取消・昇格・有効化・確認者種別の有効/無効も同じく確認を通り、API は確定側だけが呼ぶ
+        assertThat(function("cancelReservation"))
+                .contains("gateConfirm(", "cancelReservationConfirmed(id)")
+                .doesNotContain("$.ajax", "/cancel-reservation");
+        assertThat(function("cancelReservationConfirmed")).contains("/cancel-reservation`");
+        assertThat(function("promoteMapping"))
+                .contains("gateConfirm(", "promoteMappingConfirmed(id)")
+                .doesNotContain("$.ajax", "/promote");
+        assertThat(function("promoteMappingConfirmed")).contains("/promote`", "loadMappings()");
+        assertThat(function("toggleReviewerType"))
+                .contains("gateConfirm(", "toggleReviewerTypeConfirmed(id, enabled)")
+                .doesNotContain("$.ajax", "/enabled");
+        assertThat(function("toggleReviewerTypeConfirmed")).contains("/enabled?enabled=${enabled}`");
+        assertThat(function("activateMapping"))
+                .contains("gateConfirm(", "activateMappingConfirmed(mappingId, approvalId)")
+                .doesNotContain("$.ajax", "/transition");
+        assertThat(function("activateMappingConfirmed"))
+                .contains("res.data.status !== 'ACTIVE'", "compliance.gate.active.reserved");
         assertThat(function("submitVerification")).contains("prop('disabled', true)", "prop('disabled', false)");
     }
 

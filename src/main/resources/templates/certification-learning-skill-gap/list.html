@@ -64,8 +64,10 @@
                     <input id="cert-gap-asof" class="form-control bg-dark border-secondary text-light" type="date">
                 </div>
                 <div class="col-6 col-md-2">
-                    <label for="cert-gap-project" class="form-label text-muted small" th:text="#{certGap.filter.projectId}">案件ID（ギャップ・AI）</label>
-                    <input id="cert-gap-project" class="form-control bg-dark border-secondary text-light" type="number" min="1">
+                    <label for="cert-gap-project" class="form-label text-muted small" th:text="#{certGap.filter.projectId}">案件（ギャップ・AI）</label>
+                    <select id="cert-gap-project" class="form-select bg-dark border-secondary text-light">
+                        <option value="" th:text="#{common.all}">すべて</option>
+                    </select>
                 </div>
                 <div class="col-12 col-sm-6 col-md-4 col-xl-3">
                     <label for="cert-gap-demand" class="form-label text-muted small" th:text="#{certGap.filter.demandSource}">需要の出所</label>

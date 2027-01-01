@@ -197,11 +197,16 @@ class LocalLoginModeFirstSetupBrowserTest {
             // #1527: スマートフォンを無くした時は、重要な変更の前の確認の画面から省略を終えて、回復コードの入口へ戻れる
             assertTrue(browser.waitForStrict("window.SesSecurity !== undefined && document.getElementById('step-up-dialog') !== null",
                     Duration.ofSeconds(30)), "確認の画面の部品");
-            browser.evaluateStrict("(function(){window.confirm=function(){return true;};window.SesSecurity.stepUp();return true;})()");
+            browser.evaluateStrict("(function(){window.SesSecurity.stepUp();return true;})()");
             assertTrue(browser.waitForStrict("document.getElementById('step-up-sign-out-all').getClientRects().length > 0",
                     Duration.ofSeconds(30)), "覚えた端末では出口が見える");
             Files.write(evidence.resolve("05-step-up-way-out.png"), browser.screenshot());
             browser.evaluateStrict("document.getElementById('step-up-sign-out-all').click(); true");
+            // #1745: 確認は SweetAlert2 化され、step-up の modal dialog の中に出る（外だと inert で押せない）
+            assertTrue(browser.waitForStrict("(function(){var b=document.querySelector('#step-up-dialog .swal2-confirm');"
+                    + "return b!==null && b.getClientRects().length>0;})()", Duration.ofSeconds(30)),
+                    "dialog の中の確認ボタン");
+            browser.evaluateStrict("document.querySelector('#step-up-dialog .swal2-confirm').click(); true");
             assertTrue(browser.waitFor("window.location.pathname === '/login' && document.readyState === 'complete'"
                     + " && document.querySelector('#username') !== null", Duration.ofSeconds(30)), "全ての端末からログアウトして login の画面へ戻る");
             browser.evaluateStrict("(function(){document.querySelector('#username').value='" + USERNAME + "';"

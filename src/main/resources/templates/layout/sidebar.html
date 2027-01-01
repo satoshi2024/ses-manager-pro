@@ -516,6 +516,7 @@
                 </button>
                 <div class="collapse" id="nav-section-general-ledger" th:classappend="${(currentNavKey != null and #strings.startsWith(currentNavKey, '/general-ledger')) ? 'show' : ''}">
                     <ul class="nav flex-column gap-1">
+                        <li class="px-3 pt-1 pb-1 small fw-bold text-muted"><span th:text="#{menu.gl.group.daily}">日常業務</span></li>
                         <li class="nav-item">
                             <a th:href="@{/general-ledger/entries}" class="nav-link px-3 py-2 rounded-md" th:classappend="${currentNavKey == '/general-ledger/entries' ? 'active bg-tertiary text-white' : 'text-secondary'}">
                                 <i class="bi bi-journal-plus me-2"></i>
@@ -534,16 +535,11 @@
                                 <span th:text="#{menu.gl.bankStatements}">銀行明細・残高照合</span>
                             </a>
                         </li>
+                        <li class="px-3 pt-2 pb-1 small fw-bold text-muted"><span th:text="#{menu.gl.group.monthly}">月次・決算</span></li>
                         <li class="nav-item">
-                            <a th:href="@{/general-ledger/comparison}" class="nav-link px-3 py-2 rounded-md" th:classappend="${currentNavKey == '/general-ledger/comparison' ? 'active bg-tertiary text-white' : 'text-secondary'}">
-                                <i class="bi bi-arrow-left-right me-2"></i>
-                                <span th:text="#{menu.gl.comparison}">freeeとの比較</span>
-                            </a>
-                        </li>
-                        <li class="nav-item">
-                            <a th:href="@{/general-ledger/switch}" class="nav-link px-3 py-2 rounded-md" th:classappend="${currentNavKey == '/general-ledger/switch' ? 'active bg-tertiary text-white' : 'text-secondary'}">
-                                <i class="bi bi-clipboard-check me-2"></i>
-                                <span th:text="#{menu.gl.switch}">正式な帳簿への切り替え</span>
+                            <a th:href="@{/general-ledger/closing}" class="nav-link px-3 py-2 rounded-md" th:classappend="${currentNavKey == '/general-ledger/closing' ? 'active bg-tertiary text-white' : 'text-secondary'}">
+                                <i class="bi bi-lock me-2"></i>
+                                <span th:text="#{menu.gl.closing}">月の締め・期確定</span>
                             </a>
                         </li>
                         <li class="nav-item">
@@ -558,6 +554,7 @@
                                 <span th:text="#{menu.gl.yearEnd}">決算・決算書・消費税</span>
                             </a>
                         </li>
+                        <li class="px-3 pt-2 pb-1 small fw-bold text-muted"><span th:text="#{menu.gl.group.filing}">申告・書類・設定</span></li>
                         <li class="nav-item">
                             <a th:href="@{/general-ledger/etax}" class="nav-link px-3 py-2 rounded-md" th:classappend="${currentNavKey == '/general-ledger/etax' ? 'active bg-tertiary text-white' : 'text-secondary'}">
                                 <i class="bi bi-filetype-csv me-2"></i>
@@ -571,12 +568,6 @@
                             </a>
                         </li>
                         <li class="nav-item">
-                            <a th:href="@{/general-ledger/closing}" class="nav-link px-3 py-2 rounded-md" th:classappend="${currentNavKey == '/general-ledger/closing' ? 'active bg-tertiary text-white' : 'text-secondary'}">
-                                <i class="bi bi-lock me-2"></i>
-                                <span th:text="#{menu.gl.closing}">月の締め・期確定</span>
-                            </a>
-                        </li>
-                        <li class="nav-item">
                             <a th:href="@{/general-ledger/documents}" class="nav-link px-3 py-2 rounded-md" th:classappend="${currentNavKey == '/general-ledger/documents' ? 'active bg-tertiary text-white' : 'text-secondary'}">
                                 <i class="bi bi-archive me-2"></i>
                                 <span th:text="#{menu.gl.documents}">書類・調査用出力</span>
@@ -586,6 +577,19 @@
                             <a th:href="@{/general-ledger/settings}" class="nav-link px-3 py-2 rounded-md" th:classappend="${currentNavKey == '/general-ledger/settings' ? 'active bg-tertiary text-white' : 'text-secondary'}">
                                 <i class="bi bi-sliders me-2"></i>
                                 <span th:text="#{menu.gl.settings}">会計設定・科目・税区分</span>
+                            </a>
+                        </li>
+                        <li class="px-3 pt-2 pb-1 small fw-bold text-muted"><span th:text="#{menu.gl.group.migration}">移行</span></li>
+                        <li class="nav-item">
+                            <a th:href="@{/general-ledger/comparison}" class="nav-link px-3 py-2 rounded-md" th:classappend="${currentNavKey == '/general-ledger/comparison' ? 'active bg-tertiary text-white' : 'text-secondary'}">
+                                <i class="bi bi-arrow-left-right me-2"></i>
+                                <span th:text="#{menu.gl.comparison}">freeeとの比較</span>
+                            </a>
+                        </li>
+                        <li class="nav-item">
+                            <a th:href="@{/general-ledger/switch}" class="nav-link px-3 py-2 rounded-md" th:classappend="${currentNavKey == '/general-ledger/switch' ? 'active bg-tertiary text-white' : 'text-secondary'}">
+                                <i class="bi bi-clipboard-check me-2"></i>
+                                <span th:text="#{menu.gl.switch}">正式な帳簿への切り替え</span>
                             </a>
                         </li>
                     </ul>

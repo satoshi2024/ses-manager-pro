@@ -61,7 +61,10 @@
 
     window.linkAccount = function () {
         const sysUserId = document.getElementById('account-link-select').value;
-        if (!sysUserId) return;
+        if (!sysUserId) {
+            Toast.warning(SES.i18n.t('engineer.accountLink.selectRequired', 'アカウントを選択してください'));
+            return;
+        }
         fetch(`/api/engineers/${engineerId}/account-link`, {
             method: 'POST',
             headers: Object.assign({ 'Content-Type': 'application/json' }, SES.csrf.header()),
@@ -73,11 +76,22 @@
     };
 
     window.unlinkAccount = function () {
+        const current = document.getElementById('account-link-current');
+        const label = current ? current.textContent.trim() : '';
+        SES.util.confirm(
+            SES.i18n.t('engineer.accountLink.unlinkConfirm', [label],
+                'ログインアカウント（' + label + '）との紐付けを解除しますか？'),
+            function () { unlinkAccountConfirmed(); },
+            { confirmButtonText: SES.i18n.t('engineer.accountLink.unlink', '解除'),
+              confirmButtonColor: '#dc3545' });
+    };
+
+    function unlinkAccountConfirmed() {
         fetch(`/api/engineers/${engineerId}/account-link`, {
             method: 'DELETE', headers: SES.csrf.header()
         }).then(res => res.json()).then(data => {
             if (data.code === 200) loadAccountLink();
             else Toast.error(data.message);
         });
-    };
+    }
 })();

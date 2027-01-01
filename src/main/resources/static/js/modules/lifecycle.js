@@ -889,7 +889,29 @@ SES.lifecycle = {
         document.getElementById('waiveReason').value = '';
         document.getElementById('waiveRiskOwner').value = '';
         document.getElementById('waiveRemedyDeadline').value = '';
-        document.getElementById('waiveApprovalId').value = '';
+        const approvalSelect = document.getElementById('waiveApprovalId');
+        approvalSelect.value = '';
+        // 承認済みの例外申請は申請番号で選ばせる（#1746。数値IDの手入力をやめる）。
+        // 先頭の案内optionだけを残して、このタスク宛ての承認済み申請を並べる。
+        while (approvalSelect.options.length > 1) approvalSelect.remove(1);
+        SES.api.get('/api/lifecycle/tasks/' + encodeURIComponent(taskId) + '/waive-approvals')
+            .then(function(options) {
+                // 応答を待つ間に別タスクで開き直していたら、前のタスクの申請を混ぜない。
+                if (document.getElementById('waiveTaskId').value !== String(taskId)) return;
+                (options || []).forEach(function(option) {
+                    const el = document.createElement('option');
+                    el.value = option.id;
+                    el.textContent = option.name || '';
+                    approvalSelect.appendChild(el);
+                });
+            })
+            .catch(function(e) {
+                console.error(e);
+                if (document.getElementById('waiveTaskId').value !== String(taskId)) return;
+                // 取得できなかったことを黙って空の選択肢にしない。共通APIが既に出した
+                // 同じ文言のトーストは SES.toast 側で重複が抑えられる。
+                SES.toast.error(SES.errorText(e, SES.i18n.t('error.getDataFailed')));
+            });
         new bootstrap.Modal(document.getElementById('waiveTaskModal')).show();
     },
 

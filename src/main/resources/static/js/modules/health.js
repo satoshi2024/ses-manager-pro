@@ -847,13 +847,13 @@
                     + esc(t(d.reportRequired === false
                         ? 'health.report.notRequired' : 'health.report.headcountUnknown')) + '</div>';
             var html = notice
-                + '<table class="table table-sm"><tbody>' + reportRows([
+                + '<div class="table-responsive"><table class="table table-sm"><tbody>' + reportRows([
                     [t('health.report.form'), SES.i18n.t('health.report.formName', [d.formNumber])],
                     [t('health.field.fiscalYear'), d.fiscalYear],
                     [t('health.report.asOfDate'), d.asOfDate],
                     [t('health.field.headcountEnrolled'), d.enrolledCount], [t('health.report.takenCount'), d.takenCount],
                     [t('health.report.findingPersons'), d.findingPersonCount], [t('health.report.instructionCount'), d.doctorInstructionCount]])
-                + '</tbody></table>'
+                + '</tbody></table></div>'
                 + table([t('health.field.item'), t('health.report.done'), t('health.report.findings')], (d.items || []).map(function (i) {
                     return '<tr><td>' + esc(itemName(i)) + '</td><td>' + i.doneCount + '</td><td>' + i.findingCount + '</td></tr>';
                 }))
@@ -1167,7 +1167,7 @@
                     + esc(t(d.reportRequired === false
                         ? 'health.report.notRequired' : 'health.report.headcountUnknown')) + '</div>';
             var html = notice
-                + '<table class="table table-sm"><tbody>' + reportRows([
+                + '<div class="table-responsive"><table class="table table-sm"><tbody>' + reportRows([
                     // 様式の番号・年度・基準日を出す（#1381）。人数は確定した対象者の数。
                     [t('health.report.form'), t('health.report.stressFormName')],
                     [t('health.field.fiscalYear'), d.fiscalYear],
@@ -1176,7 +1176,7 @@
                     [t('health.report.interviewCount'), d.interviewCount],
                     [t('health.stress.groupAnalysis'), d.groupAnalysisDone ? t('common.yes') : t('common.no')],
                     [t('health.field.qualification'), d.implementerQualification || '']])
-                + '</tbody></table>' + (d.reportRequired === true ? reportSubmitForm(d.submittedDate) : '');
+                + '</tbody></table></div>' + (d.reportRequired === true ? reportSubmitForm(d.submittedDate) : '');
             $('#stressReport').html(html);
             $('#rpRecord').on('click', function () {
                 if (!checkRequired($('#rpSubmitBox')[0])) { return; }

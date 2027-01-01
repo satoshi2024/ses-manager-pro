@@ -370,6 +370,9 @@
             $('#glBankPreviewBody').html(emptyRow(6, t('gl.bank.noPreview', 'CSVを読み取ると、ここに明細が出ます')));
             $('#glBankPreviewSummary').empty();
             loadAccounts(GL.currentEntityId());
+            // 取り込んだ明細の対応づけへそのまま移る（#1729 タブ化）
+            var linesTab = document.querySelector('button[data-bs-target="#tab-bank-lines"]');
+            if (linesTab && window.bootstrap && bootstrap.Tab) new bootstrap.Tab(linesTab).show();
         }).catch(GL.notifyError);
     }
 
@@ -443,9 +446,19 @@
         });
 
         $(document).on('click', '.btn-delete-rule', function () {
-            GL.api('/api/general-ledger/bank-statements/rules/' + $(this).data('id'), { method: 'DELETE' })
-                .then(function () { loadRules(); loadLines(); })
-                .catch(GL.notifyError);
+            var ruleId = $(this).data('id');
+            var label = $(this).closest('div').find('span').first().text().trim();
+            SES.util.confirm(
+                SES.i18n.t('gl.bank.ruleDeleteConfirm', [label],
+                    '摘要規則「' + label + '」を削除しますか？'),
+                function () {
+                    GL.api('/api/general-ledger/bank-statements/rules/' + ruleId, { method: 'DELETE' })
+                        .then(function () { loadRules(); loadLines(); })
+                        .catch(GL.notifyError);
+                },
+                { title: SES.i18n.t('common.deleteConfirmTitle', '削除確認'),
+                  confirmButtonText: SES.i18n.t('common.delete', '削除'),
+                  confirmButtonColor: '#dc3545' });
         });
 
         $(document).on('click', '.btn-match-invoice', function () {
