@@ -68,4 +68,17 @@ public interface UserOrganizationMapper extends BaseMapper<UserOrganization> {
     @org.apache.ibatis.annotations.Update(
             "UPDATE t_user_organization SET manager_user_id = NULL WHERE manager_user_id = #{userId} AND deleted_flag = 0")
     int clearManager(@Param("userId") Long userId);
+
+    /** 利用者ごとの、今日有効な組織への所属の名前（主所属が先。#1601）。 */
+    @Select("<script>SELECT uo.user_id AS userId, ou.name AS name FROM t_user_organization uo "
+            + "JOIN sys_user u ON u.id = uo.user_id AND u.tenant_id = #{tenantId} "
+            + "JOIN m_organization_unit ou ON ou.id = uo.organization_id AND ou.deleted_flag = 0 "
+            + "AND ou.valid_from &lt;= #{asOf} AND (ou.valid_to IS NULL OR ou.valid_to &gt;= #{asOf}) "
+            + "WHERE uo.deleted_flag = 0 AND uo.valid_from &lt;= #{asOf} "
+            + "AND (uo.valid_to IS NULL OR uo.valid_to &gt;= #{asOf}) AND uo.user_id IN "
+            + "<foreach collection='userIds' item='id' open='(' separator=',' close=')'>#{id}</foreach> "
+            + "ORDER BY uo.user_id, uo.primary_flag DESC, uo.id</script>")
+    List<com.ses.dto.user.UserAffiliationRow> selectCurrentOrganizationNames(
+            @Param("tenantId") String tenantId, @Param("userIds") List<Long> userIds,
+            @Param("asOf") java.time.LocalDate asOf);
 }

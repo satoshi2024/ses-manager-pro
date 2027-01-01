@@ -49,8 +49,9 @@ class SetupAndStatusRequestH2Test {
     @Test
     void 所属と紐付けの無い利用者を数え所属を登録すると減る() {
         Map<String, SetupChecklistItemDto> before = byKey();
-        assertEquals(List.of("legalEntity", "affiliation", "employeeLink", "calendar", "expenseRoute",
-                        "leaveRoute", "lifecycleTemplate", "paidLeave", "payroll"),
+        assertEquals(List.of("legalEntity", "issuerProfile", "bankAccount", "registrationNumber", "affiliation",
+                        "employeeLink", "calendar", "expenseRoute", "leaveRoute", "lifecycleTemplate", "paidLeave",
+                        "payroll", "portalDomain"),
                 checklistService.list().stream().map(SetupChecklistItemDto::key).toList());
 
         long sales = insertUser("setup-sales", "営業");
@@ -88,6 +89,32 @@ class SetupAndStatusRequestH2Test {
         assertTrue(byKey().get("calendar").done());
     }
 
+    /** 2027-01-01 の再確認で、案内の無いまま残っていた会社情報・振込先・登録番号・ポータルの URL。 */
+    @Test
+    void 会社情報と振込先と登録番号とポータルの公開先の不足を数える() {
+        jdbc.update("UPDATE m_organization_unit SET deleted_flag = 1");
+        jdbc.update("INSERT INTO m_organization_unit (legal_entity_id, code, name, type, valid_from, status, deleted_flag) "
+                + "VALUES (1604, 'SETUP-ISS-1', '法人Cの組織1', '事業部', '2020-01-01', '有効', 0), "
+                + "(1604, 'SETUP-ISS-2', '法人Cの組織2', '事業部', '2020-01-01', '有効', 0)");
+        for (String key : List.of("issuerProfile", "bankAccount", "registrationNumber")) {
+            assertEquals(1, byKey().get(key).missingCount(), key + " は組織でなく法人の数で数える");
+            assertEquals("/system-config/issuer-profile", byKey().get(key).link());
+        }
+        assertTrue(byKey().get("registrationNumber").optional(), "免税事業者は登録番号を持たない");
+
+        jdbc.update("INSERT INTO t_issuer_profile (legal_entity_id, legal_name, address_line1, phone) "
+                + "VALUES (1604, '株式会社テスト', '東京都', ' ')");
+        assertFalse(byKey().get("issuerProfile").done(), "電話が空なら済みにしない");
+        jdbc.update("UPDATE t_issuer_profile SET phone = '03-0000-0000', registration_number = 'T1234567890123' "
+                + "WHERE legal_entity_id = 1604");
+        jdbc.update("INSERT INTO t_issuer_bank_account (legal_entity_id, bank_name) VALUES (1604, 'テスト銀行')");
+        for (String key : List.of("issuerProfile", "bankAccount", "registrationNumber")) {
+            assertTrue(byKey().get(key).done(), key);
+        }
+        assertFalse(byKey().get("portalDomain").done(), "初期値の localhost は未設定として出す");
+        assertTrue(byKey().get("portalDomain").optional());
+    }
+
     @Test
     void 反映されていない最新の申請だけを理由つきで返す() {
         insertRequest("SR-1", "contract.activate", 990001L, "rejected", "{\"status\":\"稼動中\"}");
@@ -118,7 +145,7 @@ class SetupAndStatusRequestH2Test {
                     org.springframework.security.access.AccessDeniedException.class,
                     () -> dashboardController.getSetupChecklist());
             loginAs("管理者");
-            assertEquals(9, dashboardController.getSetupChecklist().getData().size());
+            assertEquals(13, dashboardController.getSetupChecklist().getData().size());
         } finally {
             org.springframework.security.core.context.SecurityContextHolder.clearContext();
         }

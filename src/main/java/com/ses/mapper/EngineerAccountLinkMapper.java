@@ -128,6 +128,16 @@ public interface EngineerAccountLinkMapper extends BaseMapper<EngineerAccountLin
     List<Long> selectLinkedUserIdsAndTenant(@Param("sysUserIds") List<Long> sysUserIds,
                                             @Param("tenantId") String tenantId);
 
+    /** 紐付いている要員の氏名（利用者一覧。#1601）。条件は {@link #selectLinkedUserIdsAndTenant} と同じ。 */
+    @Select("<script>SELECT l.sys_user_id AS userId, e.full_name AS name FROM t_engineer_account_link l "
+            + "JOIN sys_user u ON u.id = l.sys_user_id AND u.deleted_flag = 0 "
+            + "JOIN t_engineer e ON e.id = l.engineer_id AND e.deleted_flag = 0 "
+            + "WHERE l.tenant_id = #{tenantId} AND u.tenant_id = #{tenantId} "
+            + "AND e.tenant_id = #{tenantId} AND l.sys_user_id IN "
+            + "<foreach collection='sysUserIds' item='id' open='(' separator=',' close=')'>#{id}</foreach></script>")
+    List<com.ses.dto.user.UserAffiliationRow> selectLinkedEngineerNames(@Param("sysUserIds") List<Long> sysUserIds,
+                                                                         @Param("tenantId") String tenantId);
+
     /**
      * 解除する紐付けを履歴表（V224）へ移す。現行行を外す前に同じtransactionで呼ぶ。
      * 記録を消さないためのもので、現行の紐付け判定はこの表を見ない。
