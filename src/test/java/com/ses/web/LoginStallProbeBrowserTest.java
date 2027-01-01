@@ -136,11 +136,11 @@ class LoginStallProbeBrowserTest {
     @DisplayName("ENT-AUTH-F1: LOCAL の方式で「初めての方」から設定コード・パスワード・認証アプリを設定してログインする（375px）")
     void repeat() throws Exception {
         int failed = 0;
-        for (int i = 0; i < 8; i++) {
+        for (int i = 0; i < 80; i++) {
             USERNAME = "stall_user_" + i;
-            MODE = i % 2;
+            MODE = i % 2 == 0 ? 1 : 3;
             OLD = false;
-            ACTIVATION = false;
+            ACTIVATION = i % 4 == 3 || i % 8 == 2;
             java.util.List<Thread> load = new java.util.ArrayList<>();
             if (MODE >= 4) {
                 for (int t = 0; t < (MODE == 4 ? 4 : 12); t++) {
@@ -151,7 +151,7 @@ class LoginStallProbeBrowserTest {
             try { once(); } catch (AssertionError | Exception e) { failed++; System.err.println("[PROBE] " + i + " old=" + OLD + " activation=" + ACTIVATION + " mode=" + MODE + " " + e.getMessage()); }
             load.forEach(Thread::interrupt);
         }
-        System.err.println("[PROBE] failed " + failed + "/8");
+        System.err.println("[PROBE] failed " + failed + "/80");
         assertEquals(0, failed);
     }
 
@@ -252,24 +252,16 @@ class LoginStallProbeBrowserTest {
             // #1527: スマートフォンを無くした時は、重要な変更の前の確認の画面から省略を終えて、回復コードの入口へ戻れる
             assertTrue(browser.waitForStrict("window.SesSecurity !== undefined && document.getElementById('step-up-dialog') !== null",
                     Duration.ofSeconds(30)), "確認の画面の部品");
-            browser.evaluateStrict("(function(){window.confirm=function(){return true;};window.SesSecurity.stepUp();return true;})()");
+            browser.evaluateStrict("(function(){window.SesSecurity.stepUp();return true;})()");
             assertTrue(browser.waitForStrict("document.getElementById('step-up-sign-out-all').getClientRects().length > 0",
                     Duration.ofSeconds(30)), "覚えた端末では出口が見える");
             Files.write(evidence.resolve("05-step-up-way-out.png"), browser.screenshot());
-            System.err.println("[PROBE2] before " + browser.evaluateStrict("(function(){window.__log=[];"
-                    + "window.addEventListener('unhandledrejection',function(e){window.__log.push('rejection '+(e.reason&&e.reason.stack||e.reason));});"
-                    + "window.addEventListener('error',function(e){window.__log.push('error '+e.message);});"
-                    + "window.__confirm=String(window.confirm);"
-                    + "var f=window.fetch;window.fetch=function(u,o){window.__log.push('fetch '+u+' '+JSON.stringify(o||{}));"
-                    + "return f.apply(this,arguments).then(function(r){window.__log.push('response '+r.status+' '+r.url);return r;},function(e){window.__log.push('fail '+e);throw e;});};"
-                    + "var b=document.getElementById('step-up-sign-out-all');"
-                    + "return JSON.stringify({confirm:window.__confirm,disabled:b.disabled,open:document.getElementById('step-up-dialog').open,"
-                    + "cookie:document.cookie,controller:!!navigator.serviceWorker.controller,dialogs:document.querySelectorAll('#step-up-sign-out-all').length});})()").asText());
             browser.evaluateStrict("document.getElementById('step-up-sign-out-all').click(); true");
-            Thread.sleep(3000);
-            System.err.println("[PROBE2] after " + browser.evaluate("JSON.stringify({log:window.__log,path:location.pathname,cookie:document.cookie,"
-                    + "message:(document.getElementById('step-up-message')||{}).textContent,disabled:(document.getElementById('step-up-sign-out-all')||{}).disabled,"
-                    + "open:(document.getElementById('step-up-dialog')||{}).open})").asText());
+            // #1745: 確認は SweetAlert2 化され、step-up の modal dialog の中に出る（外だと inert で押せない）
+            assertTrue(browser.waitForStrict("(function(){var b=document.querySelector('#step-up-dialog .swal2-confirm');"
+                    + "return b!==null && b.getClientRects().length>0;})()", Duration.ofSeconds(30)),
+                    "dialog の中の確認ボタン");
+            browser.evaluateStrict("document.querySelector('#step-up-dialog .swal2-confirm').click(); true");
             assertTrue(browser.waitFor("window.location.pathname === '/login' && document.readyState === 'complete'"
                     + " && document.querySelector('#username') !== null", Duration.ofSeconds(30)), "全ての端末からログアウトして login の画面へ戻る");
             browser.evaluateStrict("(function(){document.querySelector('#username').value='" + USERNAME + "';"
