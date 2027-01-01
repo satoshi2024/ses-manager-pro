@@ -1,4 +1,4 @@
--- V317（#1757）の H2 変種: 勤怠・休暇・経費の代行申請の代行者列と、HRへの経費管理メニュー・権限。
+-- V318（#1757）の H2 変種: 勤怠・休暇・経費の代行申請の代行者列と、HRへの経費管理メニュー・権限。
 ALTER TABLE t_approval_request ADD COLUMN IF NOT EXISTS proxy_applicant_id BIGINT;
 ALTER TABLE t_leave_request ADD COLUMN IF NOT EXISTS proxy_user_id BIGINT;
 ALTER TABLE t_expense_request ADD COLUMN IF NOT EXISTS proxy_user_id BIGINT;

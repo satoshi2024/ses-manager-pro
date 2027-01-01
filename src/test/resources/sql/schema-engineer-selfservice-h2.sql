@@ -262,5 +262,5 @@ INSERT INTO m_system_config (config_key, config_value, description)
 SELECT 'expense.accounting.provider', 'mock', '経費の会計連携provider（mock/freee）'
 WHERE NOT EXISTS (SELECT 1 FROM m_system_config WHERE config_key = 'expense.accounting.provider');
 
--- V317（#1757）: 代行申請の代行者列
+-- V318（#1757）: 代行申請の代行者列
 ALTER TABLE t_expense_request ADD COLUMN IF NOT EXISTS proxy_user_id BIGINT;

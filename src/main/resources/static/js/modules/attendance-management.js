@@ -59,10 +59,11 @@
                 let actions = `<button type="button" class="btn btn-sm btn-outline-info text-nowrap" data-attendance-detail="${id}" data-month="${m}" data-engineer-name="${esc(row.engineerName || row.engineerId)}">${esc(SES.i18n.t('workRecord.btn.daily', '日次明細'))}</button>`;
                 if (canApprove && row.status === '提出済') {
                     actions += action(`/api/work-records/attendance/${id}/reject?month=${m}`, 'attendance.reject', '差戻し', 'btn-outline-warning');
-                    // 提出者・代行提出者は自己承認できないため、承認ボタン自体を出さない。
-                    const selfSubmitted = currentUserId !== null
-                        && (Number(row.submittedBy) === currentUserId || Number(row.proxySubmittedBy) === currentUserId);
-                    if (!selfSubmitted) actions += action(`/api/work-records/attendance/${id}/approve?month=${m}`, 'attendance.approve', '承認', 'btn-outline-success');
+                    // 提出者・代行提出者・日次代行入力者は自己承認できないため、承認ボタン自体を出さない。
+                    const selfApproveForbidden = currentUserId !== null
+                        && (Number(row.submittedBy) === currentUserId || Number(row.proxySubmittedBy) === currentUserId
+                            || row.proxyInputByCurrentUser === true);
+                    if (!selfApproveForbidden) actions += action(`/api/work-records/attendance/${id}/approve?month=${m}`, 'attendance.approve', '承認', 'btn-outline-success');
                 }
                 // #763: 再オープン承認後は「承認済」になる。API（AttendanceServiceImpl.reject）は
                 // 承認済からの差戻しも受けるため、差戻しボタンを出して要員が再編集できる状態に戻せるようにする。

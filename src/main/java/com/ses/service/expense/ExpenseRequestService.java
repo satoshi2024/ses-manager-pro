@@ -218,12 +218,24 @@ public interface ExpenseRequestService {
         return java.util.List.of();
     }
 
+    /**
+     * 自分が代行した下書き・差戻し・却下・取下げの一覧（PR #1785 再レビュー中2）。
+     * 代行者本人が画面から直して再申請できるものだけを返す。他人の代行申請は含めない。
+     */
+    default java.util.List<ExpenseRequestDto> listMyProxyApplications() {
+        return java.util.List.of();
+    }
+
     /** 代行下書きへの領収書添付。代行者本人だけが行える。 */
     ExpenseRequestDto attachReceiptOnBehalf(Long id, String originalName, String contentType,
                                             InputStream content);
 
-    /** 代行した経費の修正（下書き・差戻し等）。代行者本人だけが行える（PR #1785 review 高3）。 */
-    ExpenseRequestDto updateDraftOnBehalf(Long id, ExpenseDraftCommand command);
+    /**
+     * 代行した経費の修正（下書き・差戻し等）。代行者本人だけが行える（PR #1785 review 高3）。
+     * engineerId は画面が対象として送った要員で、下書きの要員と違えば400で拒否する
+     * （別の要員の内容を最初の要員の名義で提出させない。再レビュー高3）。
+     */
+    ExpenseRequestDto updateDraftOnBehalf(Long id, Long engineerId, ExpenseDraftCommand command);
 
     /** 代行した経費の取下げ。代行者本人だけが行える（PR #1785 review 高3）。 */
     ExpenseRequestDto withdrawOnBehalf(Long id, String comment);

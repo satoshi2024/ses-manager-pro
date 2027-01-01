@@ -93,6 +93,15 @@ public class LeaveApiController {
         return ApiResult.success(null);
     }
 
+    /**
+     * 自分が代行した休暇のうち差戻し中の一覧（PR #1785 再レビュー中2）。
+     * serviceで管理者・HRかつ代行者本人分だけに絞る（第三者分は出ない）。
+     */
+    @GetMapping("/api/leave/proxy/returned")
+    public ApiResult<List<LeaveDto>> myProxyReturned() {
+        return ApiResult.success(leaveService.listMyProxyReturned());
+    }
+
     @GetMapping("/api/leave")
     public ApiResult<List<LeaveDto>> management(@RequestParam String month) {
         return ApiResult.success(leaveService.management(month));

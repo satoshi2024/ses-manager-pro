@@ -62,6 +62,16 @@ public class ExpenseRequestApiController {
         return ApiResult.success(expenseRequestService.listMyProxyDrafts());
     }
 
+    /**
+     * 自分が代行した下書き・差戻し・却下・取下げの一覧（PR #1785 再レビュー中2）。
+     * 代行者本人が画面から直して再申請するための入口。
+     */
+    @GetMapping("/proxy/applications")
+    @PreAuthorize("hasAnyRole('管理者','HR')")
+    public ApiResult<java.util.List<ExpenseRequestService.ExpenseRequestDto>> myProxyApplications() {
+        return ApiResult.success(expenseRequestService.listMyProxyApplications());
+    }
+
     /** 代行下書きへの領収書添付（#1757）。代行者本人だけが行える。 */
     @PostMapping("/{id}/proxy-receipt")
     @PreAuthorize("hasAnyRole('管理者','HR')")
@@ -90,7 +100,7 @@ public class ExpenseRequestApiController {
     @PreAuthorize("hasAnyRole('管理者','HR')")
     public ApiResult<ExpenseRequestService.ExpenseRequestDto> updateDraftOnBehalf(
             @PathVariable Long id, @RequestBody ProxyDraftRequest request) {
-        return ApiResult.success(expenseRequestService.updateDraftOnBehalf(id, request.toCommand()));
+        return ApiResult.success(expenseRequestService.updateDraftOnBehalf(id, request.getEngineerId(), request.toCommand()));
     }
 
     /** 代行した経費の取下げ（PR #1785 review 高3）。代行者本人だけが行える。 */

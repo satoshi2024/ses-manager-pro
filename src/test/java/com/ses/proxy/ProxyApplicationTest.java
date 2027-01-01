@@ -322,7 +322,7 @@ class ProxyApplicationTest {
                 .submitOnBehalf(7L))
                 .isInstanceOf(BusinessException.class)
                 .extracting(e -> ((BusinessException) e).getCode())
-                .isEqualTo(404);
+                .isEqualTo(403);
         verify(registry, never()).request(any(), any(), any(), any(), any(), any());
     }
 
@@ -628,7 +628,7 @@ class ProxyApplicationTest {
         when(expenseMapper.update(any(), any())).thenReturn(1);
         ExpenseRequestServiceImpl service = expenseServiceForProxy(expenseMapper, "returned");
 
-        service.updateDraftOnBehalf(7L, new ExpenseRequestService.ExpenseDraftCommand(
+        service.updateDraftOnBehalf(7L, TARGET_ENGINEER_ID, new ExpenseRequestService.ExpenseDraftCommand(
                 LocalDate.of(2027, 1, 4), "交通費", new BigDecimal("1500"),
                 null, null, "差戻し修正"));
         ArgumentCaptor<com.baomidou.mybatisplus.core.conditions.update.UpdateWrapper<ExpenseRequest>>
@@ -658,19 +658,19 @@ class ProxyApplicationTest {
         when(expenseMapper.selectByIdForTenant(7L, "default")).thenReturn(proxyExpense());
         ExpenseRequestServiceImpl service = expenseServiceForProxy(expenseMapper, "returned");
 
-        // 経費の代行経路は存在を漏らさない既存規則で404（requireProxyOwned）。
-        assertThatThrownBy(() -> service.updateDraftOnBehalf(7L,
+        // 代行者本人以外（第三者）は403（requireProxyOwned）。
+        assertThatThrownBy(() -> service.updateDraftOnBehalf(7L, TARGET_ENGINEER_ID,
                 new ExpenseRequestService.ExpenseDraftCommand(
                         LocalDate.of(2027, 1, 4), "交通費", new BigDecimal("1500"),
                         null, null, "第三者")))
                 .isInstanceOf(BusinessException.class)
-                .extracting(e -> ((BusinessException) e).getCode()).isEqualTo(404);
+                .extracting(e -> ((BusinessException) e).getCode()).isEqualTo(403);
         assertThatThrownBy(() -> service.resubmitOnBehalf(7L))
                 .isInstanceOf(BusinessException.class)
-                .extracting(e -> ((BusinessException) e).getCode()).isEqualTo(404);
+                .extracting(e -> ((BusinessException) e).getCode()).isEqualTo(403);
         assertThatThrownBy(() -> service.withdrawOnBehalf(7L, null))
                 .isInstanceOf(BusinessException.class)
-                .extracting(e -> ((BusinessException) e).getCode()).isEqualTo(404);
+                .extracting(e -> ((BusinessException) e).getCode()).isEqualTo(403);
         verify(expenseMapper, never()).update(any(), any());
         verify(lastExpenseEngine, never()).resubmit(any(), any(), any(), any(), any());
         verify(lastExpenseEngine, never()).withdraw(any(), any(), any());

@@ -29,6 +29,14 @@ public interface LeaveService {
     /** 本人の申請一覧（自分のみ）。 */
     List<LeaveDto> mine();
 
+    /**
+     * 自分が代行した休暇のうち差戻し中の一覧（PR #1785 再レビュー中2）。
+     * 管理者・HRのうち代行者本人分だけを返す。画面から直して再提出する入口。
+     */
+    default List<LeaveDto> listMyProxyReturned() {
+        return List.of();
+    }
+
     /** 管理一覧（HR=法人scope、マネージャー=組織scope、管理者=全件）。営業は不可視。 */
     List<LeaveDto> management(String month);
 

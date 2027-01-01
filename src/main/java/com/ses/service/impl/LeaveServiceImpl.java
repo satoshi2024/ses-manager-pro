@@ -208,6 +208,14 @@ public class LeaveServiceImpl implements LeaveService {
 
     @Override
     @Transactional(readOnly = true)
+    public List<LeaveDto> listMyProxyReturned() {
+        Long proxyUserId = com.ses.service.proxy.ProxyApplicationGuard.requireProxyOperator();
+        String tenantId = com.ses.service.accounting.AccountingTenantContextHolder.requireTenantContext();
+        return toDtos(leaveRequestMapper.selectMyProxyReturned(proxyUserId, tenantId));
+    }
+
+    @Override
+    @Transactional(readOnly = true)
     public List<LeaveDto> management(String month) {
         requireManagementRole();
         YearMonth target = parseMonth(month);
@@ -321,6 +329,12 @@ public class LeaveServiceImpl implements LeaveService {
         if (!isSelfOrProxy(leave)) {
             throw BusinessException.of(403, "error.leave.roleDenied");
         }
+        // 対象要員は申請時に固定。別の要員を指定した修正は400で拒否する
+        // （経費代行の再レビュー高3と同じ誤名義防止。本人経路の未指定は従来どおり許す）。
+        if (request != null && request.getEngineerId() != null
+                && !java.util.Objects.equals(leave.getEngineerId(), request.getEngineerId())) {
+            throw BusinessException.of(400, "error.proxy.engineerMismatch");
+        }
         validate(request);
         if (leave.getApprovalRequestId() == null) {
             throw BusinessException.of(400, "error.leave.notReturned");
@@ -356,6 +370,20 @@ public class LeaveServiceImpl implements LeaveService {
         }
         assertNoClosedMonth(leave.getEngineerId(), updated);
         LeaveAttendanceConflict.assertNoConflict(updated, employeeAttendanceMapper, attendanceMonthMapper);
+        // NF01 細粒度epoch計画 §3.5 規則1（PR #1785 再レビュー低3）: organization_id の更新で
+        // 外部キー検査が付ける組織行（rank 6）の共有lockを、重複検査の要員行（rank 7）の
+        // X lockより前に取る。applyInternal と同じ順序（3 S{利用者} → 6 S{組織} → 7 X{要員}）にし、
+        // 代行修正では操作者（代行者）と対象者（申請者）の両方の利用者行を id 順に先に共有lockする。
+        // 連携が無い対象者は代行者を申請者として扱う（applyInternalと同じ）。
+        Long operatorUserId = SecurityUtils.currentUserId();
+        Long applicantUserId = leave.getProxyUserId() == null ? operatorUserId
+                : (fallbackUserId != null ? fallbackUserId : leave.getProxyUserId());
+        List<Long> userIdsToLock = java.util.stream.Stream.of(operatorUserId, applicantUserId)
+                .filter(java.util.Objects::nonNull).distinct().sorted().toList();
+        for (Long userIdToLock : userIdsToLock) {
+            actorShareLock.lockActive(userIdToLock, null);
+        }
+        organizationShareLock.lockReferenced(updated.getOrganizationId());
         assertNoOverlap(leave.getEngineerId(), updated);
         assertBalance(leave.getEngineerId(), updated.getLeaveType(),
                 updated.getRequestedMinutes(), leave.getId());

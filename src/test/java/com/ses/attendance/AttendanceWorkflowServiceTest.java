@@ -30,7 +30,10 @@ import java.time.LocalTime;
 import java.util.List;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertThrows;
+import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.Mockito.verify;
 
@@ -307,6 +310,89 @@ class AttendanceWorkflowServiceTest {
         // 差戻し後は一覧DTOに出さない（履歴として列自体は残る）。
         org.junit.jupiter.api.Assertions.assertNull(managementRow().getProxySubmittedBy());
         assertEquals(93001L, month().getProxySubmittedBy());
+    }
+
+    @Test
+    void 代行入力が無い月は本人画面と日次明細が開ける() {
+        // PR #1785 再レビュー高1: 代行入力行が1件も無いと氏名Mapが空のままで、
+        // 本人入力行（proxy_input_by=null）の氏名解決で落ちていた。
+        attendanceService.saveMyDay(dayRequest());
+
+        var mine = attendanceService.mine("2026-08");
+        assertEquals(1, mine.getMonths().size());
+        assertEquals(1, mine.getMonths().get(0).getDays().size());
+        assertNull(mine.getMonths().get(0).getDays().get(0).getProxyInputBy());
+        assertNull(mine.getMonths().get(0).getDays().get(0).getProxyInputByName());
+        assertFalse(mine.getMonths().get(0).isProxyInputByCurrentUser());
+
+        authenticate(93001L, "管理者");
+        var days = attendanceService.managementDays(engineerId, "2026-08");
+        assertEquals(1, days.size());
+        assertNull(days.get(0).getProxyInputBy());
+        assertNull(days.get(0).getProxyInputByName());
+        assertFalse(managementRow().isProxyInputByCurrentUser());
+    }
+
+    @Test
+    void 本人が保存し直すと代行入力が消えて代行者が承認できる() {
+        // PR #1785 再レビュー低1: proxy_input_by が残ると表示も自己承認禁止も残る。
+        attendanceService.saveMyDay(dayRequest());
+        jdbcTemplate.update("UPDATE t_employee_attendance SET proxy_input_by = 93001 "
+                + "WHERE engineer_id = ? AND work_date = '2026-08-03'", engineerId);
+        assertEquals(93001L, jdbcTemplate.queryForObject(
+                "SELECT proxy_input_by FROM t_employee_attendance "
+                        + "WHERE engineer_id = ? AND work_date = '2026-08-03'",
+                Long.class, engineerId));
+
+        AttendanceDayRequest corrected = dayRequest();
+        corrected.setClockOut(LocalTime.of(19, 0));
+        attendanceService.saveMyDay(corrected);
+
+        assertNull(jdbcTemplate.queryForObject(
+                "SELECT proxy_input_by FROM t_employee_attendance "
+                        + "WHERE engineer_id = ? AND work_date = '2026-08-03'",
+                Long.class, engineerId));
+        assertNull(attendanceService.mine("2026-08").getMonths().get(0)
+                .getDays().get(0).getProxyInputBy());
+
+        // 代行入力が消えたので、その代行者は月の承認もできる。
+        attendanceService.submitMyMonth("2026-08");
+        authenticate(93001L, "管理者");
+        assertFalse(managementRow().isProxyInputByCurrentUser());
+        attendanceService.approve(engineerId, "2026-08");
+        assertEquals("承認済", month().getStatus());
+    }
+
+    @Test
+    void 日次代行入力者には一覧で自己承認不可が伝わる() {
+        // PR #1785 再レビュー低2: 承認ボタン非表示の判定材料を一覧DTOで渡す。
+        attendanceService.saveMyDay(dayRequest());
+        jdbcTemplate.update("UPDATE t_employee_attendance SET proxy_input_by = 93001 "
+                + "WHERE engineer_id = ? AND work_date = '2026-08-03'", engineerId);
+        attendanceService.submitMyMonth("2026-08");
+
+        authenticate(93001L, "管理者");
+        assertTrue(managementRow().isProxyInputByCurrentUser());
+        // サーバー側の自己承認禁止は従来どおり。
+        BusinessException denied = assertThrows(BusinessException.class,
+                () -> attendanceService.approve(engineerId, "2026-08"));
+        assertEquals(403, denied.getCode());
+
+        authenticate(93002L, "管理者");
+        assertFalse(managementRow().isProxyInputByCurrentUser());
+    }
+
+    private AttendanceDayRequest dayRequest() {
+        AttendanceDayRequest request = new AttendanceDayRequest();
+        request.setWorkDate(LocalDate.of(2026, 8, 3));
+        request.setClockIn(LocalTime.of(9, 0));
+        request.setClockOut(LocalTime.of(18, 0));
+        AttendanceBreakRequest breakRequest = new AttendanceBreakRequest();
+        breakRequest.setStartTime(LocalTime.of(12, 0));
+        breakRequest.setEndTime(LocalTime.of(13, 0));
+        request.setBreaks(List.of(breakRequest));
+        request.setWorkType("通常");
+        return request;
     }
 
     private com.ses.dto.attendance.AttendanceMonthDto managementRow() {

@@ -219,5 +219,5 @@ SELECT r.role, m.id FROM (SELECT '管理者' AS role UNION SELECT '営業' UNION
 CROSS JOIN m_menu m WHERE m.menu_key = 'approval'
 AND NOT EXISTS (SELECT 1 FROM t_role_menu x WHERE x.role = r.role AND x.menu_id = m.id);
 
--- V317（#1757）: 代行申請の代行者列
+-- V318（#1757）: 代行申請の代行者列
 ALTER TABLE t_approval_request ADD COLUMN IF NOT EXISTS proxy_applicant_id BIGINT;

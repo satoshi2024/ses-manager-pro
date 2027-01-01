@@ -20,11 +20,12 @@ class Pr1785ReviewGroupAContractTest {
     }
 
     @Test
-    @DisplayName("提出者・代行提出者本人には勤怠の承認ボタンを出さない")
+    @DisplayName("提出者・代行提出者・日次代行入力者本人には勤怠の承認ボタンを出さない")
     void approveButtonHiddenForSubmitterAndProxy() throws Exception {
         String js = read("static/js/modules/attendance-management.js");
         assertThat(js).contains("flags.currentUserId", "row.submittedBy", "row.proxySubmittedBy",
-                "if (!selfSubmitted) actions +=");
+                "row.proxyInputByCurrentUser === true",
+                "if (!selfApproveForbidden) actions +=");
         // 差戻しボタンは従来どおり出す（隠すのは承認だけ）。
         assertThat(js).contains("'attendance.reject'");
         assertThat(read("templates/attendance/management.html"))

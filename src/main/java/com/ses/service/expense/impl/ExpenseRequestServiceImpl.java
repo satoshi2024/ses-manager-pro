@@ -587,6 +587,23 @@ public class ExpenseRequestServiceImpl implements ExpenseRequestService {
     }
 
     @Override
+    @Transactional(readOnly = true)
+    public java.util.List<ExpenseRequestDto> listMyProxyApplications() {
+        Long proxyUserId = com.ses.service.proxy.ProxyApplicationGuard.requireProxyOperator();
+        String tenantId = com.ses.service.accounting.AccountingTenantContextHolder.requireTenantContext();
+        java.util.List<ExpenseRequest> rows =
+                expenseRequestMapper.selectMyProxyApplications(proxyUserId, tenantId);
+        if (rows == null || rows.isEmpty()) {
+            return java.util.List.of();
+        }
+        Map<Long, String> engineerNames = engineerNameOf(rows.stream()
+                .map(ExpenseRequest::getEngineerId).collect(Collectors.toSet()));
+        return rows.stream()
+                .map(row -> toDto(row, engineerNames.get(row.getEngineerId())))
+                .toList();
+    }
+
+    @Override
     @Transactional(rollbackFor = Exception.class)
     public ExpenseRequestDto attachReceiptOnBehalf(Long id, String originalName, String contentType,
                                                    InputStream content) {
@@ -599,8 +616,14 @@ public class ExpenseRequestServiceImpl implements ExpenseRequestService {
      */
     @Override
     @Transactional(rollbackFor = Exception.class)
-    public ExpenseRequestDto updateDraftOnBehalf(Long id, ExpenseDraftCommand command) {
-        return updateDraft(requireProxyOwned(id), command);
+    public ExpenseRequestDto updateDraftOnBehalf(Long id, Long engineerId, ExpenseDraftCommand command) {
+        ExpenseRequest expense = requireProxyOwned(id);
+        // 再レビュー高3: 画面で選び直した別の要員の内容を、下書きの要員の名義で
+        // 上書き・提出させない。対象要員は下書き作成時に固定され、変更できない。
+        if (engineerId != null && !java.util.Objects.equals(expense.getEngineerId(), engineerId)) {
+            throw BusinessException.of(400, "error.proxy.engineerMismatch");
+        }
+        return updateDraft(expense, command);
     }
 
     /** 代行した経費の取下げ（PR #1785 review 高3）。代行者本人だけが行える。 */
@@ -624,7 +647,8 @@ public class ExpenseRequestServiceImpl implements ExpenseRequestService {
         Long proxyUserId = com.ses.service.proxy.ProxyApplicationGuard.requireProxyOperator();
         ExpenseRequest expense = require(id);
         if (!java.util.Objects.equals(expense.getProxyUserId(), proxyUserId)) {
-            throw BusinessException.of(404, "error.expense.notFound");
+            // 代行者本人以外（第三者の管理者・HR含む）は403。画面の一覧も本人分だけを返す。
+            throw BusinessException.of(403, "error.proxy.notProxyOwner");
         }
         return expense;
     }

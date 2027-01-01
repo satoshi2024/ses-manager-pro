@@ -21,13 +21,57 @@
     }
     const proxySubmit = document.getElementById('leaveProxySubmit');
     if (proxySubmit) proxySubmit.addEventListener('click', submitProxy);
+    const proxyNew = document.getElementById('leaveProxyNew');
+    if (proxyNew) proxyNew.addEventListener('click', startNewProxy);
     loadEngineerOptions();
     load();
+    loadProxyReturned();
 
     // 代行申請（#1757）。対象者を指定して申請し、代行者は履歴に残る。
+    // 再レビュー中2: 自分が代行した差戻し中の一覧から開くと、対象要員を固定した
+    // まま内容を直し（PUT /api/leave/{id}/proxy）、再提出できる。
+    let editingProxyLeaveId = null;
+    let editingProxyEngineerId = null;
+
+    function proxyField(id) { return document.getElementById(id); }
+    function setProxyEditing(leaveId, engineerId) {
+        editingProxyLeaveId = leaveId;
+        editingProxyEngineerId = engineerId != null ? Number(engineerId) : null;
+        const select = proxyField('leaveProxyEngineer');
+        if (select) select.disabled = Boolean(leaveId);
+        const newBtn = proxyField('leaveProxyNew');
+        if (newBtn) newBtn.classList.toggle('d-none', !leaveId);
+        const btn = proxyField('leaveProxySubmit');
+        if (btn) btn.textContent = leaveId
+            ? t('leave.proxy.editReturned', '直して再提出')
+            : t('proxy.submit', '代行申請する');
+    }
+    function clearProxyInputs() {
+        ['leaveProxyEngineer', 'leaveProxyStart', 'leaveProxyEnd',
+            'leaveProxyStartTime', 'leaveProxyEndTime', 'leaveProxyReason'].forEach(id => {
+            const el = proxyField(id);
+            if (el) el.value = '';
+        });
+    }
+    function startNewProxy() {
+        setProxyEditing(null, null);
+        clearProxyInputs();
+        loadProxyReturned();
+    }
+    function proxyBody(engineerId) {
+        return {
+            engineerId: Number(engineerId),
+            leaveType: proxyField('leaveProxyType').value,
+            startDate: proxyField('leaveProxyStart').value,
+            endDate: proxyField('leaveProxyEnd').value || null,
+            startTime: proxyField('leaveProxyStartTime').value || null,
+            endTime: proxyField('leaveProxyEndTime').value || null,
+            reason: proxyField('leaveProxyReason').value || null
+        };
+    }
     function submitProxy() {
-        const engineerId = document.getElementById('leaveProxyEngineer').value;
-        const startDate = document.getElementById('leaveProxyStart').value;
+        const engineerId = proxyField('leaveProxyEngineer').value;
+        const startDate = proxyField('leaveProxyStart').value;
         if (!engineerId) {
             SES.toast.error(t('leave.selectEngineerRequired', '要員を選択してください'));
             return;
@@ -37,25 +81,73 @@
             SES.toast.error(t('error.leave.startDateRequired', '休暇の開始日を入力してください'));
             return;
         }
-        const btn = document.getElementById('leaveProxySubmit');
+        // 開いている差戻しの要員と選択が食い違う状態では修正も再提出もしない。
+        if (editingProxyLeaveId && String(engineerId) !== String(editingProxyEngineerId)) {
+            SES.toast.error(t('error.proxy.engineerMismatch',
+                '対象要員が申請の要員と一致しません。要員を変える場合は「新しく作る」から始めてください'));
+            return;
+        }
+        const btn = proxyField('leaveProxySubmit');
         btn.disabled = true;
-        fetch('/api/leave/proxy', {
-            method: 'POST',
-            headers: Object.assign({ 'Content-Type': 'application/json' }, SES.csrf.header()),
-            body: JSON.stringify({
-                engineerId: Number(engineerId),
-                leaveType: document.getElementById('leaveProxyType').value,
-                startDate: startDate,
-                endDate: document.getElementById('leaveProxyEnd').value || null,
-                startTime: document.getElementById('leaveProxyStartTime').value || null,
-                endTime: document.getElementById('leaveProxyEndTime').value || null,
-                reason: document.getElementById('leaveProxyReason').value || null
-            })
-        }).then(read).then(() => {
+        const headers = Object.assign({ 'Content-Type': 'application/json' }, SES.csrf.header());
+        const request = editingProxyLeaveId
+            ? fetch('/api/leave/' + encodeURIComponent(editingProxyLeaveId) + '/proxy', {
+                method: 'PUT', headers: headers,
+                body: JSON.stringify(proxyBody(editingProxyEngineerId))
+            }).then(read).then(() => fetch(
+                '/api/leave/' + encodeURIComponent(editingProxyLeaveId) + '/proxy-resubmit',
+                { method: 'POST', headers: headers, body: '{}' })).then(read)
+            : fetch('/api/leave/proxy', {
+                method: 'POST', headers: headers,
+                body: JSON.stringify(proxyBody(engineerId))
+            }).then(read);
+        request.then(() => {
             clearError();
             SES.toast.success(t('proxy.success', '代行申請を受け付けました'));
+            if (editingProxyLeaveId) {
+                setProxyEditing(null, null);
+                clearProxyInputs();
+            }
             load();
+            loadProxyReturned();
         }).catch(showError).finally(() => { btn.disabled = false; });
+    }
+    function loadProxyReturned() {
+        const box = proxyField('leaveProxyReturned');
+        if (!box) return;
+        fetch('/api/leave/proxy/returned').then(read).then(data => {
+            box.innerHTML = '';
+            (data.data || []).forEach(row => {
+                const item = document.createElement('div');
+                item.className = 'd-flex flex-wrap align-items-center gap-2 small mt-2';
+                const label = document.createElement('span');
+                label.textContent = (row.engineerName || row.engineerId || '-')
+                    + ' / ' + leaveTypeLabel(row.leaveType)
+                    + ' / ' + (row.startDate || '-')
+                    + (row.endDate && row.endDate !== row.startDate ? '〜' + row.endDate : '')
+                    + (row.reason ? ' / ' + row.reason : '')
+                    + (row.approvalComment ? ' / ' + row.approvalComment : '');
+                const edit = document.createElement('button');
+                edit.type = 'button';
+                edit.className = 'btn btn-sm btn-outline-success text-nowrap';
+                edit.textContent = t('leave.proxy.editReturned', '直して再提出');
+                edit.addEventListener('click', () => {
+                    setProxyEditing(row.id, row.engineerId);
+                    if (row.engineerId != null) proxyField('leaveProxyEngineer').value = String(row.engineerId);
+                    proxyField('leaveProxyType').value = row.leaveType || '有給';
+                    proxyField('leaveProxyStart').value = row.startDate || '';
+                    proxyField('leaveProxyEnd').value = row.endDate || '';
+                    proxyField('leaveProxyStartTime').value = row.startTime ? String(row.startTime).substring(0, 5) : '';
+                    proxyField('leaveProxyEndTime').value = row.endTime ? String(row.endTime).substring(0, 5) : '';
+                    proxyField('leaveProxyReason').value = row.reason || '';
+                    SES.toast.success(t('leave.proxy.returnedResumed',
+                        '差戻し中の休暇を再開しました。内容を直して再提出してください。'));
+                });
+                item.appendChild(label);
+                item.appendChild(edit);
+                box.appendChild(item);
+            });
+        }).catch(() => { /* 代行対象でない画面では一覧を出さないだけにする */ });
     }
 
     function loadEngineerOptions() {
@@ -82,6 +174,14 @@
                     sel.appendChild(opt);
                 });
             });
+            // 候補の読み込み前に差戻しを開いていた場合は固定した要員を戻す。
+            if (editingProxyLeaveId && editingProxyEngineerId != null) {
+                const proxySelect = proxyField('leaveProxyEngineer');
+                if (proxySelect) {
+                    proxySelect.value = String(editingProxyEngineerId);
+                    proxySelect.disabled = true;
+                }
+            }
         }).catch(error => {
             console.error(error);
             showError(error);

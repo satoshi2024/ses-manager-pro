@@ -632,6 +632,9 @@ class ScopeSourceWriterFenceTest {
         // PR #1785 review 高1-3: 代行申請では操作者（created_by）と対象者（applicant_id）が別人になる。
         // 本人申請・代行申請の共通経路 applyInternal で、両方の利用者行を id 順（distinct().sorted()）に
         // 先に共有lockすることを固定する。操作者だけのlockへ戻すとこの検査が落ちる。
+        // PR #1785 再レビュー低3: 差戻し修正 updateReturned も organization_id を更新するため、
+        // applyInternal と同じ順序（利用者 → 組織 → 要員）で先行lockすることを固定する。
+        // 組織行のlockを外す・要員行の後へ戻すとこの検査が落ちる。
         List<String> violations = new ArrayList<>();
         String relative = "com/ses/service/impl/LeaveServiceImpl.java";
         String leave = WriterGuardSources.mainSource(relative);
@@ -648,6 +651,15 @@ class ScopeSourceWriterFenceTest {
                 "actorShareLock.lockActive(userIdToLock, null)",
                 "organizationShareLock.lockReferenced(leave.getOrganizationId())", "assertNoOverlap(engineerId, leave)",
                 "leaveRequestMapper.insert(leave)", "approvalEngineService.request("));
+        violations.addAll(order(relative, "updateReturned", leave,
+                "public void updateReturned(",
+                "Long applicantUserId = leave.getProxyUserId() == null ? operatorUserId",
+                "java.util.stream.Stream.of(operatorUserId, applicantUserId)",
+                ".filter(java.util.Objects::nonNull).distinct().sorted().toList()",
+                "actorShareLock.lockActive(userIdToLock, null)",
+                "organizationShareLock.lockReferenced(updated.getOrganizationId())",
+                "assertNoOverlap(leave.getEngineerId(), updated)",
+                "leaveRequestMapper.update(null,"));
         violations.addAll(order(relative, "assertNoOverlap", leave, "private void assertNoOverlap(",
                 "engineerMapper.selectByIdForUpdate(engineerId)"));
         String shareLock = WriterGuardSources.mainSource("com/ses/service/security/epoch/OrganizationShareLock.java");

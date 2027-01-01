@@ -492,9 +492,30 @@ public class AttendanceServiceImpl implements AttendanceService {
                     .stream().collect(Collectors.groupingBy(EmployeeAttendance::getEngineerId));
         }
 
+        // 日次代行入力者は自己承認できない（approve の 403 と対）ため、一覧でも
+        // 現在利用者が代行入力した月を判別できるようにする（PR #1785 再レビュー低2）。
+        // 管理一覧では日次を物化せず、対象ページ分の要員IDだけを引く。
+        Long currentUserId = SecurityUtils.currentUserId();
+        Set<Long> proxyInputEngineerIds = Set.of();
+        if (currentUserId != null) {
+            if (includeDays) {
+                proxyInputEngineerIds = daysByEngineer.entrySet().stream()
+                        .filter(entry -> entry.getValue().stream()
+                                .anyMatch(day -> currentUserId.equals(day.getProxyInputBy())))
+                        .map(Map.Entry::getKey)
+                        .collect(Collectors.toSet());
+            } else {
+                List<Long> found = employeeAttendanceMapper.selectEngineerIdsProxyInputBy(
+                        currentUserId, target.atDay(1), target.atEndOfMonth(), new ArrayList<>(ids));
+                proxyInputEngineerIds = found == null ? Set.of() : Set.copyOf(found);
+            }
+        }
+        Set<Long> proxyInputByCurrentUserIds = proxyInputEngineerIds;
+
         Map<Long, List<EmployeeAttendance>> daysMap = daysByEngineer;
         List<AttendanceMonthDto> result = months.stream().map(month -> toMonthDto(month, names.get(month.getEngineerId()),
-                includeDays ? daysMap.getOrDefault(month.getEngineerId(), List.of()) : List.of())).toList();
+                includeDays ? daysMap.getOrDefault(month.getEngineerId(), List.of()) : List.of(),
+                proxyInputByCurrentUserIds.contains(month.getEngineerId()))).toList();
         return overview(target, result, pageResult.getTotal(), pageResult.getCurrent(), pageResult.getSize());
     }
 
@@ -510,7 +531,8 @@ public class AttendanceServiceImpl implements AttendanceService {
     }
 
     private AttendanceMonthDto toMonthDto(AttendanceMonth month, String engineerName,
-                                          List<EmployeeAttendance> days) {
+                                          List<EmployeeAttendance> days,
+                                          boolean proxyInputByCurrentUser) {
         AttendanceMonthDto dto = new AttendanceMonthDto();
         dto.setId(month.getId());
         dto.setEngineerId(month.getEngineerId());
@@ -527,6 +549,7 @@ public class AttendanceServiceImpl implements AttendanceService {
         // 代行提出の表示は提出が有効な状態だけ（差戻し・取下げ後に残って見えないようにする）。
         dto.setProxySubmittedBy(SUBMITTED.equals(month.getStatus()) || APPROVED.equals(month.getStatus())
                 || CLOSED.equals(month.getStatus()) ? month.getProxySubmittedBy() : null);
+        dto.setProxyInputByCurrentUser(proxyInputByCurrentUser);
         dto.setVersion(month.getVersion());
         dto.setDays(toDayDtos(days));
         return dto;
@@ -549,8 +572,11 @@ public class AttendanceServiceImpl implements AttendanceService {
             }
         }
         Map<Long, String> resolved = names;
+        // 代行入力が1件も無い月では names が Map.of() のままで、get(null) が
+        // NullPointerException になる。本人入力（proxyInputBy=null）は検索しない。
         return days.stream()
-                .map(day -> toDayDto(day, resolved.get(day.getProxyInputBy()))).toList();
+                .map(day -> toDayDto(day, day.getProxyInputBy() == null
+                        ? null : resolved.get(day.getProxyInputBy()))).toList();
     }
 
     private AttendanceDayDto toDayDto(EmployeeAttendance day, String proxyInputByName) {
