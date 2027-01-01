@@ -4,24 +4,29 @@
       layout:decorate="~{layout/base}">
 <head>
     <title th:text="#{gl.fa.title}">固定資産・前払費用・繰延資産</title>
+    <link rel="stylesheet" th:href="@{/css/gl.css}">
 </head>
 <body>
 <div layout:fragment="content">
-    <div class="d-flex flex-wrap justify-content-between align-items-center mb-3 gap-2">
-        <div>
+    <div class="gl-header d-flex flex-wrap justify-content-between align-items-center mb-3 gap-2">
+        <div class="gl-header-title">
             <h4 class="mb-0" th:text="#{gl.fa.title}">固定資産・前払費用・繰延資産</h4>
             <div class="text-muted small" th:text="#{gl.fa.subtitle}">固定資産台帳、減価償却（定額・200%定率・一括・少額特例）、前払費用の月次振替、創立費等の繰延資産</div>
         </div>
         <div class="d-flex flex-wrap align-items-center gap-2">
-            <label for="glLegalEntitySelect" class="form-label mb-0 small fw-bold text-nowrap" th:text="#{gl.common.legalEntity}">法人</label>
-            <select id="glLegalEntitySelect" class="form-select form-select-sm" style="width: auto; min-width: 200px;"></select>
-            <label for="glFaPeriodSelect" class="form-label mb-0 small fw-bold text-nowrap" th:text="#{gl.fa.period}">会計期間</label>
-            <select id="glFaPeriodSelect" class="form-select form-select-sm" style="width: auto; min-width: 180px;"></select>
+            <div class="gl-control d-flex align-items-center gap-2">
+                <label for="glLegalEntitySelect" class="form-label mb-0 small fw-bold text-nowrap" th:text="#{gl.common.legalEntity}">法人</label>
+                <select id="glLegalEntitySelect" class="form-select form-select-sm" style="width: auto; min-width: 200px;"></select>
+            </div>
+            <div class="gl-control d-flex align-items-center gap-2">
+                <label for="glFaPeriodSelect" class="form-label mb-0 small fw-bold text-nowrap" th:text="#{gl.fa.period}">会計期間</label>
+                <select id="glFaPeriodSelect" class="form-select form-select-sm" style="width: auto; min-width: 180px;"></select>
+            </div>
         </div>
     </div>
 
     <!-- 貸借対照表との照合バナー -->
-    <div id="glFaReconcileBanner" class="alert alert-secondary py-2 small d-none"></div>
+    <div id="glFaReconcileWrap"><div id="glFaReconcileBanner" class="alert alert-secondary py-2 small d-none"></div></div>
 
     <ul class="nav nav-tabs mb-3" id="glFaTabs" role="tablist">
         <li class="nav-item"><button class="nav-link active" data-bs-toggle="tab" data-bs-target="#tab-fa-ledger" type="button" th:text="#{gl.fa.tab.ledger}">固定資産・繰延資産台帳</button></li>
@@ -42,7 +47,7 @@
                     </div>
                 </div>
                 <div class="card-body table-responsive p-0">
-                    <table class="table table-sm table-hover mb-0">
+                    <table class="table table-sm table-hover mb-0 gl-stack gl-stack-wide">
                         <thead><tr>
                             <th th:text="#{gl.fa.code}">管理番号</th>
                             <th th:text="#{gl.fa.name}">資産名</th>
@@ -146,7 +151,7 @@
                     <div class="d-flex gap-2">
                         <button type="button" class="btn btn-sm btn-outline-secondary" id="btnExportFaCsvUtf8">CSV (UTF-8)</button>
                         <button type="button" class="btn btn-sm btn-outline-secondary" id="btnExportFaCsvSjis">CSV (Shift-JIS)</button>
-                        <button type="button" class="btn btn-sm btn-outline-danger" id="btnExportFaPdf">PDF</button>
+                        <button type="button" class="btn btn-sm btn-outline-secondary" id="btnExportFaPdf">PDF</button>
                     </div>
                 </div>
                 <div class="card-body">
@@ -241,7 +246,7 @@
                         </div>
                         <div class="col-12" id="faTreatmentHint"></div>
                         <div class="col-md-6">
-                            <label for="faTreatment" class="form-label small" th:text="#{gl.fa.treatmentLabel}">償却の扱い（人が選択）</label>
+                            <label for="faTreatment" class="form-label small" th:text="#{gl.fa.treatmentLabel}">償却の扱い</label>
                             <select class="form-select form-select-sm" id="faTreatment">
                                 <option value="NORMAL" th:text="#{gl.fa.opt.treat.normal}">通常償却</option>
                                 <option value="LUMP_SUM_3Y" th:text="#{gl.fa.opt.treat.lumpSum}">一括償却資産（20万円未満・3年）</option>
@@ -292,7 +297,7 @@
                             <input type="text" class="form-control form-control-sm" id="faLocation" maxlength="200">
                         </div>
                         <div class="col-md-6">
-                            <label for="faMAssetId" class="form-label small" th:text="#{gl.fa.linkMAsset}">備品管理（m_asset）連携</label>
+                            <label for="faMAssetId" class="form-label small" th:text="#{gl.fa.linkMAsset}">備品管理との連携</label>
                             <select class="form-select form-select-sm" id="faMAssetId"></select>
                         </div>
                         <div class="col-12">

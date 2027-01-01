@@ -176,7 +176,10 @@ window.GL = (function () {
                 const banner = '<div id="glLegalEntityNotice" class="alert alert-warning" role="alert">'
                     + '<i class="bi bi-exclamation-triangle me-2" aria-hidden="true"></i>'
                     + esc(legalEntityNotice()) + '</div>';
-                const $header = $sel.parent().parent();
+                // 「ラベル＋入力欄」の組（.gl-control）の外側にある見出しの下へ出す
+                const $group = $sel.parent();
+                const grouped = typeof $group.hasClass === 'function' && $group.hasClass('gl-control');
+                const $header = grouped ? $group.parent().parent() : $group.parent();
                 if ($header.length) { $header.after(banner); } else { $sel.after(banner); }
                 legalEntityNoticeShown = true;
                 return null;
@@ -197,6 +200,48 @@ window.GL = (function () {
                 if (onChange) onChange(Number(v));
             });
             return Number(initial);
+        });
+    }
+
+    /** 会計期間の表示名（#1727）。どの画面でも「第1期 [未確定] (2026-04-01〜2027-03-31)」の形にそろえる。 */
+    function periodLabel(p) {
+        return p.name + (p.status ? ' [' + label('periodStatus', p.status) + ']' : '')
+            + ' (' + p.startDate + '〜' + p.endDate + ')';
+    }
+
+    /** 会計期間が1件も無いときの選択肢。 */
+    function noPeriodOption() {
+        return '<option value="">' + esc(t('gl.js.noPeriod', '（会計期間未登録）')) + '</option>';
+    }
+
+    /** 案内文のあとに、設定先の画面へのリンクを付ける（#1727）。開けない利用者には文だけを出す。 */
+    function noticeHtml(text, menuKey, href, labelKey, fallback) {
+        return esc(text) + (canOpenMenu(menuKey)
+            ? ' <a class="alert-link" href="' + href + '">' + esc(t(labelKey, fallback)) + '</a>' : '');
+    }
+
+    /** 税区分コードの表示名。名前を先に出し、コードは後ろに付ける（#1724・#1728）。 */
+    function taxCodeLabel(taxCodes, code) {
+        if (!code) return '—';
+        const found = (taxCodes || []).find(function (x) { return x.code === code; });
+        return found && found.name ? found.name + ' (' + code + ')' : code;
+    }
+
+    /* 縦積みにする一覧（.gl-stack）のセルへ、列の見出しを data-label で入れる。行は後から入るため変化を見る。 */
+    function labelStackCells(table) {
+        const heads = Array.prototype.map.call(table.querySelectorAll('thead th'), function (th) { return th.textContent.trim(); });
+        table.querySelectorAll('tbody > tr').forEach(function (tr) {
+            Array.prototype.forEach.call(tr.children, function (td, i) {
+                if (heads[i] && !td.hasAttribute('colspan') && td.getAttribute('data-label') !== heads[i]) {
+                    td.setAttribute('data-label', heads[i]);
+                }
+            });
+        });
+    }
+    if (typeof MutationObserver === 'function' && typeof document.querySelectorAll === 'function') {
+        document.querySelectorAll('table.gl-stack').forEach(function (table) {
+            new MutationObserver(function () { labelStackCells(table); }).observe(table.tBodies[0], { childList: true });
+            labelStackCells(table);
         });
     }
 
@@ -413,15 +458,16 @@ window.GL = (function () {
         return '';
     }
 
-    function entryBadges(e) {
+    /** skipType: 種別を文字で出している所では、同じ意味の印を重ねない（#1724）。 */
+    function entryBadges(e, skipType) {
         const out = [];
         if (e.lateEntryFlag === 1) out.push('<span class="badge bg-warning text-dark">' + esc(SES.i18n.t('gl.js.badge.late')) + '</span>');
         if (e.priorMonthFlag === 1) out.push('<span class="badge bg-info text-dark">' + esc(SES.i18n.t('gl.js.badge.priorMonth')) + '</span>');
         if (e.reversed) out.push('<span class="badge bg-secondary">' + esc(SES.i18n.t('gl.js.badge.reversed')) + '</span>');
-        if (e.entryType === 'REVERSAL') out.push('<span class="badge bg-danger">' + esc(SES.i18n.t('gl.js.badge.reversal')) + '</span>');
-        if (e.entryType === 'CORRECTION' || (e.entryType === 'CLOSING_ADJ' && e.originalEntryId)) out.push('<span class="badge bg-primary">' + esc(SES.i18n.t('gl.js.badge.correction')) + '</span>');
-        if (e.entryType === 'CLOSING_ADJ') out.push('<span class="badge bg-dark">' + esc(SES.i18n.t('gl.js.badge.closingAdj')) + '</span>');
-        if (e.entryType === 'OPENING') out.push('<span class="badge bg-success">' + esc(SES.i18n.t('gl.js.badge.opening')) + '</span>');
+        if (!skipType && e.entryType === 'REVERSAL') out.push('<span class="badge bg-danger">' + esc(SES.i18n.t('gl.js.badge.reversal')) + '</span>');
+        if ((!skipType && e.entryType === 'CORRECTION') || (e.entryType === 'CLOSING_ADJ' && e.originalEntryId)) out.push('<span class="badge bg-primary">' + esc(SES.i18n.t('gl.js.badge.correction')) + '</span>');
+        if (!skipType && e.entryType === 'CLOSING_ADJ') out.push('<span class="badge bg-dark">' + esc(SES.i18n.t('gl.js.badge.closingAdj')) + '</span>');
+        if (!skipType && e.entryType === 'OPENING') out.push('<span class="badge bg-success">' + esc(SES.i18n.t('gl.js.badge.opening')) + '</span>');
         return out.join(' ');
     }
 
@@ -446,6 +492,10 @@ window.GL = (function () {
         canWrite: canWrite,
         label: label,
         dateTime: dateTime,
-        entryBadges: entryBadges
+        entryBadges: entryBadges,
+        periodLabel: periodLabel,
+        noPeriodOption: noPeriodOption,
+        noticeHtml: noticeHtml,
+        taxCodeLabel: taxCodeLabel
     };
 })();

@@ -4,19 +4,24 @@
       layout:decorate="~{layout/base}">
 <head>
     <title th:text="#{gl.eltax.title}">eLTAX・地方税の申告</title>
+    <link rel="stylesheet" th:href="@{/css/gl.css}">
 </head>
 <body>
 <div layout:fragment="content">
-    <div class="d-flex flex-wrap justify-content-between align-items-center mb-3 gap-2">
-        <div>
+    <div class="gl-header d-flex flex-wrap justify-content-between align-items-center mb-3 gap-2">
+        <div class="gl-header-title">
             <h4 class="mb-0" th:text="#{gl.eltax.title}">eLTAX・地方税の申告</h4>
             <div class="text-muted small" th:text="#{gl.eltax.subtitle}">償却資産の申告一覧とCSV、法人住民税・事業税の入力用一覧を作ります。このシステムから送信はしません。</div>
         </div>
         <div class="d-flex flex-wrap align-items-center gap-2">
-            <label for="glLegalEntitySelect" class="form-label mb-0 small fw-bold text-nowrap" th:text="#{gl.common.legalEntity}">法人</label>
-            <select id="glLegalEntitySelect" class="form-select form-select-sm" style="width: auto; min-width: 200px;"></select>
-            <label for="eltaxYear" class="form-label mb-0 small fw-bold text-nowrap" th:text="#{gl.eltax.year}">申告年（1月1日現在）</label>
-            <select id="eltaxYear" class="form-select form-select-sm" style="width: auto; min-width: 110px;"></select>
+            <div class="gl-control d-flex align-items-center gap-2">
+                <label for="glLegalEntitySelect" class="form-label mb-0 small fw-bold text-nowrap" th:text="#{gl.common.legalEntity}">法人</label>
+                <select id="glLegalEntitySelect" class="form-select form-select-sm" style="width: auto; min-width: 200px;"></select>
+            </div>
+            <div class="gl-control d-flex align-items-center gap-2">
+                <label for="eltaxYear" class="form-label mb-0 small fw-bold text-nowrap" th:text="#{gl.eltax.year}">申告年（1月1日現在）</label>
+                <select id="eltaxYear" class="form-select form-select-sm" style="width: auto; min-width: 110px;"></select>
+            </div>
             <button type="button" class="btn btn-sm btn-outline-secondary" id="btnEltaxReload">
                 <i class="bi bi-arrow-clockwise me-1"></i><span th:text="#{gl.eltax.reload}">読み直す</span>
             </button>
@@ -55,7 +60,7 @@
             <div class="d-flex flex-wrap align-items-center gap-2">
                 <label for="eltaxPeriod" class="form-label mb-0 small fw-bold text-nowrap" th:text="#{gl.closing.period}">会計期間</label>
                 <select id="eltaxPeriod" class="form-select form-select-sm" style="width: auto; min-width: 200px;"></select>
-                <button type="button" class="btn btn-sm btn-outline-danger" id="btnEltaxLocalTaxPdf" disabled>
+                <button type="button" class="btn btn-sm btn-outline-secondary" id="btnEltaxLocalTaxPdf" disabled>
                     <i class="bi bi-file-earmark-pdf me-1"></i><span th:text="#{gl.eltax.localTaxPdf}">入力用一覧PDF</span>
                 </button>
             </div>

@@ -8,19 +8,27 @@ $(function () {
     let currentPeriod = null;
     let periodMonths = [];
 
+    function emptyRow(cols) {
+        return '<tr><td colspan="' + cols + '" class="text-center text-muted py-3">' + GL.esc(t('gl.js.empty')) + '</td></tr>';
+    }
+
     function loadPeriods() {
         if (!entityId) return;
         GL.api('/api/general-ledger/periods?legalEntityId=' + entityId).then(function (list) {
             periods = list || [];
             const $sel = $('#glClosingPeriodSelect').empty();
             if (periods.length === 0) {
-                $sel.append('<option value="">' + GL.esc(t('gl.js.noPeriod')) + '</option>');
-                $('#glPeriodSummary').text(t('gl.closing.js.noPeriodMsg'));
-                $('#glClosingMonthsBody').empty();
+                currentPeriod = null;
+                $sel.append(GL.noPeriodOption());
+                $('#glPeriodSummary').html('<div class="alert alert-warning py-2 mb-0">' + GL.noticeHtml(t('gl.closing.js.noPeriodMsg'),
+                    'general-ledger', '/general-ledger/settings', 'gl.link.settings', '会計設定を開く') + '</div>');
+                $('#btnReopenPeriod,#btnRecordTaxFiled').prop('disabled', true);
+                $('#glClosingMonthsBody').html(emptyRow(5));
+                $('#glClosingEventsBody').html(emptyRow(6));
                 return;
             }
             periods.forEach(function (p) {
-                $sel.append('<option value="' + p.id + '">' + GL.esc(p.name) + ' (' + GL.esc(p.startDate) + '〜' + GL.esc(p.endDate) + ')</option>');
+                $sel.append('<option value="' + p.id + '">' + GL.esc(GL.periodLabel(p)) + '</option>');
             });
             currentPeriod = periods[0];
             $sel.val(String(currentPeriod.id));
@@ -44,7 +52,9 @@ $(function () {
                 periodMonths.forEach(function (m) {
                     const checks = [];
                     (m.blockers || []).forEach(function (blk) {
-                        checks.push('<div class="text-danger small">✗ ' + GL.esc(blk.message) + '</div>');
+                        checks.push('<div class="text-danger small">✗ ' + (blk.code === 'BUSINESS_NOT_CLOSED'
+                            ? GL.noticeHtml(blk.message, 'monthly-closing', '/monthly-closing', 'gl.link.monthlyClosing', '業務の月次締めを開く')
+                            : GL.esc(blk.message)) + '</div>');
                     });
                     (m.warnings || []).forEach(function (w) {
                         checks.push('<div class="text-warning small">△ ' + GL.esc(w.message) + ' (' + GL.yen(w.amount) + ')</div>');
@@ -52,15 +62,19 @@ $(function () {
                     if (checks.length === 0) checks.push('<span class="text-success small">OK</span>');
                     let action = '';
                     if (m.glStatus === 'OPEN') {
-                        action = '<button type="button" data-gl-write class="btn btn-sm btn-primary btn-close-month" data-month="' + m.workMonth + '">' + GL.esc(t('gl.closing.js.closeMonth')) + '</button>';
+                        // 止める理由が残る月は押せないようにし、理由を示す。業務売掛の差だけは理由付きで締められる（#1727）
+                        const blockers = m.blockers || [];
+                        const blocked = blockers.length > 0 && !(blockers.length === 1 && blockers[0].code === 'BUSINESS_AR_MISMATCH');
+                        action = '<button type="button" data-gl-write class="btn btn-sm ' + (blocked ? 'btn-outline-secondary' : 'btn-primary') + ' btn-close-month" data-month="' + m.workMonth + '"'
+                            + (blocked ? ' disabled title="' + GL.esc(t('gl.closing.js.blockedHint')) + '"' : '') + '>' + GL.esc(t('gl.closing.js.closeMonth')) + '</button>';
                     } else if (m.glStatus === 'CLOSED') {
                         action = '<button type="button" data-gl-write class="btn btn-sm btn-outline-warning btn-reopen-month" data-month="' + m.workMonth + '">' + GL.esc(t('gl.closing.js.reopen')) + '</button>';
                     } else {
                         action = '<span class="text-muted small">' + GL.esc(t('gl.closing.js.periodFinalized')) + '</span>';
                     }
                     $b.append('<tr><td>' + GL.esc(m.workMonth) + '</td>'
-                        + '<td>' + (m.businessMonthClosed ? '<span class="badge bg-success">' + GL.esc(t('gl.closing.js.businessClosed')) + '</span>' : '<span class="badge bg-light text-dark">' + GL.esc(t('gl.closing.js.businessOpen')) + '</span>') + '</td>'
-                        + '<td><span class="badge bg-secondary">' + GL.esc(GL.label('periodStatus', m.glStatus)) + '</span></td>'
+                        + '<td>' + (m.businessMonthClosed ? '<span class="badge bg-success">' + GL.esc(t('gl.closing.js.businessClosed')) + '</span>' : '<span class="badge bg-secondary">' + GL.esc(t('gl.closing.js.businessOpen')) + '</span>') + '</td>'
+                        + '<td><span class="badge ' + (m.glStatus === 'OPEN' ? 'bg-secondary' : 'bg-success') + '">' + GL.esc(GL.label('periodStatus', m.glStatus)) + '</span></td>'
                         + '<td>' + checks.join('') + '</td><td>' + action + '</td></tr>');
                 });
             }).fail(GL.notifyError);

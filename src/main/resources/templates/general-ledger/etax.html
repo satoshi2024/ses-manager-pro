@@ -4,19 +4,24 @@
       layout:decorate="~{layout/base}">
 <head>
     <title th:text="#{gl.etax.title}">電子申告用のファイル</title>
+    <link rel="stylesheet" th:href="@{/css/gl.css}">
 </head>
 <body>
 <div layout:fragment="content">
-    <div class="d-flex flex-wrap justify-content-between align-items-center mb-3 gap-2">
-        <div>
+    <div class="gl-header d-flex flex-wrap justify-content-between align-items-center mb-3 gap-2">
+        <div class="gl-header-title">
             <h4 class="mb-0" th:text="#{gl.etax.title}">電子申告用のファイル</h4>
             <div class="text-muted small" th:text="#{gl.etax.subtitle}">決算書と勘定科目内訳明細書を、e-Taxに付けるCSVにします。このシステムから送信はしません。</div>
         </div>
         <div class="d-flex flex-wrap align-items-center gap-2">
-            <label for="glLegalEntitySelect" class="form-label mb-0 small fw-bold text-nowrap" th:text="#{gl.common.legalEntity}">法人</label>
-            <select id="glLegalEntitySelect" class="form-select form-select-sm" style="width: auto; min-width: 200px;"></select>
-            <label for="etaxPeriod" class="form-label mb-0 small fw-bold text-nowrap" th:text="#{gl.closing.period}">会計期間</label>
-            <select id="etaxPeriod" class="form-select form-select-sm" style="width: auto; min-width: 180px;"></select>
+            <div class="gl-control d-flex align-items-center gap-2">
+                <label for="glLegalEntitySelect" class="form-label mb-0 small fw-bold text-nowrap" th:text="#{gl.common.legalEntity}">法人</label>
+                <select id="glLegalEntitySelect" class="form-select form-select-sm" style="width: auto; min-width: 200px;"></select>
+            </div>
+            <div class="gl-control d-flex align-items-center gap-2">
+                <label for="etaxPeriod" class="form-label mb-0 small fw-bold text-nowrap" th:text="#{gl.closing.period}">会計期間</label>
+                <select id="etaxPeriod" class="form-select form-select-sm" style="width: auto; min-width: 180px;"></select>
+            </div>
         </div>
     </div>
 
@@ -38,7 +43,7 @@
                         <li th:text="#{gl.etax.step1}">「検査する」を押し、直す所が無いことを確かめます。</li>
                         <li th:text="#{gl.etax.step2}">CSVを落とします。ファイル名の頭（HOT010_3.0）は変えないでください。</li>
                         <li><span th:text="#{gl.etax.step3}">国税庁の「CSVファイルチェックコーナー」で、エラーが0になることを確かめます。</span>
-                            <code class="user-select-all">https://www.e-tax.nta.go.jp/csvcheck/csvcheck.htm</code></li>
+                            <a th:href="@{https://www.e-tax.nta.go.jp/csvcheck/csvcheck.htm}" target="_blank" rel="noopener noreferrer">https://www.e-tax.nta.go.jp/csvcheck/csvcheck.htm</a></li>
                         <li th:text="#{gl.etax.step4}">e-Taxソフトで法人税の申告書に付け、帳票の表示を決算書のPDFと見比べます。</li>
                         <li th:text="#{gl.etax.step5}">税理士が確かめてから、e-Taxソフトで送信します。</li>
                     </ol>
@@ -55,7 +60,7 @@
                     </div>
                 </div>
                 <div class="card-body">
-                    <div id="etaxNoVersion" class="text-muted small d-none" th:text="#{gl.etax.noVersion}">決算書の版がありません。「決算・決算書・消費税」で版を保存してください。</div>
+                    <div id="etaxNoVersion" class="alert alert-warning py-2 small d-none"><span th:text="#{gl.etax.noVersion}">決算書の版がありません。「決算・決算書・消費税」で版を保存してください。</span> <a class="alert-link" th:href="@{/general-ledger/year-end}" th:text="#{gl.link.yearEnd}">決算の画面を開く</a></div>
                     <div id="etaxCheckResult" class="d-none">
                         <div id="etaxCheckSummary" class="mb-2"></div>
                         <div class="alert alert-info py-2 small d-none" id="etaxMappingChanged">

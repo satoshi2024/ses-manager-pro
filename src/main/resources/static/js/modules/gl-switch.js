@@ -66,10 +66,27 @@
 
     /* 自動項目の根拠は message key + 位置引数の断片で届く。表示言語で組み立て、
        断片同士は言語に寄らない区切りでつなぐ。 */
+    const PROVIDER_LABELS = {
+        freee: ['gl.switch.provider.freee', 'freeeへ送信'],
+        ledger: ['gl.switch.provider.ledger', '自社帳簿へ計上'],
+        manual: ['gl.switch.provider.manual', '自動送信しない'],
+        mock: ['gl.switch.provider.mock', '送信しない（開発用）']
+    };
+
+    /* 経費の会計連携先は設定の内部値で届くため、画面の言葉に直す（#1728）。 */
+    function detailParams(part) {
+        const params = Array.isArray(part.params) ? part.params : [];
+        if (part.key !== 'gl.switch.detail.expenseProvider') return params;
+        return params.map(function (value) {
+            const entry = PROVIDER_LABELS[value];
+            return entry ? t(entry[0], entry[1]) : value;
+        });
+    }
+
     function detailText(item) {
         const parts = item && Array.isArray(item.detailParts) ? item.detailParts : [];
         return parts.filter(function (part) { return part && part.key; })
-            .map(function (part) { return t(part.key, Array.isArray(part.params) ? part.params : []); })
+            .map(function (part) { return t(part.key, detailParams(part)); })
             .join(' / ');
     }
 
@@ -124,6 +141,11 @@
             $('#switchRevertCard').addClass('d-none');
             $('#switchRevertReason').val('');
             $('#btnSwitchRevert').prop('disabled', true);
+        }
+
+        function showNoPeriod() {
+            $('#switchStatusBanner').attr('class', 'alert alert-warning py-2 small mb-3')
+                .html(GL.noticeHtml(t('gl.switch.noPeriod'), 'general-ledger', '/general-ledger/settings', 'gl.link.settings', '会計設定を開く'));
         }
 
         function formatDateTime(v) {
@@ -197,7 +219,9 @@
                 let detail = '<div>' + GL.esc(t(itemDescKey(key), '')) + '</div>';
                 const basis = detailText(item);
                 if (basis) {
-                    detail += '<div class="small text-muted mt-1">' + GL.esc(basis) + '</div>';
+                    detail += '<div class="small text-muted mt-1">' + (key === 'EXPENSE_LEDGER_PROVIDER'
+                        ? GL.noticeHtml(basis, 'system-config', '/system-config', 'gl.link.systemConfig', 'システム設定を開く')
+                        : GL.esc(basis)) + '</div>';
                 }
                 if (item.doneAt) {
                     detail += '<div class="small text-muted mt-1">' + GL.esc(t('gl.switch.doneAt'))
@@ -218,7 +242,7 @@
                 /* 画面が持った version（未保存は -1）。保存で送り返し、古い画面の上書きを409で止める。 */
                 return '<tr data-item-key="' + GL.esc(key) + '" data-version="'
                     + GL.esc(item.version != null ? item.version : -1) + '">'
-                    + '<td><label class="form-check mb-0">'
+                    + '<td><label class="form-check gl-check mb-0">'
                     + '<input type="checkbox" class="form-check-input switch-item-done"'
                     + (done ? ' checked' : '') + ((auto || switched) ? ' disabled' : '') + '>'
                     + '<span class="form-check-label fw-bold">' + GL.esc(t(itemLabelKey(key), key)) + '</span>'
@@ -256,7 +280,7 @@
             const pid = periodId();
             if (!entityId || !pid) {
                 if (entityId && !periods.length) {
-                    $('#switchStatusBanner').text(t('gl.switch.noPeriod'));
+                    showNoPeriod();
                 }
                 return;
             }
@@ -300,14 +324,14 @@
                 periods = list || [];
                 const $sel = $('#glSwitchPeriodSelect').empty();
                 if (!periods.length) {
-                    $sel.append('<option value=""></option>');
+                    $sel.append(GL.noPeriodOption());
                     clearState();
-                    $('#switchStatusBanner').text(t('gl.switch.noPeriod'));
+                    showNoPeriod();
                     return;
                 }
                 periods.forEach(function (p) {
                     $sel.append('<option value="' + GL.esc(p.id) + '">'
-                        + GL.esc(p.name + ' [' + GL.label('periodStatus', p.status) + '] (' + p.startDate + '〜' + p.endDate + ')')
+                        + GL.esc(GL.periodLabel(p))
                         + '</option>');
                 });
                 const initial = defaultPeriodId(periods, selected ? Number(selected) : null);

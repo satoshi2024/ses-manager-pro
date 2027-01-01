@@ -38,7 +38,7 @@ function api(eligible, empty) {
             items: [{ code: 'A', label: 'x', ok: false, level: 'BLOCKER', detail: 'x', linkUrl: '/a' }, { code: 'B', label: 'x', ok: false, level: 'WARN', detail: 'x' }] };
         if (has('/unbilled')) return empty ? [] : [{ invoiceNo: 'I-1', revenueDate: '2027-03-31', total: 1 }];
         if (has('/trial-balance')) return empty ? { rows: [] } : { provisionalOpening: true, rows: [line] };
-        if (has('/statements/versions')) return [{ id: 1, versionNo: 1, statementStatus: 'DRAFT' }];
+        if (has('/statements/versions')) return [{ id: 1, versionNo: 1, statementStatus: 'SNAPSHOT' }];
         if (has('/statements/preview')) return { validation: { allValid: eligible, equations: eqs },
             balanceSheet: { currentAssets: [line] }, incomeStatement: { outsourcingDisplaySection: eligible ? 'SGA' : 'COST_OF_SALES', revenueRows: [line] },
             equityChanges: { columns: [{ accountCode: '3130', accountName: 'RE' }],
@@ -95,11 +95,13 @@ function run(file, messages, eligible, empty) {
     vm.runInContext('var SES = { i18n: { t: ' + tSource + ' } };', sandbox);
     // label は手写しせず実物の gl-common.js から取る（表示名の key・初期値が画面とずれないように）
     vm.runInContext(fs.readFileSync(MODULES + 'gl-common.js', 'utf8'), sandbox);
-    const realLabel = sandbox.GL.label;
+    const real = sandbox.GL;
+    const realLabel = real.label;
     sandbox.GL = { api: function (u) { return sync(get(u)); }, esc: function (v) { return v === null || v === undefined ? '' : String(v); }, yen: function (v) { return String(v || 0); },
         notifyError: function () {}, notifyOk: add, notifyWarn: add, today: function () { return '2026-04-01'; }, currentMonth: function () { return '2026-04'; },
         loadLegalEntities: function (s, f) { return sync(1); },
         requireEntityId: function (entityId) { return !!entityId; }, label: realLabel,
+        periodLabel: real.periodLabel, noPeriodOption: real.noPeriodOption, noticeHtml: real.noticeHtml, taxCodeLabel: real.taxCodeLabel,
         // #1676: gl-common.js の GL.entryLink と同じ作法（仕訳詳細へのリンク、表示文言は呼出側の言語）。
         entryLink: function (id, label, entityId) { return '<a href="/general-ledger/entries?entryId=' + id + (entityId ? '&legalEntityId=' + entityId : '') + '">' + this.esc(label) + '</a>'; } };
     vm.runInContext(fs.readFileSync(MODULES + file, 'utf8'), sandbox);
@@ -118,6 +120,7 @@ const KANJI = /[一-龠]/;
             out.forEach(function (text) {
                 assert.ok(!/gl\.(ye|fa|js)\.[A-Za-z]/.test(text), name + ' ' + file + ': key がそのまま出ている: ' + text);
                 assert.ok(!/\{\d\}/.test(text), name + ' ' + file + ': 値が入っていない: ' + text);
+                assert.ok(!/\b(OPEN|SNAPSHOT)\b/.test(text), name + ' ' + file + ': 内部の記号が出ている: ' + text);
                 if (name !== 'messages.properties') assert.ok(!KANA.test(text), name + ' ' + file + ': 日本語が残っている: ' + text);
                 if (/_(en|ko)\./.test(name)) assert.ok(!KANJI.test(text), name + ' ' + file + ': 漢字が残っている: ' + text);
             });

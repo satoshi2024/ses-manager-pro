@@ -165,6 +165,9 @@ async function screenTest() {
     notifyOk: () => {},
     notifyWarn: () => {},
     yen: v => String(v),
+    periodLabel: p => p.name,
+    noticeHtml: text => text,
+    canOpenMenu: () => false,
     loadLegalEntities: () => legalEntities
   };
   sandbox2.bootstrap = { Modal: { getOrCreateInstance: () => ({ show() {}, hide() {} }) } };
