@@ -98,6 +98,9 @@
                     var label = (a.bankName || '') + ' ' + (a.branchName || '') + ' ' + (a.accountNumber || '');
                     $sel.append('<option value="' + GL.esc(a.bankAccountId) + '">' + GL.esc(label.trim()) + '</option>');
                 });
+                if (!accounts.length) {
+                    $sel.append('<option value="">' + GL.esc(t('gl.bank.noAccountOption', '（口座未登録）')) + '</option>');
+                }
                 if (prevId != null && accounts.some(function (a) { return a.bankAccountId === prevId; })) {
                     $sel.val(String(prevId));
                 }
@@ -109,8 +112,16 @@
 
     function renderAccountSummary() {
         var a = currentAccount();
+        // 口座が決まるまで、口座に対する操作を押せないようにする（#1727）
+        $('#btnSaveBankSetting,#btnBankPreview,#btnBankReconcile,#btnAddBankRule').prop('disabled', !a);
         if (!a) {
-            $('#glBankAccountSummary').text(t('gl.bank.selectAccountFirst', '口座を選んでください'));
+            if (accounts.length) {
+                $('#glBankAccountSummary').text(t('gl.bank.selectAccountFirst', '口座を選んでください'));
+            } else {
+                $('#glBankAccountSummary').html('<div class="alert alert-warning py-2 mb-0">' + GL.noticeHtml(
+                    t('gl.bank.noAccount', '銀行口座が登録されていません。発行法人プロフィールで口座を登録してください（保存には認証アプリの確認が要ります）。'),
+                    'system-config', '/system-config/issuer-profile', 'gl.link.issuerProfile', '発行法人プロフィールを開く') + '</div>');
+            }
             return;
         }
         $('#glBankBranchNumber').val(a.branchNumber || '');
@@ -125,11 +136,28 @@
     }
 
     function reloadAll() {
-        if (!accountId()) return $.Deferred().resolve().promise();
+        if (!accountId()) {
+            showEmptyLists();
+            return loadRules();
+        }
         return $.when(loadLines(), loadImports(), loadRules(), loadReconciliation());
     }
 
+    function emptyRow(cols, message) {
+        return '<tr><td colspan="' + cols + '" class="text-center text-muted py-3">' + GL.esc(message || t('gl.js.empty', 'ありません')) + '</td></tr>';
+    }
+
+    function showEmptyLists() {
+        $('#glBankPreviewBody').html(emptyRow(6, t('gl.bank.noPreview', 'CSVを読み取ると、ここに明細が出ます')));
+        $('#glBankLinesBody').html(emptyRow(8, t('gl.bank.noLines', '明細がありません')));
+        $('#glBankImportsBody').html(emptyRow(7));
+        $('#glBankReconcileSummary,#glBankOnlyList,#glGlOnlyList').empty();
+        $('#glUnassignedGlWrap').addClass('d-none');
+    }
+
     function loadLines() {
+        // 口座が無いまま呼ぶと bankAccountId=null の依頼になり400が返る（#1727）
+        if (!accountId()) return $.Deferred().resolve().promise();
         var status = $('#glBankStatusFilter').val() || '';
         var url = '/api/general-ledger/bank-statements/lines?bankAccountId=' + accountId()
             + (status ? '&status=' + encodeURIComponent(status) : '');
@@ -137,7 +165,7 @@
             var $body = $('#glBankLinesBody');
             $body.empty();
             if (!lines || lines.length === 0) {
-                $body.append('<tr><td colspan="8" class="text-muted">' + GL.esc(t('gl.bank.noLines', '明細がありません')) + '</td></tr>');
+                $body.append(emptyRow(8, t('gl.bank.noLines', '明細がありません')));
                 return;
             }
             lines.forEach(function (line) {
@@ -215,10 +243,12 @@
     }
 
     function loadImports() {
+        if (!accountId()) return $.Deferred().resolve().promise();
         return GL.api('/api/general-ledger/bank-statements/imports?bankAccountId=' + accountId())
             .then(function (imports) {
                 var $body = $('#glBankImportsBody');
                 $body.empty();
+                if (!imports || !imports.length) $body.append(emptyRow(7));
                 (imports || []).forEach(function (imp) {
                     $body.append('<tr><td>' + GL.esc(imp.periodFrom) + '〜' + GL.esc(imp.periodTo) + '</td>'
                         + '<td>' + GL.esc(imp.fileName) + '</td>'
@@ -227,7 +257,7 @@
                         + '<td class="text-end">' + GL.esc(imp.lineCount) + '</td>'
                         + '<td>' + GL.esc(GL.dateTime(imp.importedAt)) + '</td>'
                         + '<td><a class="btn btn-sm btn-outline-secondary" href="/api/general-ledger/bank-statements/imports/'
-                        + imp.importId + '/original">' + GL.esc(t('gl.bank.downloadOriginal', '元のfileを落とす')) + '</a></td></tr>');
+                        + imp.importId + '/original">' + GL.esc(t('gl.bank.downloadOriginal', '元のファイルを落とす')) + '</a></td></tr>');
                 });
             }).catch(GL.notifyError);
     }
@@ -244,11 +274,12 @@
                         + '<button type="button" data-gl-write class="btn btn-sm btn-outline-danger btn-delete-rule" data-id="'
                         + r.ruleId + '">' + GL.esc(t('common.delete', '削除')) + '</button></div>';
                 }).join('');
-                $('#glBankRulesList').html(html);
+                $('#glBankRulesList').html(html || '<div class="text-muted">' + GL.esc(t('gl.js.empty', 'ありません')) + '</div>');
             }).catch(GL.notifyError);
     }
 
     function loadReconciliation() {
+        if (!accountId()) return $.Deferred().resolve().promise();
         var asOf = $('#glBankAsOf').val() || GL.today();
         return GL.api('/api/general-ledger/bank-statements/reconciliation?bankAccountId=' + accountId()
             + '&asOf=' + encodeURIComponent(asOf))
@@ -335,7 +366,7 @@
             GL.notifyOk(t('gl.bank.imported', '取り込みました'));
             previewedFile = null;
             $('#btnBankImport').prop('disabled', true);
-            $('#glBankPreviewBody').empty();
+            $('#glBankPreviewBody').html(emptyRow(6, t('gl.bank.noPreview', 'CSVを読み取ると、ここに明細が出ます')));
             $('#glBankPreviewSummary').empty();
             loadAccounts(GL.currentEntityId());
         }).catch(GL.notifyError);
@@ -360,6 +391,7 @@
 
     $(function () {
         $('#glBankAsOf').val(GL.today());
+        $('#glBankPreviewBody').html(emptyRow(6, t('gl.bank.noPreview', 'CSVを読み取ると、ここに明細が出ます')));
         GL.loadLegalEntities('#glLegalEntitySelect', function (entityId) { loadAccounts(entityId); })
             .then(function (entityId) { if (entityId) loadAccounts(entityId); })
             .catch(GL.notifyError);

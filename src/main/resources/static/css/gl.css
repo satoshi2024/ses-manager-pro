@@ -1,0 +1,179 @@
+/* 会計帳簿の画面だけで使う見た目（#1724〜#1728）。共通の common.css には影響させない。 */
+
+/* 見出しの「ラベル＋入力欄」は1組のまま折り返す */
+.gl-header-title {
+    flex: 1 1 18rem;
+    min-width: 0;
+    max-width: 48rem;
+    text-wrap: pretty;
+}
+.gl-control {
+    flex-wrap: nowrap;
+    min-width: 0;
+    max-width: 100%;
+}
+.gl-control > .form-select,
+.gl-control > .form-control {
+    flex: 0 1 auto;
+    max-width: 100%;
+}
+@media (max-width: 575.98px) {
+    .gl-control {
+        width: 100%;
+    }
+    .gl-control > .form-select,
+    .gl-control > .form-control {
+        flex: 1 1 auto;
+        min-width: 0 !important;
+    }
+}
+
+/* 右寄せの数値の隣に左寄せの列が続くと1つの値に見えるため、間を空ける */
+.table > :not(caption) > tr > .text-end + :not(.text-end) {
+    padding-left: 1.5rem;
+}
+
+/* 科目コードなどは、強調色でなく落ち着いた等幅で出す */
+.table code,
+.gl-code {
+    color: var(--bs-secondary-color);
+    font-family: var(--bs-font-monospace);
+}
+
+/* チェックボックスの枠を背景から見分けられる濃さにする */
+.gl-check .form-check-input:not(:checked),
+.form-check-input.gl-check:not(:checked) {
+    border-color: var(--bs-secondary-color);
+}
+
+/* 仕訳の明細。1明細を2段（狭い幅では縦積み）のカードにして、横スクロールを無くす */
+.gl-entry-lines,
+.gl-entry-lines > tbody {
+    display: block;
+    min-width: 0 !important;
+}
+.gl-entry-lines > tbody > tr {
+    display: grid;
+    grid-template-columns: repeat(12, minmax(0, 1fr));
+    gap: 0.5rem;
+    padding: 0.75rem;
+    margin-bottom: 0.75rem;
+    border: 1px solid var(--bs-border-color);
+    border-radius: 0.5rem;
+}
+.gl-entry-lines > tbody > tr > td {
+    display: block;
+    min-width: 0;
+    padding: 0;
+    border: 0;
+    background: transparent;
+    box-shadow: none;
+}
+.gl-entry-lines .gl-line-label {
+    display: block;
+    margin-bottom: 0.15rem;
+    color: var(--bs-secondary-color);
+    font-size: 0.75rem;
+}
+.gl-entry-lines .gl-col-1 { grid-column: span 1; }
+.gl-entry-lines .gl-col-2 { grid-column: span 2; }
+.gl-entry-lines .gl-col-3 { grid-column: span 3; }
+.gl-entry-lines .gl-col-4 { grid-column: span 4; }
+.gl-entry-lines .gl-line-remove {
+    align-self: end;
+    text-align: right;
+}
+@media (max-width: 1199.98px) {
+    .gl-entry-lines > tbody > tr {
+        grid-template-columns: repeat(6, minmax(0, 1fr));
+    }
+    .gl-entry-lines .gl-col-1 { grid-column: span 2; }
+    .gl-entry-lines .gl-col-4 { grid-column: span 4; }
+    .gl-entry-lines .gl-col-3 { grid-column: span 3; }
+}
+@media (max-width: 575.98px) {
+    .gl-entry-lines > tbody > tr {
+        grid-template-columns: repeat(2, minmax(0, 1fr));
+    }
+    .gl-entry-lines .gl-col-1,
+    .gl-entry-lines .gl-col-2 { grid-column: span 1; }
+    .gl-entry-lines .gl-col-3,
+    .gl-entry-lines .gl-col-4 { grid-column: span 2; }
+}
+
+/* 列の多い一覧は、狭い幅では1行を1枚にして縦に並べる。見出しは gl-common.js が data-label に入れる */
+@media (max-width: 767.98px) {
+    .gl-stack,
+    .gl-stack > tbody {
+        display: block;
+        min-width: 0 !important;
+        width: 100%;
+    }
+    .gl-stack > thead {
+        display: none;
+    }
+    .gl-stack > tbody > tr {
+        display: block;
+        padding: 0.5rem 0.75rem;
+        border-bottom: 1px solid var(--bs-border-color);
+    }
+    .gl-stack > tbody > tr > td {
+        display: flex;
+        justify-content: space-between;
+        gap: 1rem;
+        min-width: 0;
+        max-width: none !important;
+        padding: 0.25rem 0 !important;
+        border: 0;
+        text-align: right;
+        white-space: normal !important;
+        overflow-wrap: anywhere;
+    }
+    .gl-stack > tbody > tr > td[data-label]::before {
+        content: attr(data-label);
+        flex: 0 0 6.5rem;
+        text-align: left;
+        color: var(--bs-secondary-color);
+        font-size: 0.8rem;
+    }
+    .gl-stack > tbody > tr > td[colspan] {
+        justify-content: center;
+        text-align: center;
+    }
+}
+/* 固定資産台帳は11列あり、タブレットでもはみ出すため1枚を2列で並べる */
+@media (min-width: 768px) and (max-width: 1199.98px) {
+    .gl-stack-wide,
+    .gl-stack-wide > tbody {
+        display: block;
+        min-width: 0 !important;
+    }
+    .gl-stack-wide > thead {
+        display: none;
+    }
+    .gl-stack-wide > tbody > tr {
+        display: grid;
+        grid-template-columns: repeat(3, minmax(0, 1fr));
+        gap: 0.25rem 1rem;
+        padding: 0.75rem;
+        border-bottom: 1px solid var(--bs-border-color);
+    }
+    .gl-stack-wide > tbody > tr > td {
+        display: block;
+        min-width: 0;
+        padding: 0 !important;
+        border: 0;
+        text-align: left !important;
+        white-space: normal !important;
+    }
+    .gl-stack-wide > tbody > tr > td[data-label]::before {
+        content: attr(data-label);
+        display: block;
+        color: var(--bs-secondary-color);
+        font-size: 0.75rem;
+    }
+    .gl-stack-wide > tbody > tr > td[colspan] {
+        grid-column: 1 / -1;
+        text-align: center !important;
+    }
+}

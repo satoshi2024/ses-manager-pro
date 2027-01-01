@@ -227,7 +227,7 @@
                 return '<tr><td><code>' + esc(a.assetCode || '') + '</code></td><td>' + esc(a.name || '') + '</td>'
                     + '<td>' + esc(typeLabel(a.depreciableType)) + '</td>'
                     + '<td class="text-end">' + esc(a.quantity != null ? a.quantity : '') + '</td>'
-                    + '<td class="text-end">' + (a.acquisitionCost != null ? '¥' + GL.yen(a.acquisitionCost) : '') + '</td>'
+                    + '<td class="text-end">' + (a.acquisitionCost != null ? GL.yen(a.acquisitionCost) : '') + '</td>'
                     + '<td>' + esc(a.reason || '') + '</td>'
                     + '<td><button type="button" data-gl-write class="btn btn-sm btn-outline-secondary btn-eltax-edit" data-kind="' + kind
                     + '" data-group="' + groupIndex + '" data-index="' + ai + '">' + esc(t('common.edit')) + '</button></td></tr>';
@@ -311,7 +311,7 @@
                                 + rowIssues.map(function (i) { return esc(issueText(i)); }).join('<br>') + '</div>' : '')
                             + '</td>'
                             + '<td class="text-end">' + esc(r.quantity != null ? r.quantity : '') + '</td>'
-                            + '<td class="text-end">' + (r.acquisitionCost != null ? '¥' + GL.yen(r.acquisitionCost) : '') + '</td></tr>';
+                            + '<td class="text-end">' + (r.acquisitionCost != null ? GL.yen(r.acquisitionCost) : '') + '</td></tr>';
                     }).join('')
                         || '<tr><td colspan="7" class="text-center text-muted py-3">' + esc(t('gl.audit.none')) + '</td></tr>')
                     + '</tbody></table></div></div>';
@@ -363,7 +363,7 @@
                 const selected = $('#eltaxPeriod').val();
                 periods = (overview && overview.periods) || [];
                 $('#eltaxPeriod').html(periods.map(function (p) {
-                    return '<option value="' + esc(p.periodId) + '">' + esc(p.name) + '（' + esc(p.startDate) + ' 〜 ' + esc(p.endDate) + '）</option>';
+                    return '<option value="' + esc(p.periodId) + '">' + esc(GL.periodLabel(p)) + '</option>';
                 }).join(''));
                 const initial = defaultPeriodId(periods, selected);
                 if (initial != null) $('#eltaxPeriod').val(String(initial));
@@ -381,7 +381,7 @@
                 return '<div class="text-center text-muted py-3">' + esc(t('gl.eltax.localTaxEmpty')) + '</div>';
             }
             function yenOrBlank(v) {
-                return v === null || v === undefined ? '' : '¥' + GL.yen(v);
+                return v === null || v === undefined ? '' : GL.yen(v);
             }
             const period = [res.periodStart, res.periodEnd].filter(Boolean).join(' 〜 ');
             const rows = [
@@ -417,7 +417,10 @@
                 html += '<div class="fw-bold small mt-2 mb-1">' + esc(t('gl.eltax.localTax.field.notes')) + '</div>'
                     + '<ul class="small text-muted mb-0">' + notes.map(function (n) {
                         return '<li>' + esc(n) + '</li>';
-                    }).join('') + '</ul>';
+                    }).join('') + '</ul>'
+                    // 法人番号が分からないときは、登録先へ移れるようにする（#1727）
+                    + (!res.corporateNumber && GL.canOpenMenu('system-config')
+                        ? '<a class="small" href="/system-config/issuer-profile">' + esc(t('gl.link.issuerProfile')) + '</a>' : '');
             }
             return html;
         }
@@ -427,7 +430,8 @@
             clearLocalTax();
             if (!entityId || !pid) {
                 $('#eltaxLocalTax').html('<div class="text-center text-muted py-3">'
-                    + esc(t(periods.length ? 'gl.eltax.localTaxEmpty' : 'gl.eltax.localTaxNoPeriod')) + '</div>');
+                    + (periods.length ? esc(t('gl.eltax.localTaxEmpty'))
+                        : GL.noticeHtml(t('gl.eltax.localTaxNoPeriod'), 'general-ledger', '/general-ledger/settings', 'gl.link.settings', '会計設定を開く')) + '</div>');
                 return;
             }
             const seq = localTaxGate.next();

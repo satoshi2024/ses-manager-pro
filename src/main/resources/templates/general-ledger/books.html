@@ -4,17 +4,20 @@
       layout:decorate="~{layout/base}">
 <head>
     <title th:text="#{gl.books.title}">帳簿・試算表</title>
+    <link rel="stylesheet" th:href="@{/css/gl.css}">
 </head>
 <body>
 <div layout:fragment="content">
-    <div class="d-flex flex-wrap justify-content-between align-items-center mb-3 gap-2">
-        <div>
+    <div class="gl-header d-flex flex-wrap justify-content-between align-items-center mb-3 gap-2">
+        <div class="gl-header-title">
             <h4 class="mb-0" th:text="#{gl.books.title}">帳簿・試算表</h4>
             <div class="text-muted small" th:text="#{gl.books.subtitle}">確定仕訳から都度集計（仕訳帳・総勘定元帳・補助簿・合計残高試算表）</div>
         </div>
-        <div class="d-flex align-items-center gap-2">
-            <label for="glLegalEntitySelect" class="form-label mb-0 small fw-bold" th:text="#{gl.common.legalEntity}">法人</label>
-            <select id="glLegalEntitySelect" class="form-select form-select-sm" style="width: auto; min-width: 200px;"></select>
+        <div class="d-flex flex-wrap align-items-center gap-2">
+            <div class="gl-control d-flex align-items-center gap-2">
+                <label for="glLegalEntitySelect" class="form-label mb-0 small fw-bold text-nowrap" th:text="#{gl.common.legalEntity}">法人</label>
+                <select id="glLegalEntitySelect" class="form-select form-select-sm" style="width: auto; min-width: 200px;"></select>
+            </div>
         </div>
     </div>
 
@@ -34,11 +37,11 @@
                 <div class="col-md-2"><label for="bkEnteredFrom" class="form-label small" th:text="#{gl.book.enteredFrom}">入力日（開始）</label><input type="date" id="bkEnteredFrom" class="form-control form-control-sm"></div>
                 <div class="col-md-2"><label for="bkEnteredTo" class="form-label small" th:text="#{gl.book.enteredTo}">入力日（終了）</label><input type="date" id="bkEnteredTo" class="form-control form-control-sm"></div>
                 <div class="col-md-2">
-                    <div class="form-check">
+                    <div class="form-check gl-check">
                         <input class="form-check-input" type="checkbox" id="bkIncludeClosing" checked>
                         <label class="form-check-label small" for="bkIncludeClosing" th:text="#{gl.book.includeClosing}">決算整理を含む</label>
                     </div>
-                    <div class="form-check">
+                    <div class="form-check gl-check">
                         <input class="form-check-input" type="checkbox" id="bkLateOnly">
                         <label class="form-check-label small" for="bkLateOnly" th:text="#{gl.book.lateOnly}">遅入力のみ</label>
                     </div>
@@ -63,16 +66,16 @@
             <div class="d-flex justify-content-end gap-2 mb-2">
                 <a class="btn btn-sm btn-outline-success" id="btnCsvUtf8" href="#"><i class="bi bi-download me-1"></i><span th:text="#{gl.book.csvUtf8}">CSV (UTF-8 BOM)</span></a>
                 <a class="btn btn-sm btn-outline-success" id="btnCsvSjis" href="#"><i class="bi bi-download me-1"></i><span th:text="#{gl.book.csvSjis}">CSV (Shift-JIS)</span></a>
-                <a class="btn btn-sm btn-outline-danger" id="btnPdfJournal" href="#" target="_blank"><i class="bi bi-file-pdf me-1"></i><span th:text="#{gl.book.pdf}">印刷用PDF</span></a>
+                <a class="btn btn-sm btn-outline-secondary" id="btnPdfJournal" href="#" target="_blank"><i class="bi bi-file-pdf me-1"></i><span th:text="#{gl.book.pdf}">印刷用PDF</span></a>
             </div>
             <div class="card"><div class="card-body table-responsive p-0">
-                <table class="table table-sm table-hover mb-0">
+                <table class="table table-sm table-hover mb-0 gl-stack">
                     <thead><tr>
                         <th th:text="#{gl.entry.number}">番号</th>
                         <th th:text="#{gl.entry.txDate}">取引日</th>
                         <th th:text="#{gl.entry.type}">種別</th>
-                        <th th:text="#{gl.entry.debit}">借方</th>
-                        <th th:text="#{gl.entry.credit}">貸方</th>
+                        <th th:text="#{gl.books.js.colDebit}">借方</th>
+                        <th th:text="#{gl.books.js.colCredit}">貸方</th>
                         <th th:text="#{gl.entry.summary}">摘要</th>
                         <th th:text="#{gl.entry.flags}">印</th>
                     </tr></thead>
@@ -86,17 +89,17 @@
         <div class="tab-pane fade" id="tab-ledger">
             <div class="d-flex justify-content-between align-items-center mb-2">
                 <span class="small fw-bold" id="bkLedgerTitle"></span>
-                <a class="btn btn-sm btn-outline-danger" id="btnPdfLedger" href="#" target="_blank"><i class="bi bi-file-pdf me-1"></i><span th:text="#{gl.book.pdf}">印刷用PDF</span></a>
+                <a class="btn btn-sm btn-outline-secondary" id="btnPdfLedger" href="#" target="_blank"><i class="bi bi-file-pdf me-1"></i><span th:text="#{gl.book.pdf}">印刷用PDF</span></a>
             </div>
             <div class="card"><div class="card-body table-responsive p-0">
-                <table class="table table-sm table-hover mb-0">
+                <table class="table table-sm table-hover mb-0 gl-stack">
                     <thead><tr>
                         <th th:text="#{gl.entry.txDate}">取引日</th>
                         <th th:text="#{gl.entry.number}">番号</th>
                         <th th:text="#{gl.book.counterpart}">相手科目</th>
                         <th th:text="#{gl.entry.summary}">摘要</th>
-                        <th class="text-end" th:text="#{gl.entry.debit}">借方</th>
-                        <th class="text-end" th:text="#{gl.entry.credit}">貸方</th>
+                        <th class="text-end" th:text="#{gl.books.js.colDebit}">借方</th>
+                        <th class="text-end" th:text="#{gl.books.js.colCredit}">貸方</th>
                         <th class="text-end" th:text="#{gl.book.balance}">残高</th>
                     </tr></thead>
                     <tbody id="bkLedgerBody"></tbody>
@@ -121,7 +124,7 @@
 
         <div class="tab-pane fade" id="tab-tb">
             <div class="d-flex justify-content-end mb-2">
-                <a class="btn btn-sm btn-outline-danger" id="btnPdfTb" href="#" target="_blank"><i class="bi bi-file-pdf me-1"></i><span th:text="#{gl.book.pdf}">印刷用PDF</span></a>
+                <a class="btn btn-sm btn-outline-secondary" id="btnPdfTb" href="#" target="_blank"><i class="bi bi-file-pdf me-1"></i><span th:text="#{gl.book.pdf}">印刷用PDF</span></a>
             </div>
             <div class="card"><div class="card-body table-responsive p-0">
                 <table class="table table-sm table-hover mb-0">
