@@ -679,7 +679,7 @@ function viewProposalDetail(id) {
                 $('#prop-engineerId').val(p.engineerId);
                 ensureCurrentOption($('#prop-projectId'), p.projectId);
                 $('#prop-projectId').val(p.projectId);
-                $('#prop-proposedUnitPrice').val(p.proposedUnitPrice || '');
+                $('#prop-proposedUnitPrice').val(p.proposedUnitPrice ?? '');
                 $('#prop-proposalEmailText').val(p.proposalEmailText || '');
                 $('#prop-matchReason').val(p.matchReason || '');
                 $('#prop-aiMatchScore').val(p.aiMatchScore || '');
@@ -717,6 +717,13 @@ function saveProposal() {
 
     if (!engineerId || !projectId) {
         Toast.error(SES.i18n.t('js.kanban.error.engineer_project'));
+        return;
+    }
+
+    // 小数は黙って切り捨てず、整数で入れ直してもらう（0.5 が¥0で保存されていた。#1809）
+    const proposedPriceText = String($('#prop-proposedUnitPrice').val() || '').trim();
+    if (proposedPriceText && !/^\d{1,10}$/.test(proposedPriceText)) {
+        Toast.error(SES.i18n.t('js.kanban.error.unit_price_integer'));
         return;
     }
 

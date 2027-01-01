@@ -246,6 +246,7 @@
                             <select id="eng-bpCompanyId" class="form-select form-select-dark bg-secondary text-white border-dark">
                                 <option value="" th:text="#{engineer.bpAffiliation.selectPlaceholder}">BP会社を選択</option>
                             </select>
+                            <div class="form-text d-none" id="eng-bpCompany-current"></div>
                             <div class="form-text text-muted d-none" id="eng-bpCompany-hint" th:text="#{engineer.bpAffiliation.editHint}">所属BPの変更は、要員の詳細の「所属BP」で行います。</div>
                         </div>
                         <div class="mb-3">

@@ -87,7 +87,17 @@
         return html;
     }
 
+    /** 勘定科目コードの候補（コードと名称）。手で打っても、候補から選んでもよい（#1796）。 */
+    function loadRuleAccountOptions(entityId) {
+        return GL.api('/api/general-ledger/accounts?legalEntityId=' + entityId).then(function (list) {
+            $('#glBankRuleAccountOptions').html((list || []).map(function (a) {
+                return '<option value="' + GL.esc(a.code) + '">' + GL.esc(a.name) + '</option>';
+            }).join(''));
+        }, function () { /* 候補が無くても手で入力できる */ });
+    }
+
     function loadAccounts(entityId) {
+        loadRuleAccountOptions(entityId);
         var prevId = accountId();
         return GL.api('/api/general-ledger/bank-statements/accounts?legalEntityId=' + entityId)
             .then(function (list) {
@@ -427,6 +437,17 @@
         });
 
         $('#btnAddBankRule').on('click', function () {
+            // 薄い文字の例は入力値ではない。どの欄が空かを送る前に示す（#1796）
+            if (!String($('#glBankRulePattern').val() || '').trim()) {
+                GL.notifyWarn(t('gl.bank.rulePatternRequired', '摘要の文字列を入力してください'));
+                $('#glBankRulePattern').trigger('focus');
+                return;
+            }
+            if (!String($('#glBankRuleAccount').val() || '').trim()) {
+                GL.notifyWarn(t('gl.bank.ruleAccountRequired', '勘定科目コードを入力してください（欄の薄い文字は入力例です）'));
+                $('#glBankRuleAccount').trigger('focus');
+                return;
+            }
             GL.api('/api/general-ledger/bank-statements/rules', {
                 method: 'POST',
                 json: {
@@ -435,7 +456,7 @@
                     direction: $('#glBankRuleDirection').val(),
                     matchType: 'CONTAINS',
                     pattern: $('#glBankRulePattern').val(),
-                    accountCode: $('#glBankRuleAccount').val(),
+                    accountCode: $('#glBankRuleAccount').val().trim(),
                     taxCode: $('#glBankRuleTax').val() || null
                 }
             }).then(function () {

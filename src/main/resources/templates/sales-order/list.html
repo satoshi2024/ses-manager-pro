@@ -110,7 +110,7 @@
                             <select id="soContactId" class="form-select" name="contactId"></select>
                         </div>
                         <div class="col-md-3">
-                            <label for="soLegalEntityId" class="form-label" th:text="#{salesOrder.modal.legalEntity}">自社発行法人</label>
+                            <label for="soLegalEntityId" class="form-label"><th:block th:text="#{salesOrder.modal.legalEntity}">自社発行法人</th:block> <span class="text-danger">*</span></label>
                             <select id="soLegalEntityId" class="form-select" name="legalEntityId"></select>
                         </div>
                         <div class="col-md-3">

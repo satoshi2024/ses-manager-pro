@@ -80,6 +80,7 @@
                         <button type="button" class="btn btn-sm btn-primary" data-gl-write disabled id="btnBankPreview" th:text="#{gl.bank.preview}">読み取って確認する</button>
                         <button type="button" class="btn btn-sm btn-success" data-gl-write id="btnBankImport" disabled th:text="#{gl.bank.importConfirm}">この内容で取り込む</button>
                     </div>
+                    <div id="glBankPreviewDisabledReason" class="form-text text-muted mb-2" th:text="#{gl.bank.previewDisabledReason}">口座とCSVファイルを選ぶと「読み取って確認する」、読み取った後に「この内容で取り込む」が押せます。</div>
                     <div id="glBankPreviewSummary" class="small"></div>
                     <div class="table-responsive">
                         <table class="table table-sm table-hover mb-0 gl-stack">
@@ -146,7 +147,8 @@
                         </div>
                         <div>
                             <label for="glBankRuleAccount" class="form-label small mb-1" th:text="#{gl.bank.accountCode}">勘定科目コード</label>
-                            <input id="glBankRuleAccount" class="form-control form-control-sm" style="width: 140px;" placeholder="6200">
+                            <input id="glBankRuleAccount" class="form-control form-control-sm" style="width: 180px;" list="glBankRuleAccountOptions" autocomplete="off" placeholder="例: 6200" th:placeholder="#{gl.bank.ruleAccountExample}">
+                            <datalist id="glBankRuleAccountOptions"></datalist>
                         </div>
                         <div>
                             <label for="glBankRuleTax" class="form-label small mb-1" th:text="#{gl.bank.taxCode}">税区分コード（任意）</label>

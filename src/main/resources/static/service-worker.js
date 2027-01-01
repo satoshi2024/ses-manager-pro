@@ -7,7 +7,7 @@ const CACHE_PREFIX = 'ses-pwa-shell-';
 // （各資産について「パス\n内容\n」を順にSHA-256へ入れた先頭12桁）。
 // 資産を変えたらこのハッシュも更新すること。PwaAssetContractTestが再計算して照合し、
 // 更新し忘れるとテストが落ちる。ハッシュが変われば版番号を上げ忘れても旧cacheは入れ替わる。
-const CACHE_NAME = CACHE_PREFIX + 'v31-b7b456e9e799';
+const CACHE_NAME = CACHE_PREFIX + 'v31-50f4758bf3d1';
 const SHELL_ASSETS = [
     '/manifest.webmanifest',
     '/offline.html',

@@ -2226,6 +2226,11 @@ input[data-ses-picker-type="datetime-local"] {
         left: 0;
         margin-inline: auto;
     }
+    /* モーダルを開いている間は上端へ出し、入力欄を隠さない（#1789） */
+    #toast-container.ses-toast-top {
+        top: max(env(safe-area-inset-top, 0px), .5rem);
+        bottom: auto;
+    }
 }
 /* #912: 閉じる「×」の押せる所を 32px 四方にする（アイコンの大きさは変えない） */
 #toast-container .toast .btn-close {
@@ -3422,4 +3427,14 @@ html:not([data-bs-theme="light"]) tr.labor-deadline-overdue .btn-outline-success
    ここは「押せるように見える」こと自体を無くすための表示制御。 */
 body[data-gl-can-write="false"] [data-gl-write] {
     display: none !important;
+}
+
+/* 一覧の長い説明文は2行までにし、行の高さを保つ。全文は詳細で見る（#1802） */
+.ses-clamp-2 {
+    display: -webkit-box;
+    -webkit-box-orient: vertical;
+    -webkit-line-clamp: 2;
+    line-clamp: 2;
+    overflow: hidden;
+    overflow-wrap: anywhere;
 }

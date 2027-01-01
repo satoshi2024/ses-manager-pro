@@ -22,7 +22,7 @@
             <div class="table-responsive">
                 <table class="table table-sm align-middle table-sticky-first-col" id="attendanceManagementTable">
                     <thead><tr><th class="text-nowrap" th:text="#{attendance.engineer}">要員</th><th class="text-nowrap" th:text="#{attendance.status}">状態</th><th class="text-end text-nowrap" th:text="#{attendance.totalMinutes}">実働(分)</th><th class="text-end text-nowrap" th:text="#{attendance.overtimeMinutes}">時間外(分)</th><th class="text-end text-nowrap" th:text="#{attendance.lateNightMinutes}">深夜(分)</th><th class="text-end text-nowrap" th:text="#{attendance.holidayMinutes}">休日(分)</th><th class="text-end text-nowrap" th:text="#{attendance.actions}">操作</th></tr></thead>
-                    <tbody id="attendanceManagementBody"></tbody>
+                    <tbody id="attendanceManagementBody"><tr><td colspan="7" class="text-center text-muted py-4" th:text="#{common.loading}">読み込み中...</td></tr></tbody>
                 </table>
             </div>
             <div class="d-flex flex-wrap justify-content-between align-items-center gap-2 mt-2">

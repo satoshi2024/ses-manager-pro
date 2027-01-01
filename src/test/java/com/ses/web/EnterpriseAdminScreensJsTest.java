@@ -56,8 +56,22 @@ class EnterpriseAdminScreensJsTest {
                 const center = payload(find('PUT', '/api/organizations/cost-centers/9'));
                 assert.strictEqual(center.status, '無効', 'cost center status');
                 window.openOrganizationModal();
+                fillRequired();
                 window.saveOrganization();
                 assert.strictEqual(payload(find('POST', '/api/organizations')).status, '有効', 'new organization');
+                """);
+    }
+
+    /** #1810: 必須の入力漏れは、確認コードを求める要求を送る前に知らせる。 */
+    @Test
+    void 組織の必須の入力漏れは送る前に知らせる() throws Exception {
+        run("organization.js", """
+                respond(find('GET', '/api/organizations'), [
+                    {id: 1, code: 'A', name: 'A', type: '部', status: '有効', legalEntityId: 1, validFrom: '2026-01-01', version: 0}]);
+                window.openOrganizationModal();
+                window.saveOrganization();
+                assert.strictEqual(requests.some(r => r.options.method === 'POST'), false, 'nothing is sent');
+                assert.strictEqual(toasts.length, 1, 'the reason is shown');
                 """);
     }
 
@@ -122,6 +136,7 @@ class EnterpriseAdminScreensJsTest {
         run("organization.js", """
                 respond(find('GET', '/api/organizations'), []);
                 window.openOrganizationModal();
+                fillRequired();
                 window.saveOrganization();
                 const first = find('POST', '/api/organizations');
                 assert.ok(!payload(first).confirmed, 'first without confirmation');
@@ -157,6 +172,7 @@ class EnterpriseAdminScreensJsTest {
                 node('#organizationPageConfig').attrs['data-legal-entity-editable'] = 'false';
                 respond(find('GET', '/api/organizations'), []);
                 window.openOrganizationModal();
+                fillRequired();
                 window.saveOrganization();
                 answer = false;
                 reject(find('POST', '/api/organizations'), 409, {code: 409, message: 'x', data: {confirmationRequired: true,
@@ -416,6 +432,7 @@ class EnterpriseAdminScreensJsTest {
         run("organization.js", """
                 respond(find('GET', '/api/organizations'), []);
                 window.openOrganizationModal();
+                fillRequired();
                 window.saveOrganization();
                 answer = false;
                 reject(find('POST', '/api/organizations'), 409, {code: 409, message: '確認してください', data: {
@@ -634,6 +651,9 @@ class EnterpriseAdminScreensJsTest {
             const common = require('fs').readFileSync(process.argv[3], 'utf8').replace(/\\r\\n/g, '\\n');
             const setup = common.match(/\\n    \\$\\.ajaxSetup\\(\\{\\n[\\s\\S]*?\\n    \\}\\);\\n/);
             assert.ok(setup, 'ajaxSetup of common.js');
+            // 必須の入力（#1810）。空のままの保存は送信されない。
+            global.fillRequired = () => { node('#organizationCode').value = 'X'; node('#organizationName').value = '架空';
+                node('#organizationValidFrom').value = '2026-01-01'; };
             eval(setup[0]);
             assert.strictEqual(typeof ajaxDefaults.complete, 'function', 'complete of ajaxSetup');
             eval(require('fs').readFileSync(process.argv[2], 'utf8'));

@@ -84,7 +84,8 @@ class InterviewJsContractTest {
         String js = js();
         // #1328 / #1332 / #1347
         assertThat(js).contains("error.interview.subjectRequired")
-                .contains("withBusy(event.currentTarget")
+                .contains("const saveButton = event.currentTarget")
+                .contains("withBusy(saveButton")
                 .contains("confirmDiscardIfDirty(exclude)")
                 .contains("interview.unsavedChanges");
     }

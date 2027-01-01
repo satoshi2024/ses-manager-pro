@@ -229,7 +229,9 @@ function saveBpCompany() {
     const editId = $('#bpCompanyIdHidden').val();
     const data = {
         legalName: legalName,
-        nameKana: $('#formNameKana').val(),
+        // ひらがなで入れてもカタカナでそろえる（#1810）
+        nameKana: String($('#formNameKana').val() || '').replace(/[\u3041-\u3096]/g,
+            ch => String.fromCharCode(ch.charCodeAt(0) + 0x60)),
         entityType: $('#formEntityType').val(),
         corporateNumber: $('#formCorporateNumber').val(),
         invoiceRegistrationNumber: $('#formInvoiceRegistrationNumber').val(),

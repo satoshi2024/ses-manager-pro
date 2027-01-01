@@ -207,6 +207,7 @@ function editCustomer(id) {
             $('#cust-id').val(cust.id);
             $('#cust-version').val(cust.version != null ? cust.version : '');
             $('#cust-companyName').val(cust.companyName);
+            customerEditingName = cust.companyName;
             $('#cust-companyNameKana').val(cust.companyNameKana || '');
             $('#cust-address').val(cust.address || '');
             $('#cust-commercialFlow').val(cust.commercialFlow);
@@ -304,6 +305,36 @@ function saveCustomer() {
         data.version = versionVal !== '' && versionVal != null ? parseInt(versionVal, 10) : null;
     }
 
+    const nameChanged = !id || companyName !== customerEditingName;
+    (nameChanged ? confirmCustomerDuplicate(companyName, id) : Promise.resolve(true))
+        .then(ok => { if (ok) sendCustomer(id, data); });
+}
+
+// 編集を始めた時の会社名。名前を変えない保存では重複の確認を出さない（#1790）
+let customerEditingName = null;
+
+/** 同じ会社名の顧客があれば、登録の前に確かめる（#1790）。確認できない時は登録を止めない。 */
+function confirmCustomerDuplicate(companyName, excludeId) {
+    const params = { companyName: companyName };
+    if (excludeId) params.excludeId = excludeId;
+    return new Promise(resolve => {
+        $.ajax({ url: '/api/customers/duplicates', method: 'GET', data: params }).done(res => {
+            const rows = (res && res.code === 200 && res.data) || [];
+            if (!rows.length) { resolve(true); return; }
+            Swal.fire({
+                icon: 'warning',
+                title: SES.i18n.t('customer.duplicate.title'),
+                html: '<p>' + SES.escapeHtml(SES.i18n.t('customer.duplicate.text')) + '</p><ul class="text-start">'
+                    + rows.map(row => '<li>' + SES.escapeHtml(row.name) + '</li>').join('') + '</ul>',
+                showCancelButton: true,
+                confirmButtonText: SES.i18n.t('customer.duplicate.continue'),
+                cancelButtonText: SES.i18n.t('common.cancel')
+            }).then(result => resolve(result.isConfirmed));
+        }).fail(() => resolve(true));
+    });
+}
+
+function sendCustomer(id, data) {
     $.ajax({
         url: id ? '/api/customers/' + id : '/api/customers',
         method: id ? 'PUT' : 'POST',

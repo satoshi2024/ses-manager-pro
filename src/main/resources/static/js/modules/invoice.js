@@ -73,6 +73,13 @@ document.addEventListener('DOMContentLoaded', () => {
             return;
         }
 
+        const generateNotice = document.getElementById('generateNotice');
+        const showGenerateNotice = text => {
+            if (!generateNotice) return;
+            generateNotice.textContent = text || '';
+            generateNotice.classList.toggle('d-none', !text);
+        };
+        showGenerateNotice('');
         btn.disabled = true;
         fetch('/api/invoices/generate', {
             method: 'POST',
@@ -84,8 +91,16 @@ document.addEventListener('DOMContentLoaded', () => {
                 bootstrap.Modal.getInstance(document.getElementById('generateModal')).hide();
                 loadInvoices();
             } else {
-                SES.toast.error(data.message || SES.i18n.t('invoice.alert.generateFail'));
+                // トーストは消えるため、作れなかった理由を窓の中にも残す（#1807）
+                const reason = data.message || SES.i18n.t('invoice.alert.generateFail');
+                showGenerateNotice(reason);
+                SES.toast.error(reason);
             }
+        }).catch(error => {
+            console.error(error);
+            const reason = SES.errorText(error, SES.i18n.t('invoice.alert.generateFail'));
+            showGenerateNotice(reason);
+            SES.toast.error(reason);
         }).finally(() => { btn.disabled = false; });
     });
 
@@ -222,6 +237,9 @@ function loadInvoices(page = window.invoiceCurrentPage) {
             }
             
             const todayStr = getLocalDateString();
+            // 1件も無い時は押せても何も起きないため、一括督促を止める（#1798）
+            const bulkReminder = document.getElementById('btnBulkReminder');
+            if (bulkReminder) bulkReminder.disabled = data.data.records.length === 0;
             if (data.data.records.length === 0) {
                 tbody.innerHTML = SES.emptyRowHtml(13, SES.i18n.t('invoice.empty'));
                 return;

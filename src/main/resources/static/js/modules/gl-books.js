@@ -272,8 +272,24 @@ $(function () {
         }).fail(GL.notifyError);
     }
 
+    /** 開始日が終了日より後なら理由を出し、前の結果を残さない（#1808）。 */
+    function periodReversed() {
+        const from = $('#bkFrom').val();
+        const to = $('#bkTo').val();
+        if (!from || !to || from <= to) return false;
+        const text = t('error.gl.validation.dateOrder');
+        GL.notifyWarn(text);
+        $('#bkJournalBody, #bkLedgerBody, #bkTbBody').html(
+            '<tr><td colspan="12" class="text-center text-warning py-3">' + GL.esc(text) + '</td></tr>');
+        $('#bkJournalPager, #bkSubledgerTotal, #bkLedgerTitle').empty();
+        $('#bkSubledgerContainer').html('<div class="text-warning">' + GL.esc(text) + '</div>');
+        $('#btnCsvUtf8,#btnCsvSjis,#btnPdfJournal,#btnPdfLedger,#btnPdfTb').attr('href', '#');
+        return true;
+    }
+
     function refreshCurrent() {
         updateDetailBadge();
+        if (periodReversed()) return;
         updateExportLinks();
         loadDiagnostics();
         if (currentBook === 'journal') loadJournal();

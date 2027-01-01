@@ -116,6 +116,7 @@ const DispatchMargin = (function () {
         $('#dm-wage-engineer-name').text('');
         $('#dm-wage-contract-name').text('');
         $('#dm-wage-modal-title').text(t('dispatchMargin.wage.modal.new'));
+        loadEngineerOptions();
         wageModal && wageModal.show();
     }
 
@@ -134,7 +135,21 @@ const DispatchMargin = (function () {
         $('#dm-wage-contract-name').text('');
         if (wage.contractId != null) lookupContractName();
         $('#dm-wage-modal-title').text(t('dispatchMargin.wage.modal.edit'));
+        loadEngineerOptions();
         wageModal && wageModal.show();
+    }
+
+    /** 番号を調べなくても選べるよう、番号と氏名の候補を出す（#1810）。取れない時は手入力のまま。 */
+    let engineerOptionsLoaded = false;
+    function loadEngineerOptions() {
+        if (engineerOptionsLoaded) return;
+        engineerOptionsLoaded = true;
+        $.ajax({ url: '/api/autocomplete/engineer-options', method: 'GET' }).done(function (res) {
+            if (!res || res.code !== 200) { engineerOptionsLoaded = false; return; }
+            $('#dm-wage-engineer-options').html((res.data || []).map(function (e) {
+                return '<option value="' + esc(e.id) + '" label="' + esc(e.name) + '">' + esc(e.name) + '</option>';
+            }).join(''));
+        }).fail(function () { engineerOptionsLoaded = false; });
     }
 
     function lookupEngineerName() {

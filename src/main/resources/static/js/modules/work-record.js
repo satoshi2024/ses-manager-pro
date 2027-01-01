@@ -225,7 +225,8 @@ function renderWorkRecords(list, month) {
     tbody.empty();
     
     if (!list || list.length === 0) {
-        tbody.append('<tr><td colspan="9" class="text-center text-muted py-4">' + SES.i18n.t('common.msg.noData') + '</td></tr>');
+        tbody.append('<tr><td colspan="9" class="text-center text-muted py-4">' + SES.escapeHtml(SES.i18n.t('common.msg.noData'))
+            + '<div class="small mt-1">' + SES.escapeHtml(SES.i18n.t('workRecord.emptyReason')) + '</div></td></tr>');
         return;
     }
     

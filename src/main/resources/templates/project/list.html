@@ -157,6 +157,17 @@
                                 <input type="date" id="proj-endDate" class="form-control form-control-dark bg-secondary text-white border-dark">
                             </div>
                         </div>
+                        <!-- 詳細に出る商流を登録・編集で入れられるようにする（#1803） -->
+                        <div class="mb-3">
+                            <label class="form-label text-muted small" th:text="#{project.commercialFlow}" for="proj-commercialFlow">商流</label>
+                            <input type="text" id="proj-commercialFlow" maxlength="50" list="proj-commercialFlow-options" autocomplete="off" class="form-control form-control-dark bg-secondary text-white border-dark">
+                            <datalist id="proj-commercialFlow-options">
+                                <option value="エンド直" th:label="#{customer.commercialFlow.prime}"></option>
+                                <option value="元請け" th:label="#{customer.commercialFlow.primary}"></option>
+                                <option value="二次請け" th:label="#{customer.commercialFlow.secondary}"></option>
+                                <option value="それ以降" th:label="#{customer.commercialFlow.other}"></option>
+                            </datalist>
+                        </div>
                         <div class="mb-3">
                             <label class="form-label text-muted small" th:text="#{project.workLocation}" for="proj-workLocation">勤務地</label>
                             <input type="text" id="proj-workLocation" maxlength="200" class="form-control form-control-dark bg-secondary text-white border-dark">

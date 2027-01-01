@@ -159,7 +159,7 @@
             
             <!-- Footer -->
             <footer class="footer mt-auto py-3 px-4 text-muted text-end">
-                <small th:text="#{footer.copyright}">&copy; 2026 SES Manager Pro</small>
+                <small th:text="#{footer.copyright(${#temporals.year(#temporals.createNowForTimeZone('Asia/Tokyo')) + ''})}">&copy; 2026 SES Manager Pro</small>
             </footer>
         </div>
     </div>

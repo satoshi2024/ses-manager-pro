@@ -191,6 +191,24 @@ function saveDispatchOffice() {
     if (!isNew) {
         data.version = Number($('#dispatch-office-version').val());
     }
+    // 期限が過ぎた許可は記録としては残せるが、更新漏れと区別するため保存の前に確かめる（#1810）
+    const today = new Date().toLocaleDateString('sv-SE');
+    if (data.licenseValidTo && data.licenseValidTo < today && data.status !== 'INACTIVE') {
+        Swal.fire({
+            icon: 'warning',
+            title: SES.i18n.t('dispatchMgmt.license.expiredTitle'),
+            text: SES.i18n.t('dispatchMgmt.license.expiredText', [data.licenseValidTo]),
+            showCancelButton: true,
+            confirmButtonText: SES.i18n.t('dispatchMgmt.license.expiredContinue'),
+            cancelButtonText: SES.i18n.t('common.cancel')
+        }).then(result => { if (result.isConfirmed) sendDispatchOffice(id, data); });
+        return;
+    }
+    sendDispatchOffice(id, data);
+}
+
+function sendDispatchOffice(id, data) {
+    const isNew = !id;
     SES.once('dispatch-management.saveDispatchOffice', () => $.ajax({
         url: isNew ? '/api/dispatch-management/offices' : '/api/dispatch-management/offices/' + id,
         method: isNew ? 'POST' : 'PUT',

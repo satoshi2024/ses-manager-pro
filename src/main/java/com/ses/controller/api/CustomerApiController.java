@@ -87,11 +87,27 @@ public class CustomerApiController {
     public ApiResult<List<com.ses.dto.common.OptionDto>> getOptions() {
         String tenantId = currentTenant();
         java.util.Set<Long> allowed = effectiveCustomerIds(tenantId);
-        List<com.ses.dto.common.OptionDto> options = tenantOwnershipResolver
-                .selectCustomers(tenantId, allowed, null).stream()
-                .map(c -> new com.ses.dto.common.OptionDto(c.getId(), c.getCompanyName()))
-                .collect(Collectors.toList());
-        return ApiResult.success(options);
+        return ApiResult.success(com.ses.common.util.CustomerOptionLabels.toOptions(
+                tenantOwnershipResolver.selectCustomers(tenantId, allowed, null)));
+    }
+
+    /**
+     * 同じ会社名の顧客（#1790）。空白・全角半角・大文字小文字の違いは同じ名前とみなす。
+     * 登録は止めず、画面が確認を出すために使う。閲覧できる顧客だけを返す。
+     */
+    @GetMapping("/duplicates")
+    public ApiResult<List<com.ses.dto.common.OptionDto>> duplicates(
+            @RequestParam String companyName, @RequestParam(required = false) Long excludeId) {
+        String key = com.ses.common.util.CrmNormalize.companyKey(companyName);
+        if (key == null) return ApiResult.success(List.of());
+        String tenantId = currentTenant();
+        return ApiResult.success(tenantOwnershipResolver
+                .selectCustomers(tenantId, effectiveCustomerIds(tenantId), null).stream()
+                .filter(c -> !c.getId().equals(excludeId))
+                .filter(c -> key.equals(com.ses.common.util.CrmNormalize.companyKey(c.getCompanyName())))
+                .limit(20)
+                .map(com.ses.common.util.CustomerOptionLabels::toDistinguishedOption)
+                .collect(Collectors.toList()));
     }
 
     /**

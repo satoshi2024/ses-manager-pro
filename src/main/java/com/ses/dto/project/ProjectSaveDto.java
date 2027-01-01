@@ -122,6 +122,11 @@ public class ProjectSaveDto {
         presentClearableFields.add("endDate");
     }
 
+    public void setCommercialFlow(String commercialFlow) {
+        this.commercialFlow = commercialFlow;
+        presentClearableFields.add("commercialFlow");
+    }
+
     public void setWorkLocation(String workLocation) {
         this.workLocation = workLocation;
         presentClearableFields.add("workLocation");

@@ -47,6 +47,8 @@ public class ManagementAccountingSummaryDto {
         private BigDecimal revenue;
         private BigDecimal cost;
         private BigDecimal grossProfit;
+        /** この行（組織×原価部門）に予算が登録されているか。予算と比較できない絞り込みではnull（#1797）。 */
+        private Boolean budgetRegistered;
         /** 顧客・案件・営業で絞り込んだ場合はnull（予算・待機原価は組織×原価部門単位のみ）。 */
         private BigDecimal budgetRevenue;
         private BigDecimal budgetGrossProfit;

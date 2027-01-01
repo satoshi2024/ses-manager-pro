@@ -152,6 +152,9 @@ class GlElectronicBooksH2Test {
         List<Map<String, String>> journal = rows(zip, "journal/journal.csv");
         BigDecimal debit = sum(journal, "借方");
         BigDecimal credit = sum(journal, "貸方");
+        assertThatThrownBy(() -> bookService.getTrialBalance(ENTITY, TO, FROM, true))
+                .as("開始日が終了日より後の期間は結果を返さない（#1808）")
+                .hasMessageContaining("error.gl.validation.dateOrder");
         TrialBalanceResponse screen = bookService.getTrialBalance(ENTITY, FROM, TO, true);
         assertThat(debit).isEqualByComparingTo("1506000").isEqualByComparingTo(screen.getSumPeriodDebit());
         assertThat(credit).isEqualByComparingTo(debit).isEqualByComparingTo(screen.getSumPeriodCredit());
