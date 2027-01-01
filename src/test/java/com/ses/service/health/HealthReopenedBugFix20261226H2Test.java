@@ -92,7 +92,8 @@ class HealthReopenedBugFix20261226H2Test {
                             + "omit_max_age = NULL, omit_always_ages = NULL, deleted_flag = 0 "
                             + "WHERE tenant_id = 'default' AND item_code = ?", def[0]);
         }
-        worker = worker(LocalDate.now().minusYears(2));
+        // 「今日から2年前」だと、年によって雇入れ時健診の対象年度に入り件数が変わるため、固定の日付にする。
+        worker = worker(LocalDate.of(2020, 4, 1));
     }
 
     @AfterEach
