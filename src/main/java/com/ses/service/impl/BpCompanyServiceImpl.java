@@ -12,6 +12,7 @@ import com.ses.common.util.PageUtils;
 import com.ses.common.util.SecurityUtils;
 import com.ses.dto.bpcompany.BpBankAccountDto;
 import com.ses.dto.bpcompany.BpCompanyDto;
+import com.ses.dto.bpcompany.BpCompanyReferenceCounts;
 import com.ses.dto.bpcompany.BpDuplicateCandidateDto;
 import com.ses.dto.bpcompany.BpTermsDto;
 import com.ses.entity.BpBankAccount;
@@ -868,6 +869,47 @@ public class BpCompanyServiceImpl extends ServiceImpl<BpCompanyMapper, BpCompany
     /** 子リソース用。存在確認は常に行い、範囲制限時は担当外も404にする。 */
     private void assertBpCompanyInSalesDataScope(Long bpCompanyId) {
         requireAccessibleBpCompany(bpCompanyId);
+    }
+
+    /** 参照の件数と、理由に出す名前の対応（出す順）。 */
+    private static final Map<String, java.util.function.ToLongFunction<BpCompanyReferenceCounts>> DELETE_BLOCKERS;
+
+    static {
+        Map<String, java.util.function.ToLongFunction<BpCompanyReferenceCounts>> blockers = new java.util.LinkedHashMap<>();
+        blockers.put("bpCompany.delete.ref.affiliations", BpCompanyReferenceCounts::getAffiliations);
+        blockers.put("bpCompany.delete.ref.availabilities", BpCompanyReferenceCounts::getAvailabilities);
+        blockers.put("bpCompany.delete.ref.orders", BpCompanyReferenceCounts::getOrders);
+        blockers.put("bpCompany.delete.ref.payments", BpCompanyReferenceCounts::getPayments);
+        blockers.put("bpCompany.delete.ref.evaluations", BpCompanyReferenceCounts::getEvaluations);
+        blockers.put("bpCompany.delete.ref.negotiations", BpCompanyReferenceCounts::getNegotiations);
+        blockers.put("bpCompany.delete.ref.portalOrganizations", BpCompanyReferenceCounts::getPortalOrganizations);
+        DELETE_BLOCKERS = java.util.Collections.unmodifiableMap(blockers);
+    }
+
+    /**
+     * 取引の記録が無いBP会社だけを論理削除する（#1753）。要員・注文書・支払などが参照している会社は、
+     * 記録の相手先が分からなくなるため削除せず、どの記録が何件あるかを返す。
+     * 取引条件・担当者・銀行口座は会社に付く情報なので、あっても削除を妨げない。
+     */
+    @Override
+    @Transactional(rollbackFor = Exception.class)
+    public void deleteUnreferenced(Long id) {
+        BpCompany company = requireAccessibleBpCompany(id);
+        BpCompanyReferenceCounts counts = baseMapper.countReferences(id);
+        String reasons = DELETE_BLOCKERS.entrySet().stream()
+                .filter(entry -> entry.getValue().applyAsLong(counts) > 0)
+                .map(entry -> com.ses.common.util.MessageUtils.getMessage(entry.getKey(),
+                        entry.getValue().applyAsLong(counts)))
+                .collect(Collectors.joining(" / "));
+        if (!reasons.isEmpty()) {
+            throw BusinessException.of(400, "error.bpCompany.deleteHasReferences", reasons);
+        }
+        if (baseMapper.deleteReleasingName(id, company.getVersion()) != 1) {
+            throw BusinessException.of(409, "error.common.optimisticLock");
+        }
+        if (masterHistoryRecorder != null && masterHistoryRecorder.isActive()) {
+            masterHistoryRecorder.bpCompany(company, null);
+        }
     }
 
     @Override

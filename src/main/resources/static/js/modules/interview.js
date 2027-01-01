@@ -394,6 +394,25 @@
         }).then(result => result.isConfirmed);
     }
 
+    /** 取り消した面談を一覧から削除する（#1753）。 */
+    function deleteInterview() {
+        if (!current) return;
+        const target = current;
+        Swal.fire({
+            icon: 'warning', title: t('common.deleteConfirmTitle'), text: t('interview.deleteConfirm'),
+            showCancelButton: true, confirmButtonColor: '#dc3545',
+            confirmButtonText: t('common.delete'), cancelButtonText: t('common.btn.cancel')
+        }).then(result => {
+            if (!result.isConfirmed) return;
+            withBusy(byId('btn-delete-interview'), () =>
+                SES.api.delete(`/api/interviews/${target.id}?version=${encodeURIComponent(target.version)}`).then(() => {
+                    Toast.success(t('common.deleted'));
+                    bootstrap.Modal.getOrCreateInstance(byId('interviewModal')).hide();
+                    load();
+                }).catch(report));
+        });
+    }
+
     // 通信中はボタンを止めて二重登録を防ぐ（#1332・#1474）。
     // 送信は関数で受け取り、ボタンを止めた後にだけ始める。Promiseを先に作ると
     // 止める前に送信が始まり、二度押しの2通目を止められない。
@@ -472,6 +491,8 @@
         }[r.status] || [];
         document.querySelectorAll('#interview-detail-actions [data-action]').forEach(btn =>
             btn.classList.toggle('d-none', !allowedActions.includes(btn.dataset.action)));
+        // 削除は取り消した面談だけ（#1753）。
+        byId('btn-delete-interview').classList.toggle('d-none', r.status !== 'CANCELLED');
         showResigned(r);
         showWarnings(r.warnings);
         showMailNotice(r);
@@ -509,6 +530,7 @@
         document.getElementById('interview-detail-actions').classList.add('d-none');
         byId('iv-modal-title').textContent = t('interview.register');
         byId('iv-status-badge').classList.add('d-none');
+        byId('btn-delete-interview').classList.add('d-none');
         ['iv-subject-type', 'iv-subject-id', 'iv-kind', 'iv-contract-form', 'iv-round-no',
             'iv-organizer', 'iv-worker-requested', 'iv-worker-requested-date', 'iv-start',
             'iv-end', 'iv-location-type', 'iv-location', 'iv-meeting-url',
@@ -634,6 +656,7 @@
         byId('interview-filter').addEventListener('submit', e => { e.preventDefault(); page = 1; load(); });
         byId('interview-filter').addEventListener('reset', () => setTimeout(() => { page = 1; load(); }, 0));
         byId('btn-mail-refresh').addEventListener('click', loadMailHistory);
+        byId('btn-delete-interview').addEventListener('click', deleteInterview);
         renderParticipants([]);
         document.getElementById('btn-add-participant').addEventListener('click', () => {
             document.getElementById('iv-participants').appendChild(participantRow(null));

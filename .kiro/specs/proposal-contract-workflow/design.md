@@ -26,9 +26,9 @@ public final class SecurityUtils {
 ```java
 private static final Map<String, Set<String>> ALLOWED = Map.of(
     "書類選考中", Set.of("一次面接", "見送り"),
-    "一次面接",   Set.of("二次面接", "結果待ち", "見送り"),
-    "二次面接",   Set.of("結果待ち", "見送り"),
-    "結果待ち",   Set.of("成約", "見送り"),
+    "一次面接",   Set.of("二次面接", "結果待ち", "見送り", "書類選考中"),
+    "二次面接",   Set.of("結果待ち", "見送り", "一次面接"),
+    "結果待ち",   Set.of("成約", "見送り", "二次面接", "一次面接"),
     "成約", Set.of(), "見送り", Set.of());
 
 @Override

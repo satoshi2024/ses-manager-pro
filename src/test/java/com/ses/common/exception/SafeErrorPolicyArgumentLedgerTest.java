@@ -42,6 +42,9 @@ class SafeErrorPolicyArgumentLedgerTest {
             "error.customer.delete.hasContracts",
             "error.customer.delete.hasInvoices",
             "error.customer.delete.hasOpportunities",
+            // 提案を参照している契約・見積・面談の件数（#1753）。
+            "error.proposal.deleteHasContracts", "error.proposal.deleteHasQuotations",
+            "error.proposal.deleteHasInterviews",
             "error.fileQuarantine.tooMany",
             "error.file.sizeOver",
             "error.leave.balanceInsufficient",
@@ -110,6 +113,8 @@ class SafeErrorPolicyArgumentLedgerTest {
         assertThat(message("error.survey.duplicateQuestionKey", "q1_reason")).contains("q1_reason");
         assertThat(message("error.workCalendar.holidayInvalidLines", "3, 7")).contains("3, 7");
         assertThat(message("error.document.accountingRetention", "2037-05-31")).contains("2037-05-31");
+        assertThat(message("error.bpCompany.deleteHasReferences", "注文書 2 件 / 支払 1 件")).contains("注文書 2 件 / 支払 1 件");
+        assertThat(message("error.contract.requestReturned", "AR-12")).contains("AR-12");
         for (String unsafe : List.of("<script>alert(1)</script>", "taro@example.invalid", "090-1111-2222 山田")) {
             assertThat(message("error.survey.duplicateQuestionKey", unsafe)).doesNotContain(unsafe);
         }

@@ -70,4 +70,7 @@ public interface BpCompanyService extends IService<BpCompany> {
     BpTerms addTerms(Long bpCompanyId, BpTerms terms);
 
     BpTermsDto getActiveTermsAsOf(Long bpCompanyId, LocalDate targetDate);
+
+    /** 取引の記録が無いBP会社を削除する（#1753）。記録があれば内訳を添えて断る。 */
+    void deleteUnreferenced(Long id);
 }

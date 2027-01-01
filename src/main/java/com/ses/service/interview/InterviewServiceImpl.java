@@ -490,6 +490,32 @@ public class InterviewServiceImpl implements InterviewService {
         return toDto(requireVisible(id), List.of());
     }
 
+    /**
+     * 取消済みの面談を削除する（#1753）。論理削除で、変更の履歴は残す。
+     * 外部カレンダーの取消をまだ送っていない間に消すと、相手の予定が残り続けるため断る。
+     */
+    @Override
+    @Transactional(rollbackFor = Exception.class)
+    public void delete(Long id, Integer version) {
+        InterviewSchedule schedule = requireVisible(id);
+        requireVersion(schedule, version);
+        if (!"CANCELLED".equals(schedule.getStatus())) {
+            throw BusinessException.of(400, "error.interview.deleteNotCancelled");
+        }
+        CalendarConnectionService calendar = calendarConnectionService == null
+                ? null : calendarConnectionService.getIfAvailable();
+        if (calendar != null && calendar.hasPendingSync(id)) {
+            throw BusinessException.of(409, "error.interview.deleteSyncPending");
+        }
+        int deleted = scheduleMapper.delete(new LambdaQueryWrapper<InterviewSchedule>()
+                .eq(InterviewSchedule::getId, id)
+                .eq(InterviewSchedule::getTenantId, schedule.getTenantId())
+                .eq(InterviewSchedule::getStatus, "CANCELLED")
+                .eq(InterviewSchedule::getVersion, schedule.getVersion()));
+        if (deleted != 1) throw BusinessException.of(409, "error.common.optimisticLock");
+        history(schedule, "DELETED", summary(schedule), null);
+    }
+
     @Override
     @Transactional(rollbackFor = Exception.class)
     public InterviewDto noShow(Long id, Integer version) {

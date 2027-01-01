@@ -355,7 +355,11 @@ function getStatusBadge(status) {
 // 状態変更の申請が反映されていない間、申請中・却下などの状況を状態の下に出す（#1595）。
 function statusRequestNote(request) {
     const text = SES.contractStatusRequest ? SES.contractStatusRequest.text(request) : null;
-    return text ? `<div class="small text-warning mt-1">${SES.escapeHtml(text)}</div>` : '';
+    if (!text) return '';
+    // 申請先（承認者）と進み具合は申請の詳細で見られるため、申請番号から移れるようにする（#1751）。
+    const link = request.requestId
+        ? ` <a href="/approval/requests/${encodeURIComponent(request.requestId)}">${SES.escapeHtml(request.requestNo || SES.i18n.t('common.detail'))}</a>` : '';
+    return `<div class="small text-warning mt-1">${SES.escapeHtml(text)}${link}</div>`;
 }
 
 // 新規登録モーダルを開く(フォームをリセットし hidden id をクリア)

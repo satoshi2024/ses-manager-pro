@@ -39,6 +39,8 @@ class Issue516AccountTermContractTest {
             // 承認差分の振込先口座とBP振込先口座の承認・却下（いずれも銀行口座を指す）
             "approval.diffLabel.bankAccount", "bpCompany.msg.bankApproved",
             "bpCompany.msg.bankRejected",
+            // #1753 で追加したBP会社の削除の確認（会社に付く銀行口座を指す）
+            "bpCompany.delete.confirm",
             // 会計帳簿の普通預金補助簿・入金/支払元口座（いずれも銀行口座を指す）
             "gl.sub.bank", "error.gl.bankAccount.invalid",
             "invoice.payment.bankAccount", "invoice.bpTax.title",

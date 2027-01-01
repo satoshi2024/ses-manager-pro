@@ -21,6 +21,10 @@
             <button class="btn btn-outline-danger btn-sm me-2" id="bpStatusToggleBtn" style="display:none">
                 <i class="bi bi-slash-circle me-1" id="bpStatusToggleIcon"></i><span id="bpStatusToggleLabel" th:text="#{bpCompany.btn.suspend}">取引停止に設定</span>
             </button>
+            <!-- 削除は管理者だけ（#1753）。取引の記録がある会社はサーバーが理由を返す -->
+            <button type="button" class="btn btn-outline-danger btn-sm" id="bpDeleteBtn" sec:authorize="hasRole('管理者')" onclick="deleteBpCompany()">
+                <i class="bi bi-trash me-1"></i><span th:text="#{common.delete}">削除</span>
+            </button>
         </div>
     </div>
 

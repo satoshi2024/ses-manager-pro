@@ -37,6 +37,9 @@ public interface CalendarConnectionService {
     /** 確定/変更/取消を同期jobへ積む（業務transaction内では行だけ書き、送信は外）。 */
     void enqueueSync(Long scheduleId, boolean cancelled);
 
+    /** その面談に、外部カレンダーへまだ送っていない仕事が残っているか。 */
+    boolean hasPendingSync(Long scheduleId);
+
     /** due jobを送る。処理件数を返す（定期実行と試験用）。 */
     int processSyncJobs(LocalDateTime nowTokyo);
 

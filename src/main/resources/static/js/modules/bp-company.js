@@ -428,6 +428,35 @@ function updateBpStatusButton(status) {
     }
 }
 
+/** BP会社を削除する（#1753）。取引の記録がある会社は、サーバーが返す内訳をそのまま窓に出す。 */
+function deleteBpCompany() {
+    const id = $('#bpCompanyId').val();
+    if (!id) return;
+    Swal.fire({
+        title: bpMessage('common.deleteConfirmTitle', '削除確認'),
+        text: bpMessage('bpCompany.delete.confirm', 'このBP会社を削除しますか？取引条件・担当者・銀行口座も見られなくなります。'),
+        icon: 'warning',
+        showCancelButton: true,
+        confirmButtonColor: '#dc3545',
+        confirmButtonText: bpMessage('common.delete', '削除'),
+        cancelButtonText: bpMessage('common.btn.cancel', 'キャンセル')
+    }).then(result => {
+        if (!result.isConfirmed) return;
+        const showReason = message => Swal.fire({
+            icon: 'error',
+            title: bpMessage('bpCompany.delete.failed', '削除できませんでした'),
+            text: message || '',
+            confirmButtonText: bpMessage('common.close', '閉じる')
+        });
+        $.ajax({ url: `/api/bp-companies/${id}`, type: 'DELETE', headers: { 'X-XSRF-TOKEN': getCsrfToken() } })
+            .done(res => {
+                if (res.code !== 200) { showReason(res.message); return; }
+                window.location.href = '/bp-company';
+            })
+            .fail(xhr => showReason(xhr && xhr.responseJSON && xhr.responseJSON.message));
+    });
+}
+
 function toggleBpStatus(targetStatus) {
     const id = $('#bpCompanyId').val();
     if (!id) return;

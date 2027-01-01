@@ -118,6 +118,15 @@ public interface ApprovalRequestMapper extends BaseMapper<ApprovalRequest> {
                              @Param("targetType") String targetType,
                              @Param("targetId") Long targetId);
 
+    /** 対象の終わっていない申請（審査中・差戻し）。対象を削除する時の取下げに使う（#1751）。 */
+    @Select("SELECT * FROM t_approval_request WHERE tenant_id = #{tenantId}"
+            + " AND target_type = #{targetType} AND target_id = #{targetId}"
+            + " AND status IN ('requested', 'in_review', 'returned') AND deleted_flag = 0"
+            + " ORDER BY id FOR UPDATE")
+    List<ApprovalRequest> selectOpenByTargetForUpdate(@Param("tenantId") String tenantId,
+                                                      @Param("targetType") String targetType,
+                                                      @Param("targetId") Long targetId);
+
     /** 一覧表示用に、承認待ち申請を持つ対象IDだけをまとめて返す（#325）。 */
     @Select("""
             <script>

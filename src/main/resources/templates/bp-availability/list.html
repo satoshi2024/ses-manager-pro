@@ -9,10 +9,16 @@
 <div layout:fragment="content" class="container-fluid py-4">
     <div class="d-flex justify-content-between align-items-center mb-4">
         <h1 class="h3 mb-0 text-light"><i class="bi bi-people me-2 text-primary"></i><span th:text="#{menu.bpAvailability}">外部要員在庫</span></h1>
-        <a th:if="${allowedMenus != null and allowedMenus.contains('bp-availability-ingestion')}" id="btn-ingest"
-           th:href="@{/bp-availability-ingestion}" class="btn btn-primary">
-            <i class="bi bi-envelope-arrow-down me-1"></i><th:block th:text="#{bpAvailability.action.ingest}">メールから取込</th:block>
-        </a>
+        <div class="d-flex flex-wrap gap-2">
+            <a th:if="${allowedMenus != null and allowedMenus.contains('bp-availability-ingestion')}" id="btn-ingest"
+               th:href="@{/bp-availability-ingestion}" class="btn btn-outline-primary">
+                <i class="bi bi-envelope-arrow-down me-1"></i><th:block th:text="#{bpAvailability.action.ingest}">メールから取込</th:block>
+            </a>
+            <!-- メールが無い場合の手動登録（#1755） -->
+            <button type="button" id="btn-new" class="btn btn-primary">
+                <i class="bi bi-plus-lg me-1"></i><th:block th:text="#{bpAvailability.action.new}">新規登録</th:block>
+            </button>
+        </div>
     </div>
 
     <!-- 確認待ち（未確認）の件数。既定の「すべて」には未確認が出ないため、件数で知らせる（#1205） -->
@@ -70,7 +76,7 @@
         <div class="modal-dialog modal-dialog-centered modal-lg modal-dialog-scrollable">
             <div class="modal-content bg-card text-white border-dark">
                 <div class="modal-header border-dark">
-                    <h5 class="modal-title" th:text="#{bpAvailability.modal.title}">外部要員詳細</h5>
+                    <h5 class="modal-title" id="bpaModalTitle" th:text="#{bpAvailability.modal.title}">外部要員詳細</h5>
                     <button type="button" class="btn-close btn-close-white" data-bs-dismiss="modal" th:aria-label="#{common.close}" aria-label="閉じる"></button>
                 </div>
                 <div class="modal-body">

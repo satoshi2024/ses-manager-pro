@@ -153,11 +153,22 @@ public class ContractServiceImpl extends ServiceImpl<ContractMapper, Contract> i
     @org.springframework.beans.factory.annotation.Autowired(required = false)
     private org.springframework.beans.factory.ObjectProvider<com.ses.service.ai.AiOutcomeService> aiOutcomeService;
 
+    /** 契約の削除で残った申請を取り下げる（#1751）。承認側が契約を参照するため、使うときに取り出す。 */
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    private org.springframework.beans.factory.ObjectProvider<com.ses.service.approval.ApprovalEngineService> approvalEngineProvider;
+
     @Override
     @Transactional(rollbackFor = Exception.class)
     public boolean removeById(Serializable id) {
         String tenantId = requireTenant();
         Long contractId = Long.valueOf(id.toString());
+        // 終わっていない申請を一緒に取り下げる（#1751）。この後の検査で止まれば、取下げもまとめて戻る。
+        com.ses.service.approval.ApprovalEngineService approvalEngine = approvalEngineProvider == null
+                ? null : approvalEngineProvider.getIfAvailable();
+        if (approvalEngine != null) {
+            approvalEngine.withdrawForDeletedTarget("CONTRACT", contractId,
+                    com.ses.common.util.SecurityUtils.currentUserId());
+        }
         Contract target = this.baseMapper.selectByIdForUpdateForTenant(contractId, tenantId);
         if (target == null) return false;
         // 論理削除も法人境界を越えて実行できないよう、削除前に関連graphを再認可する。

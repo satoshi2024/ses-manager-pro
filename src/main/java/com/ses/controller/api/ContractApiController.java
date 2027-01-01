@@ -344,7 +344,20 @@ public class ContractApiController {
         java.util.Map<String, Object> command = new java.util.LinkedHashMap<>();
         command.put("operation", "status"); command.put("status", request.getStatus());
         command.put("cancelDate", request.getCancelDate() == null ? null : request.getCancelDate().toString());
-        return ApiResult.success(approvalTargetAdapterRegistry.request(requestType, "CONTRACT", id, command));
+        return ApiResult.success(requireNotReturned(
+                approvalTargetAdapterRegistry.request(requestType, "CONTRACT", id, command)));
+    }
+
+    /**
+     * 差し戻された同じ申請が残っていると、承認の仕組みは新しい申請を作らずその申請を返す。
+     * 受け付けたことにすると、承認者の受信箱に何も出ないまま待つことになるため、断って案内する（#1751）。
+     */
+    private static com.ses.entity.ApprovalRequest requireNotReturned(com.ses.entity.ApprovalRequest request) {
+        if (request != null && "returned".equals(request.getStatus())) {
+            throw com.ses.common.exception.BusinessException.of(409, "error.contract.requestReturned",
+                    request.getRequestNo());
+        }
+        return request;
     }
 
     /**
@@ -441,7 +454,8 @@ public class ContractApiController {
         java.util.Map<String, Object> command = new java.util.LinkedHashMap<>();
         command.put("operation", "revisePrice"); command.put("applyFromMonth", req.getApplyFromMonth());
         command.put("sellingPrice", req.getSellingPrice()); command.put("costPrice", req.getCostPrice()); command.put("reason", req.getReason());
-        return ApiResult.success(approvalTargetAdapterRegistry.request("contract.revisePrice", "CONTRACT", id, command));
+        return ApiResult.success(requireNotReturned(
+                approvalTargetAdapterRegistry.request("contract.revisePrice", "CONTRACT", id, command)));
     }
 
     @DeleteMapping("/{id}/price-revisions/{month}")

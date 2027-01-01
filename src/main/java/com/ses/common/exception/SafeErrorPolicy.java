@@ -302,6 +302,10 @@ public final class SafeErrorPolicy {
             "AMOUNT_NOT_POSITIVE", "BALANCE_DISCONTINUITY", "PERIOD_INVALID", "ACCOUNT_MISSING",
             "ACCOUNT_TYPE", "PERIOD_DATE", "TX_DATE", "TX_DATE_OUT_OF_PERIOD", "AMOUNT_FORMAT");
     private static final Map<String, java.util.List<Pattern>> SHAPED_ARGS_BY_KEY = Map.ofEntries(
+            // BP会社を削除できない理由（#1753）。固定文言の記録名と件数を並べたもの。
+            Map.entry("error.bpCompany.deleteHasReferences", java.util.List.of(ARG_LABEL)),
+            // 差し戻されたまま残っている申請の番号（#1751。AR-番号）。
+            Map.entry("error.contract.requestReturned", java.util.List.of(ARG_DOCUMENT_NO_LIST)),
             // 銀行明細CSV（#1573）。数値・日付・コード・行番号:理由コードのみ。
             Map.entry("error.gl.bank.accountMismatch", java.util.List.of(ARG_BANK_DIGITS, ARG_BANK_DIGITS)),
             Map.entry("error.gl.bank.amountMismatch", java.util.List.of(ARG_YEN, ARG_YEN, ARG_YEN)),

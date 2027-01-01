@@ -34,6 +34,9 @@ public interface InterviewService {
 
     InterviewDto cancel(Long id, Integer version);
 
+    /** 取消済みの面談を削除する（#1753）。 */
+    void delete(Long id, Integer version);
+
     InterviewDto noShow(Long id, Integer version);
 
     /** 対象（提案/候補者）の次の面談。無ければ null。範囲外は 404。 */

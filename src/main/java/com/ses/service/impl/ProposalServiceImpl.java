@@ -75,11 +75,15 @@ public class ProposalServiceImpl extends ServiceImpl<ProposalMapper, Proposal> i
         }
     }
 
+    /**
+     * 押し間違いで進めた時に直せるよう、選考中の段階は前の段階へも戻せる（#1754）。
+     * 成約は契約の下書きを作り、見送りは要員の状態を戻すため、どちらも終わりの状態のままにする。
+     */
     private static final Map<String, Set<String>> ALLOWED = Map.of(
         "書類選考中", Set.of("一次面接", "見送り"),
-        "一次面接",   Set.of("二次面接", "結果待ち", "見送り"),
-        "二次面接",   Set.of("結果待ち", "見送り"),
-        "結果待ち",   Set.of("成約", "見送り"),
+        "一次面接",   Set.of("二次面接", "結果待ち", "見送り", "書類選考中"),
+        "二次面接",   Set.of("結果待ち", "見送り", "一次面接"),
+        "結果待ち",   Set.of("成約", "見送り", "二次面接", "一次面接"),
         "成約", Set.of(),
         "見送り", Set.of()
     );
@@ -293,6 +297,38 @@ public class ProposalServiceImpl extends ServiceImpl<ProposalMapper, Proposal> i
         com.ses.service.ai.AiOutcomeService svc = aiOutcomeService.getIfAvailable();
         if (svc != null) {
             action.accept(svc);
+        }
+    }
+
+    /**
+     * 見送りの提案を削除する（#1753）。誤登録・試しの登録を一覧から消すためのもので、行と履歴は論理削除で残す。
+     * 選考中と成約は消さない。契約・見積・面談が元の提案として参照している間も消さず、理由を返す。
+     */
+    @Override
+    @Transactional(rollbackFor = Exception.class)
+    public void deleteClosed(Long id) {
+        Proposal proposal = this.baseMapper.selectByIdForUpdate(id);
+        if (proposal == null) {
+            throw BusinessException.of(404, "error.proposal.notFound");
+        }
+        if (!"見送り".equals(proposal.getStatus())) {
+            throw BusinessException.of(400, "error.proposal.deleteNotRejected");
+        }
+        long contracts = this.baseMapper.countContractsOfProposal(id);
+        if (contracts > 0) {
+            throw BusinessException.of(400, "error.proposal.deleteHasContracts", contracts);
+        }
+        long quotations = this.baseMapper.countQuotationsOfProposal(id);
+        if (quotations > 0) {
+            throw BusinessException.of(400, "error.proposal.deleteHasQuotations", quotations);
+        }
+        // 提案が消えると、つながった面談を開くことも取り消すこともできなくなる。
+        long interviews = this.baseMapper.countInterviewsOfProposal(id);
+        if (interviews > 0) {
+            throw BusinessException.of(400, "error.proposal.deleteHasInterviews", interviews);
+        }
+        if (this.baseMapper.deleteById(id) != 1) {
+            throw BusinessException.of(409, "error.common.optimisticLock");
         }
     }
 

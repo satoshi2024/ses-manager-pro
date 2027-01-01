@@ -24,4 +24,7 @@ public interface BpAvailabilityService extends IService<BpAvailability> {
      * approved=true → 提案可能、false → 却下。対象が未確認でなければ409。
      */
     void review(Long id, boolean approved, String comment);
+
+    /** 手動の新規登録（#1755）。「提案可能」で作る。 */
+    BpAvailability createForCurrentTenant(BpAvailability input);
 }

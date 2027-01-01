@@ -70,4 +70,7 @@ public interface ProposalService extends IService<Proposal> {
     /** 年齢・性別・最寄駅の出力選択を含むスキルシート出力（#830）。 */
     String exportAndSaveSkillSheet(Long proposalId,
                                    com.ses.dto.skillsheet.SkillSheetOptions options, String format);
+
+    /** 見送りの提案を削除する（#1753）。契約・見積・面談が参照しているものは断る。 */
+    void deleteClosed(Long id);
 }

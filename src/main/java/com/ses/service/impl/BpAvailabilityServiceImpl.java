@@ -72,6 +72,41 @@ public class BpAvailabilityServiceImpl extends ServiceImpl<BpAvailabilityMapper,
         return super.save(entity);
     }
 
+    /**
+     * 手動の新規登録（#1755）。内部の担当者が入力したものなので、確認済みの「提案可能」で始める。
+     * 画面から送られた状態・要員化の結果・版・法人は使わず、項目ごとの検査は編集と同じにする。
+     */
+    @Override
+    @Transactional(rollbackFor = Exception.class)
+    public BpAvailability createForCurrentTenant(BpAvailability input) {
+        String tenantId = requireTenant();
+        if (input == null || input.getInitialName() == null || input.getInitialName().isBlank()) {
+            throw BusinessException.of(400, "error.bpAvailability.nameRequired");
+        }
+        BpAvailabilityFieldRules.assertInitialName(input.getInitialName().trim());
+        BpAvailabilityFieldRules.assertSkills(input.getSkillsJson());
+        BpAvailabilityFieldRules.assertRemarks(input.getRemarks());
+        BpAvailabilityFieldRules.assertUnitPrice(input.getUnitPrice());
+        BpAvailabilityFieldRules.assertExperienceYears(input.getExperienceYears());
+        BpAvailability created = new BpAvailability();
+        created.setInitialName(input.getInitialName().trim());
+        created.setSkillsJson(input.getSkillsJson());
+        created.setUnitPrice(input.getUnitPrice());
+        created.setAvailableFrom(input.getAvailableFrom());
+        created.setExperienceYears(input.getExperienceYears());
+        created.setRemarks(input.getRemarks());
+        created.setStatus("提案可能");
+        if (input.getBpCompanyId() != null) {
+            com.ses.entity.BpCompany company = requireAssociableBpCompany(input.getBpCompanyId(), tenantId);
+            created.setBpCompanyId(company.getId());
+            created.setBpCompany(company.getLegalName());
+        } else if (input.getBpCompany() != null && !input.getBpCompany().isBlank()) {
+            throw BusinessException.of(400, "error.bpAvailability.bpCompanyRequired");
+        }
+        this.save(created);
+        return created;
+    }
+
     @Override
     public Page<BpAvailability> pageForCurrentTenant(Page<BpAvailability> page, String status) {
         return baseMapper.selectPageForTenant(page, requireTenant(), status);

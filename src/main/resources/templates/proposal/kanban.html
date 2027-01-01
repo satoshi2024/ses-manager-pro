@@ -219,10 +219,11 @@
                             <div class="col-md-6">
                                 <label class="form-label text-muted small" th:text="#{proposal.status}" for="prop-status">選考ステータス</label>
                                 <!-- スマートフォンではドラッグで列を移せない場合があるため、編集の窓でも
-                                     遷移可能なステータスを選べる（#1239）。候補はJSが現在値＋遷移先だけを出す。 -->
+                                     遷移可能なステータスを選べる（#1239）。候補はJSが全部の状態を出し、今は選べないものを押せない形にする（#1754）。 -->
                                 <select id="prop-status" class="form-select form-select-dark bg-secondary text-white border-dark" disabled>
                                     <option value="書類選考中" th:text="#{proposal.status.documentScreening}">書類選考中</option>
                                 </select>
+                                <div class="form-text text-muted" id="prop-status-help"></div>
                             </div>
                         </div>
                         <!-- #724 AI-02: 提案の下書きは外部AI許可時だけ。local provider（mock/rule）では架空の下書きを出さないためボタン自体を出さない -->
@@ -248,6 +249,7 @@
                     </form>
                 </div>
                 <div class="modal-footer border-dark bg-dark">
+                    <button type="button" id="btn-delete-proposal" class="btn btn-outline-danger me-auto" hidden onclick="deleteProposal()" th:text="#{common.delete}">削除</button>
                     <button type="button" class="btn btn-outline-secondary text-muted hover-text-white border-dark" data-bs-dismiss="modal" th:text="#{common.cancel}">キャンセル</button>
                     <button type="button" id="btn-save-proposal" class="btn btn-primary shadow-sm px-4" onclick="saveProposal()">
                         <i class="bi bi-check-lg me-1"></i><span id="btn-save-proposal-label" th:text="#{common.register}">登録</span>
