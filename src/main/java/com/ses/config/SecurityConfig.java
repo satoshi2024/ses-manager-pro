@@ -698,13 +698,17 @@ public class SecurityConfig {
      * CSRFトークンを解決してCookie(XSRF-TOKEN)を確実に発行するためのフィルター。
      * CookieCsrfTokenRepositoryはトークンが読み出された時にCookieを書き込むため、
      * 各リクエストでgetToken()を呼び出してCookie発行をトリガーする。
+     *
+     * <p>静的ファイルとPWA shellの応答では発行しない。ログイン・ログアウトの直後はCookieが一度消えるため、
+     * Service Workerのinstallなどが並行して取るファイルの応答が別のトークンを発行し、先に開いたログイン画面の
+     * hidden項目（_csrf）と食い違って、正しいパスワードでも403になっていた。</p>
      */
     static class CsrfCookieFilter extends OncePerRequestFilter {
         @Override
         protected void doFilterInternal(HttpServletRequest request, HttpServletResponse response,
                                         FilterChain filterChain) throws ServletException, IOException {
             CsrfToken csrfToken = (CsrfToken) request.getAttribute(CsrfToken.class.getName());
-            if (csrfToken != null) {
+            if (csrfToken != null && !com.ses.common.util.SecurityInfrastructureUtils.isBackgroundAsset(request)) {
                 // getToken() の呼び出しでCookieへの書き込みが行われる
                 csrfToken.getToken();
             }

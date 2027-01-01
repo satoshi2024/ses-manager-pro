@@ -59,7 +59,9 @@ class Issue516AccountTermContractTest {
             "gl.yearEnd.checklist.detail.bank",
             // #1657 で内部値の表示名にした補助簿種別「銀行口座」と銀行明細の候補「口座間振替」
             // （いずれも銀行口座を指し、利用者のアカウントではない）
-            "gl.label.subledgerType.BANK_ACCOUNT", "gl.label.sourceType.TRANSFER");
+            "gl.label.subledgerType.BANK_ACCOUNT", "gl.label.sourceType.TRANSFER",
+            // #1602 で追加した初期設定のチェックリストの振込先（銀行口座を指す）
+            "dashboard.setup.bankAccount");
 
     @Test
     void 日本語の文言で口座を使うのは銀行口座の文言だけ() throws Exception {

@@ -14,6 +14,8 @@
         </button>
     </div>
 
+    <div th:replace="~{dashboard/setup-checklist :: card(true)}"></div>
+
     <div class="card bg-card border-dark shadow-sm">
         <div class="card-body">
             <p class="text-muted small mb-3">
@@ -55,6 +57,7 @@
 
 <th:block layout:fragment="page-js">
     <script th:src="@{/js/modules/system-config.js}"></script>
+    <script th:src="@{/js/modules/setup-checklist.js}"></script>
 </th:block>
 </body>
 </html>

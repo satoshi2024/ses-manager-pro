@@ -72,8 +72,10 @@ class AdministratorContinuityNestingGuardTest {
         // （ENT-AUTH-E。作成 2・更新 3・停止 3・削除 1）。どれも画面の API の中だけで、guard を開いた操作の中ではない
         assertThat(calls("\\bsysUserService\\s*\\.\\s*((?:createUser|updateUser|updateUserStatus|deleteUser)\\s*\\([^;]*?)\\);"))
                 // 要員アカウントの作成と紐付け（#1601）は、画面の API から呼ばれ、guard を開かずに作成を1回呼ぶだけ。
-                // 後に続く要員の紐付けは利用者の管理の操作を呼ばない
-                .containsExactlyInAnyOrderEntriesOf(Map.of(EMPLOYEE_ACCOUNTS, List.of("createUser(user, authentication"),
+                // 後に続く要員の紐付けは利用者の管理の操作を呼ばない。主所属を付けた作成（#1601）も同じ形で、後に続く所属の登録
+                // （OrganizationService#assignUser）は利用者の管理の操作も権限 group の再割当も呼ばない
+                .containsExactlyInAnyOrderEntriesOf(Map.of(EMPLOYEE_ACCOUNTS, List.of("createUser(user, authentication",
+                        "createUser(user, authentication"),
                         USER_API, List.of(
                         "createUser(created, authentication", "createUser(created, authentication",
                         "updateUser(id, changed, authentication", "updateUser(id, changed, authentication",
