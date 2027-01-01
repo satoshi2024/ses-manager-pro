@@ -199,7 +199,7 @@ async function previewApprovalRoute() {
 async function saveApprovalDelegation() {
     const f = $('#approvalDelegationForm'); const raw = f.find('[name=requestTypes]').val().split(',').map(function (v) { return v.trim(); }).filter(Boolean);
     const body = { fromUserId: routeNumber(f.find('[name=fromUserId]').val()), toUserId: routeNumber(f.find('[name=toUserId]').val()), validFrom: f.find('[name=validFrom]').val(), validTo: routeDate(f.find('[name=validTo]').val()), requestTypes: raw, reason: f.find('[name=reason]').val() };
-    try { await SES.api.post('/api/approval/delegations', body); SES.toast.success(SES.i18n.t('approval.routes.delegationSaved', '代理を登録しました')); f[0].reset(); } catch (e) { showApprovalRoutesApiError(e, SES.i18n.t('common.msg.saveFail', '代理の保存に失敗しました')); }
+    try { await SES.api.post('/api/approval/delegations', body); SES.toast.success(SES.i18n.t('approval.routes.delegationSaved', '代理を登録しました')); f[0].reset(); loadApprovalDelegations(); } catch (e) { showApprovalRoutesApiError(e, SES.i18n.t('common.msg.saveFail', '代理の保存に失敗しました')); }
 }
 
 async function loadApprovalResponsibilities() {
@@ -430,8 +430,13 @@ function initApprovalStepBuilder() {
     });
     $('#approvalRouteForm [name=steps]').on('input', function () { approvalStepsJsonManual = true; });
     $('#approvalStepLoadJson').on('click', function () {
-        const steps = routeJson($('#approvalRouteForm [name=steps]').val());
-        if (steps) setApprovalStepBuilderRows(steps);
+        const raw = String($('#approvalRouteForm [name=steps]').val() || '').trim();
+        if (!raw) { SES.toast.error(SES.i18n.t('approval.routes.stepsEmpty', '承認ステップのJSONを入力してから押してください')); return; }
+        const steps = routeJson(raw);
+        if (steps == null && raw !== 'null') return; // 構文の誤りは routeJson が知らせる
+        // 構文は正しくても、ステップの一覧でなければ読み込めない（#1733）
+        if (!Array.isArray(steps) || !steps.length) { SES.toast.error(SES.i18n.t('approval.routes.invalidJson', 'steps JSONを確認してください')); return; }
+        setApprovalStepBuilderRows(steps);
     });
     $('#approvalRouteForm').on('reset.stepBuilder', function () {
         setTimeout(function () {

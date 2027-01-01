@@ -658,6 +658,9 @@ class ComposedMessageKeyCoverageTest {
                 Set.of("HIRING_TREATMENT_STATEMENT", "DISPATCH_TREATMENT_STATEMENT",
                         "EMPLOYMENT_CONDITIONS_STATEMENT"),
                 "ComplianceDocumentServiceImpl.MY_DOCUMENT_TYPES（#1091。未知の種別は種別コードへfallbackする）"));
+        registry.put("engineer-dispatch-employment.js|cpp.document.method.", Entry.domain(
+                Set.of("EMAIL", "FAX", "PORTAL", "PAPER", "OTHER"),
+                "ComplianceDocumentServiceImpl.DELIVERY_METHODS（#1735。明示書の渡し方の選択肢）"));
         registry.put("my-treatment-statements.js|cpp.document.method.", Entry.domain(
                 Set.of("EMAIL", "FAX", "PORTAL", "PAPER", "OTHER"),
                 "ComplianceDocumentServiceImpl.DELIVERY_METHODS（未知の方法は方法コードへfallbackする）"));

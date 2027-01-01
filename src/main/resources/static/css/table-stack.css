@@ -1,0 +1,38 @@
+/* 狭い幅では、表の1行を1枚のカードにして縦に並べる（#1731）。各セルの data-label を見出しに使う。 */
+@media (max-width: 767.98px) {
+    .table-stack-sm,
+    .table-stack-sm > tbody {
+        display: block;
+        min-width: 0 !important;
+        width: 100%;
+    }
+    .table-stack-sm > thead {
+        display: none;
+    }
+    .table-stack-sm > tbody > tr {
+        display: block;
+        padding: 0.5rem 0.75rem;
+        border-bottom: 1px solid var(--bs-border-color);
+    }
+    .table-stack-sm > tbody > tr > td {
+        display: flex;
+        justify-content: space-between;
+        gap: 1rem;
+        padding: 0.25rem 0;
+        border: 0;
+        text-align: right;
+        white-space: normal !important;
+        overflow-wrap: anywhere;
+    }
+    .table-stack-sm > tbody > tr > td[data-label]::before {
+        content: attr(data-label);
+        flex: 0 0 6.5rem;
+        text-align: left;
+        color: var(--bs-secondary-color);
+        font-size: 0.8rem;
+    }
+    .table-stack-sm > tbody > tr > td[colspan] {
+        justify-content: center;
+        text-align: center;
+    }
+}

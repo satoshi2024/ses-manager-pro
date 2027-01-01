@@ -258,25 +258,89 @@ function generateEmailDraft() {
         return;
     }
 
-    // テンプレート内の {engineerName} 等は実データで置換する（未知のプレースホルダーは残す）
+    // 要員から決まる変数は実データで置換する。顧客・案件などこの画面で決まらない変数は残し、
+    // 残っている間は完成した下書きとして扱わず、コピーも出さない（#1734）。
     const filled = fillTemplate(template.bodyTemplate);
     const subject = template.subjectTemplate ? fillTemplate(template.subjectTemplate) : '';
+
+    const missing = remainingTemplateVariables(subject + '\n' + filled);
+    const actions = missing.length
+        ? `<div class="alert alert-warning small mb-2" role="status">${SES.escapeHtml(SES.i18n.t('ai.msg.draftMissing'))}
+                <div class="font-monospace mt-1 text-break">${SES.escapeHtml(missing.map(name => '{' + name + '}').join(', '))}</div>
+           </div>
+           <div class="d-flex justify-content-end gap-2">
+                <a class="btn btn-sm btn-outline-info" href="/proposal/kanban"><i class="bi bi-kanban me-1"></i>${SES.escapeHtml(SES.i18n.t('ai.msg.draftOpenKanban'))}</a>
+           </div>`
+        : `<div class="d-flex justify-content-end gap-2">
+            <button class="btn btn-sm btn-outline-secondary text-light border-dark" onclick="copyDraftToClipboard(this)"><i class="bi bi-clipboard"></i> ${SES.escapeHtml(SES.i18n.t('common.btn.copy'))}</button>
+        </div>`;
 
     const draft = `
         <div class="mb-2 fw-bold text-accent-blue"><i class="bi bi-magic me-2"></i>${SES.escapeHtml(SES.i18n.t('ai.msg.draftTitle'))}</div>
         <div class="bg-secondary p-3 rounded font-monospace small mb-3 border border-dark text-white" style="white-space: pre-wrap;">${SES.escapeHtml((subject ? subject + '\n\n' : '') + filled)}</div>
-        <div class="d-flex justify-content-end gap-2">
-            <button class="btn btn-sm btn-outline-secondary text-light border-dark" onclick="copyDraftToClipboard(this)"><i class="bi bi-clipboard"></i> ${SES.escapeHtml(SES.i18n.t('common.btn.copy'))}</button>
-        </div>
+        ${actions}
     `;
     replaceAiLoadingWithMessage(loadingId, draft);
 }
 
+/** 変数名は snake_case が正。camelCase と日本語名も同じ変数として扱う（サーバーの解決規則と同じ）。 */
+function templateVariableName(raw) {
+    const name = String(raw).trim();
+    return name === '要員名' ? 'engineer_name' : name.replace(/([a-z0-9])([A-Z])/g, '$1_$2').toLowerCase();
+}
+
+const TEMPLATE_VARIABLE = /\{\{\s*([A-Za-z0-9_要員名]+)\s*\}\}|\{\s*([A-Za-z0-9_要員名]+)\s*\}/g;
+
+/** 要員から決まる変数の値。値が無い変数は含めず、未入力の項目として知らせる。 */
+function engineerTemplateValues() {
+    const eng = (typeof detailEngineer !== 'undefined' && detailEngineer) || {};
+    const skills = (currentEngineerSkills || []).slice()
+        .sort((a, b) => (Number(b.experienceYears) || 0) - (Number(a.experienceYears) || 0)) // 経験年数の長い順（提案カンバンと同じ）
+        .map(s => s.skillName).filter(Boolean);
+    const initialSource = String(eng.fullNameKana || eng.fullName || '').trim();
+    const date = /^(\d{4})-(\d{2})-(\d{2})/.exec(eng.availableDate || '');
+    const birth = /^(\d{4})-(\d{2})-(\d{2})/.exec(eng.birthDate || '');
+    let age = '';
+    if (birth) {
+        const now = new Date();
+        const beforeBirthday = now.getMonth() + 1 < Number(birth[2])
+            || (now.getMonth() + 1 === Number(birth[2]) && now.getDate() < Number(birth[3]));
+        age = now.getFullYear() - Number(birth[1]) - (beforeBirthday ? 1 : 0);
+    }
+    const values = {
+        engineer_name: currentEngineerName,
+        engineer_initial: String(eng.initialName || '').trim()
+            || (initialSource ? Array.from(initialSource)[0] + '.' : ''),
+        main_skill: skills[0],
+        main_skills: skills.join('、'),
+        gender: eng.gender,
+        age: age,
+        experience_years: eng.experienceYears,
+        japanese_level: eng.japaneseLevel,
+        available_date: date ? `${date[1]}年${Number(date[2])}月${Number(date[3])}日` : '',
+        // テンプレートは万円単位で書かれている（提案カンバンのメール作成と同じ）
+        expected_price: eng.expectedUnitPrice != null && eng.expectedUnitPrice !== ''
+            ? Number(eng.expectedUnitPrice) / 10000 : '',
+        resume_summary: eng.resumeSummary || eng.careerSummary
+    };
+    Object.keys(values).forEach(key => {
+        if (values[key] == null || String(values[key]).trim() === '') delete values[key];
+    });
+    return values;
+}
+
 function fillTemplate(text) {
-    const engineerName = currentEngineerName || '';
-    return String(text)
-        .replace(/\{engineerName\}/g, engineerName)
-        .replace(/\{要員名\}/g, engineerName);
+    const values = engineerTemplateValues();
+    return String(text).replace(TEMPLATE_VARIABLE, (whole, doubled, single) => {
+        const name = templateVariableName(doubled || single);
+        return Object.prototype.hasOwnProperty.call(values, name) ? String(values[name]) : whole;
+    });
+}
+
+/** 差し込めずに残っている変数名（重複なし）。 */
+function remainingTemplateVariables(text) {
+    const names = Array.from(String(text).matchAll(TEMPLATE_VARIABLE), m => templateVariableName(m[1] || m[2]));
+    return Array.from(new Set(names));
 }
 
 function copyDraftToClipboard(btn) {

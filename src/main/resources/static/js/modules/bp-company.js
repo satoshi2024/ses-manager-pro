@@ -594,12 +594,18 @@ function openAddBankModal() {
         confirmButtonText: bpMessage('common.register', '登録'),
         cancelButtonText: bpMessage('common.cancel', 'キャンセル'),
         preConfirm: () => {
+            const text = id => String($(id).val() || '').trim();
+            const required = ['#swalBankName', '#swalBranchName', '#swalAccountNumber', '#swalAccountHolder'];
+            if (required.some(id => !text(id))) {
+                Swal.showValidationMessage(bpMessage('bpCompany.bank.requiredFields', '金融機関名・支店名・口座番号・口座名義を入力してください'));
+                return false;
+            }
             return {
-                bankName: $('#swalBankName').val(),
-                branchName: $('#swalBranchName').val(),
+                bankName: text('#swalBankName'),
+                branchName: text('#swalBranchName'),
                 accountType: $('#swalAccountType').val(),
-                accountNumber: $('#swalAccountNumber').val(),
-                accountHolder: $('#swalAccountHolder').val(),
+                accountNumber: text('#swalAccountNumber'),
+                accountHolder: text('#swalAccountHolder'),
                 validFrom: $('#swalValidFrom').val() || null,
                 validTo: $('#swalValidTo').val() || null
             };
@@ -617,6 +623,8 @@ function openAddBankModal() {
                     if (res.code === 200) {
                         if (window.Toast) Toast.success(bpMessage('bpCompany.msg.bankRegisteredPending', '口座を登録しました（承認待ち）。一覧で承認してください'));
                         loadBankAccounts();
+                    } else if (window.Toast) {
+                        Toast.error(res.message || bpMessage('common.msg.saveFail', '保存に失敗しました'));
                     }
                 }
             });
