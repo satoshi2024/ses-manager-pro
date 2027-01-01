@@ -893,6 +893,16 @@ class TreatmentCompliance1026ApiTest {
                 engineerId, today, today, agreementId);
         seedGate();
 
+        // BP の要員は自社で雇用していないため作れない（#1735）
+        jdbcTemplate.update("UPDATE t_engineer SET employment_type='BP' WHERE id=?", engineerId);
+        mockMvc.perform(post("/api/engineers/" + engineerId + "/hiring-treatment-statements/generate")
+                        .with(csrf()).contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"documentType\":\"HIRING_TREATMENT_STATEMENT\",\"deliveryMethod\":\"PORTAL\"}"))
+                .andExpect(status().isBadRequest())
+                .andExpect(jsonPath("$.message").value(
+                        org.hamcrest.Matchers.containsString("BPの要員には")));
+        jdbcTemplate.update("UPDATE t_engineer SET employment_type='正社員' WHERE id=?", engineerId);
+
         // 必須項目が足りないときは、足りない項目の名前が画面に出る。
         jdbcTemplate.update("UPDATE t_engineer_dispatch_employment SET salary_raise_flag=NULL, bonus_flag=NULL "
                 + "WHERE engineer_id=?", engineerId);

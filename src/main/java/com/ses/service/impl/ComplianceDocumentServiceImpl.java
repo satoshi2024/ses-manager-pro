@@ -1606,6 +1606,10 @@ public class ComplianceDocumentServiceImpl implements ComplianceDocumentService 
         if (engineer == null) {
             throw BusinessException.of(404, "error.scope.notFound");
         }
+        // BP の要員は自社で雇用していないため、雇入れ時の明示の対象外（#1735）
+        if ("BP".equals(engineer.getEmploymentType())) {
+            throw BusinessException.of(400, "error.hiringTreatmentStatement.bpNotAllowed");
+        }
         String deliveryMethod = request == null ? null : request.getDeliveryMethod();
         if (deliveryMethod == null || !DELIVERY_METHODS.contains(deliveryMethod)) {
             throw BusinessException.of(400, "contract.compliance.invalidDeliveryMethod");

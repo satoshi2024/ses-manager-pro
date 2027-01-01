@@ -187,6 +187,11 @@ function renderApprovalList(data) {
             + '<td class="text-end tabular-nums text-nowrap">' + SES.escapeHtml(amount) + '</td><td class="text-nowrap">' + approvalStatusBadge(r.status) + '</td>'
             + '<td class="text-nowrap">' + SES.escapeHtml(approvalFormatDateTime(r.requestedAt)) + '</td><td class="text-end text-nowrap"><a class="btn btn-outline-primary btn-sm text-nowrap" href="/approval/requests/' + encodeURIComponent(r.id) + '">' + SES.escapeHtml(SES.i18n.t('common.detail', '詳細')) + '</a></td></tr>');
     });
+    // 狭い幅では1件を1枚にして縦に並べる（#1731）。見出しは表の列見出しと同じ文言を使う。
+    const headings = $('#approvalTable thead th').map(function () { return $(this).text().trim(); }).get();
+    body.find('tr').each(function () {
+        $(this).children('td').each(function (index) { if (headings[index]) $(this).attr('data-label', headings[index]); });
+    });
     $('#approvalPaginationInfo').text(SES.i18n.t('approval.pagination', { total: data.total, current: data.current, pages: data.pages }, '全 {total} 件 ({current}/{pages}ページ)'));
     SES.pagination.render('approvalPagination', data.current, data.pages, loadApprovalList);
 }

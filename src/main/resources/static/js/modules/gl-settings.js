@@ -115,6 +115,7 @@ $(function () {
     function loadAccounts() {
         GL.api('/api/general-ledger/accounts?legalEntityId=' + entityId + '&includeDisabled=true').then(function (list) {
             accounts = list || [];
+            renderPostingRules();
             const $b = $('#glAccountBody').empty();
             if (accounts.length === 0) {
                 $b.append('<tr><td colspan="10" class="text-center text-muted py-3">' + GL.esc(tt('gl.settings.js.accountsEmpty')) + '</td></tr>');
@@ -183,6 +184,47 @@ $(function () {
         }).fail(GL.notifyError);
     }
 
+    const HISTORY_OPERATIONS = {
+        CREATE: 'gl.history.op.CREATE', INIT: 'gl.history.op.INIT', UPDATE: 'gl.history.op.UPDATE',
+        DISABLE: 'gl.history.op.DISABLE', DELETE: 'gl.history.op.DELETE'
+    };
+    const HISTORY_LABEL_GROUPS = {
+        taxPayerType: 'taxPayerType', taxAccountingMethod: 'taxAccountingMethod', taxRoundingMode: 'taxRoundingMode',
+        category: 'accountCategory', displaySection: 'displaySection', outsourcingDisplaySection: 'displaySection',
+        normalBalance: 'normalBalance', subledgerType: 'subledgerType'
+    };
+    const HISTORY_VALUE_KEYS = {
+        depreciationTreatment: {
+            NORMAL: 'gl.fa.js.treatment.NORMAL', LUMP_SUM_3Y: 'gl.fa.js.treatment.LUMP_SUM_3Y', SME_IMMEDIATE: 'gl.fa.js.treatment.SME_IMMEDIATE',
+            EXPENSE: 'gl.fa.js.treatment.EXPENSE', DEFERRED_ARBITRARY: 'gl.fa.js.treatment.DEFERRED_ARBITRARY'
+        },
+        depreciationMethod: {
+            DECLINING_BALANCE_200: 'gl.fa.js.method.DECLINING_BALANCE_200', STRAIGHT_LINE: 'gl.fa.js.method.STRAIGHT_LINE',
+            LUMP_SUM_3Y: 'gl.fa.js.method.LUMP_SUM_3Y', IMMEDIATE: 'gl.fa.js.method.IMMEDIATE', ARBITRARY: 'gl.fa.js.method.ARBITRARY'
+        },
+        assetKind: { TANGIBLE: 'gl.fa.js.kind.TANGIBLE', INTANGIBLE: 'gl.fa.js.kind.INTANGIBLE', DEFERRED: 'gl.fa.js.kind.DEFERRED' },
+        depreciationPostingFrequency: { YEAR_END: 'gl.setting.deprFreq.yearEnd', MONTHLY: 'gl.setting.deprFreq.monthly' },
+        taxCalculationMethod: { GENERAL: 'gl.historyField.taxCalc.GENERAL' },
+        depositSource: { FREEE: 'gl.bank.sourceFreee', CSV: 'gl.bank.sourceCsv' },
+        source: { ISSUER_PROFILE: 'gl.historyField.source.ISSUER_PROFILE', ORGANIZATION: 'gl.historyField.source.ORGANIZATION' },
+        disposalType: { SALE: 'gl.historyField.disposal.SALE', RETIREMENT: 'gl.historyField.disposal.RETIREMENT' },
+        entityType: {
+            CORPORATE: 'bpCompany.entityType.CORPORATE', INDIVIDUAL: 'bpCompany.entityType.INDIVIDUAL',
+            FREELANCE: 'bpCompany.entityType.FREELANCE', PROVISIONAL: 'bpCompany.entityType.PROVISIONAL'
+        },
+        accountType: { ORDINARY: 'bpCompany.bankAccount.type.ORDINARY', CURRENT: 'bpCompany.bankAccount.type.CURRENT' },
+        approvalStatus: {
+            PENDING: 'bpCompany.bankAccount.approval.PENDING', APPROVED: 'bpCompany.bankAccount.approval.APPROVED',
+            REJECTED: 'bpCompany.bankAccount.approval.REJECTED'
+        }
+    };
+    const BP_STATUS = {
+        ACTIVE: 'bpCompany.status.ACTIVE', INACTIVE: 'bpCompany.status.INACTIVE', SUSPENDED: 'bpCompany.status.SUSPENDED',
+        DRAFT: 'bpCompany.status.DRAFT', CLOSED: 'bpCompany.status.CLOSED'
+    };
+    const HISTORY_FLAGS = ['enabled', 'smallAmountExceptionEnabled', 'eltReportFlag', 'defaultFlag', 'deleted'];
+    const HISTORY_AMOUNTS = ['acquisitionCost', 'salePriceExclTax'];
+
     /** 変更前後のJSONから、変わった項目だけを「項目: 前 → 後」で出す。 */
     function historyDiff(h) {
         const labels = {
@@ -223,7 +265,42 @@ $(function () {
             disposalDate: SES.i18n.t('gl.historyField.disposalDate', '除却・売却日'),
             status: SES.i18n.t('gl.historyField.status', '状態'), approvalStatus: SES.i18n.t('gl.historyField.status', '状態'),
             validFrom: SES.i18n.t('gl.historyField.validFrom', '適用の始まり'), effectiveFrom: SES.i18n.t('gl.historyField.validFrom', '適用の始まり'),
-            validTo: SES.i18n.t('gl.historyField.validTo', '適用の終わり'), effectiveTo: SES.i18n.t('gl.historyField.validTo', '適用の終わり')
+            validTo: SES.i18n.t('gl.historyField.validTo', '適用の終わり'), effectiveTo: SES.i18n.t('gl.historyField.validTo', '適用の終わり'),
+            // 会計の設定・会計期間・勘定科目・固定資産の申告の項目（#1728）
+            bookkeepingStartDate: tt('gl.setting.bookkeepingStart'),
+            autoPostingStartDate: tt('gl.setting.autoPostingStart'),
+            taxAccountingMethod: tt('gl.setting.taxAccountingMethod'),
+            taxPayerType: tt('gl.setting.taxPayerType'),
+            taxCalculationMethod: tt('gl.setting.taxCalcMethod'),
+            smallAmountExceptionEnabled: tt('gl.setting.smallAmountException'),
+            depreciationPostingFrequency: tt('gl.setting.deprFreq'),
+            outsourcingDisplaySection: tt('gl.setting.outsourcingSec'),
+            taxRoundingMode: tt('gl.setting.roundingMode'),
+            normalBusinessCycleMonths: tt('gl.setting.cycleMonths'),
+            normalBusinessCycleDays: tt('gl.setting.cycleDays'),
+            code: tt('gl.account.code'),
+            category: tt('gl.account.category'),
+            displaySection: tt('gl.account.displaySection'),
+            normalBalance: tt('gl.account.normalBalance'),
+            subledgerType: tt('gl.account.subledgerType'),
+            defaultTaxCode: tt('gl.account.defaultTax'),
+            etaxAccountCode: tt('gl.historyField.etaxCode'),
+            detailStatementType: tt('gl.account.detailType'),
+            sortOrder: tt('gl.account.sortOrder'),
+            enabled: tt('gl.account.enabled'),
+            periodNumber: tt('gl.period.number'),
+            startDate: tt('gl.period.startDate'),
+            endDate: tt('gl.period.endDate'),
+            taxFiledDate: tt('gl.period.taxFiledDate'),
+            eltDepreciableType: tt('gl.eltax.type'),
+            eltSubmissionGroupCode: tt('gl.eltax.groupCode'),
+            eltSubmissionOfficeCode: tt('gl.eltax.officeCode'),
+            eltSubmissionName: tt('gl.eltax.submissionName'),
+            eltReportFlag: tt('gl.eltax.declaration'),
+            eltReportReason: tt('gl.eltax.declarationReason'),
+            eltQuantity: tt('gl.eltax.quantity'),
+            eltOwnerCode: tt('gl.eltax.ownerCode'),
+            tenantId: tt('gl.historyField.tenantId'), id: tt('gl.historyField.id')
         };
         function parse(json) {
             try {
@@ -235,13 +312,28 @@ $(function () {
         function shown(v) {
             return v === null || v === undefined || v === '' ? '—' : (typeof v === 'object' ? JSON.stringify(v) : String(v));
         }
+        // 項目の値も画面の言葉にし、金額には桁区切りを付ける（#1728）
+        function shownField(key, v) {
+            if (v === null || v === undefined || v === '') return '—';
+            const group = HISTORY_LABEL_GROUPS[key];
+            if (key === 'status' && h.masterType === 'BP_COMPANY') return BP_STATUS[v] ? tt(BP_STATUS[v]) : shown(v);
+            if (key === 'status') return GL.label(h.masterType === 'PERIOD' ? 'periodStatus' : 'fixedAssetStatus', v);
+            if (group) return GL.label(group, v);
+            if (HISTORY_VALUE_KEYS[key] && HISTORY_VALUE_KEYS[key][v]) return tt(HISTORY_VALUE_KEYS[key][v]);
+            if (HISTORY_FLAGS.indexOf(key) >= 0) return tt(Number(v) === 1 || v === true ? 'gl.historyField.yes' : 'gl.historyField.no');
+            if (HISTORY_AMOUNTS.indexOf(key) >= 0 && !Number.isNaN(Number(v))) return GL.yen(v);
+            return shown(v);
+        }
         const before = parse(h.beforeJson);
         const after = parse(h.afterJson);
-        return Object.keys(Object.assign({}, before, after)).filter(function (key) {
+        const changed = Object.keys(Object.assign({}, before, after)).filter(function (key) {
             return shown(before[key]) !== shown(after[key]);
         }).map(function (key) {
-            return GL.esc((labels[key] || key) + ': ' + shown(before[key]) + ' → ' + shown(after[key]));
-        }).join('<br>') || '—';
+            return GL.esc((labels[key] || key) + ': ' + shownField(key, before[key]) + ' → ' + shownField(key, after[key]));
+        });
+        if (changed.length <= 3) return changed.join('<br>') || '—';
+        // 項目が多い行は畳み、一覧の高さを抑える（#1728）
+        return '<details><summary>' + GL.esc(tt('gl.history.op.details', [changed.length])) + '</summary>' + changed.join('<br>') + '</details>';
     }
 
     function historyTypeLabel(type) {
@@ -259,7 +351,7 @@ $(function () {
             }
             list.forEach(function (h) {
                 $b.append('<tr><td class="small text-nowrap">' + GL.esc((h.changedAt || '').replace('T', ' ').slice(0, 19)) + '</td>'
-                    + '<td>' + GL.esc(historyTypeLabel(h.masterType)) + '</td><td>' + GL.esc(h.operation) + '</td>'
+                    + '<td>' + GL.esc(historyTypeLabel(h.masterType)) + '</td><td>' + GL.esc(HISTORY_OPERATIONS[h.operation] ? tt(HISTORY_OPERATIONS[h.operation]) : h.operation) + '</td>'
                     + '<td>' + GL.esc(h.changedByName || '') + '</td><td>' + GL.esc(h.reason || '') + '</td>'
                     + '<td class="small" style="max-width:480px;word-break:break-all;">'
                     + historyDiff(h) + '</td></tr>');
@@ -469,22 +561,55 @@ $(function () {
         }).fail(GL.notifyError);
     });
 
+    let postingRules = null;
+    let postingTaxCodes = [];
+
+    /* 科目はコードを覚えていなくても選べるよう、名前付きの選択欄にする（#1728）。
+       無効科目でも、規則が今使っている科目は残す（保存で消さないため）。 */
+    function ruleAccountSelect(side, current, label) {
+        const used = current || '';
+        let known = !used;
+        const options = accounts.filter(function (a) {
+            return a.enabled !== 0 || a.code === used;
+        }).map(function (a) {
+            if (a.code === used) known = true;
+            return '<option value="' + GL.esc(a.code) + '"' + (a.code === used ? ' selected' : '') + '>'
+                + GL.esc(a.code + ' ' + a.name + (a.enabled === 0 ? '（' + tt('gl.account.disabled') + '）' : '')) + '</option>';
+        }).join('');
+        return '<select class="form-select form-select-sm rule-' + side + '" style="min-width:180px" aria-label="' + GL.esc(label) + '">'
+            + '<option value="">—</option>'
+            + (known ? '' : '<option value="' + GL.esc(used) + '" selected>' + GL.esc(used) + '</option>')
+            + options + '</select>';
+    }
+
     function loadPostingRules() {
-        GL.api('/api/general-ledger/posting-rules?legalEntityId=' + entityId).then(function (list) {
-            const $b = $('#glPostingRuleBody').empty();
-            if (!list || list.length === 0) {
-                $b.append('<tr><td colspan="6" class="text-center text-muted py-3">' + GL.esc(SES.i18n.t('common.noData', 'データがありません')) + '</td></tr>');
-                return;
-            }
-            list.forEach(function (r) {
-                $b.append('<tr><td><code>' + GL.esc(r.ruleCode) + '</code></td>'
-                    + '<td>' + GL.esc(r.name) + ' <span class="text-muted small">(' + GL.esc(GL.label('postingEventType', r.eventType)) + ')</span></td>'
-                    + '<td><input type="text" class="form-control form-control-sm rule-debit" style="width:100px" value="' + GL.esc(r.debitAccountCode || '') + '" aria-label="' + GL.esc(r.ruleCode + ' debit') + '"></td>'
-                    + '<td><input type="text" class="form-control form-control-sm rule-credit" style="width:100px" value="' + GL.esc(r.creditAccountCode || '') + '" aria-label="' + GL.esc(r.ruleCode + ' credit') + '"></td>'
-                    + '<td class="small">' + GL.esc(r.taxCode || '—') + '</td>'
-                    + '<td><button type="button" data-gl-write class="btn btn-sm btn-outline-primary btn-save-rule" data-code="' + GL.esc(r.ruleCode) + '">' + GL.esc(SES.i18n.t('common.save', '保存')) + '</button></td></tr>');
-            });
+        const requested = entityId;
+        GL.api('/api/general-ledger/tax-codes').then(function (codes) {
+            postingTaxCodes = codes || [];
+            return GL.api('/api/general-ledger/posting-rules?legalEntityId=' + requested);
+        }).then(function (list) {
+            if (requested !== entityId) return;
+            postingRules = list || [];
+            renderPostingRules();
         }).fail(GL.notifyError);
+    }
+
+    function renderPostingRules() {
+        const list = postingRules;
+        if (!list) return;
+        const $b = $('#glPostingRuleBody').empty();
+        if (list.length === 0) {
+            $b.append('<tr><td colspan="6" class="text-center text-muted py-3">' + GL.esc(SES.i18n.t('common.noData', 'データがありません')) + '</td></tr>');
+            return;
+        }
+        list.forEach(function (r) {
+            $b.append('<tr><td><code>' + GL.esc(r.ruleCode) + '</code></td>'
+                + '<td>' + GL.esc(r.name) + ' <span class="text-muted small">(' + GL.esc(GL.label('postingEventType', r.eventType)) + ')</span></td>'
+                + '<td>' + ruleAccountSelect('debit', r.debitAccountCode, tt('gl.autoRules.debitOf', [r.name])) + '</td>'
+                + '<td>' + ruleAccountSelect('credit', r.creditAccountCode, tt('gl.autoRules.creditOf', [r.name])) + '</td>'
+                + '<td class="small">' + GL.esc(GL.taxCodeLabel(postingTaxCodes, r.taxCode)) + '</td>'
+                + '<td><button type="button" data-gl-write class="btn btn-sm btn-outline-primary btn-save-rule" data-code="' + GL.esc(r.ruleCode) + '">' + GL.esc(SES.i18n.t('common.save', '保存')) + '</button></td></tr>');
+        });
     }
 
     function loadFreeeDateDiffs() {

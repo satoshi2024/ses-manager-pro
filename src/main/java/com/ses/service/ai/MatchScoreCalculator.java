@@ -146,20 +146,20 @@ public final class MatchScoreCalculator {
     public static String priceVerdictFact(BigDecimal expectedPrice,
                                           BigDecimal priceMin, BigDecimal priceMax) {
         return switch (priceVerdict(expectedPrice, priceMin, priceMax)) {
-            case ABOVE_MAX -> "単価レンジ外（規則判定: 希望単価" + yen(expectedPrice)
+            case ABOVE_MAX -> "単価レンジ外（計算結果: 希望単価" + yen(expectedPrice)
                     + "は案件単価上限" + yen(priceMax) + "を"
                     + yen(expectedPrice.subtract(priceMax)) + "上回る）";
-            case BELOW_MIN -> "単価レンジ外（規則判定: 希望単価" + yen(expectedPrice)
+            case BELOW_MIN -> "単価レンジ外（計算結果: 希望単価" + yen(expectedPrice)
                     + "は案件単価下限" + yen(priceMin) + "を"
                     + yen(priceMin.subtract(expectedPrice)) + "下回る）";
-            case IN_RANGE -> "単価レンジ内（規則判定: 希望単価" + yen(expectedPrice) + "は"
+            case IN_RANGE -> "単価レンジ内（計算結果: 希望単価" + yen(expectedPrice) + "は"
                     + (priceMin != null && priceMax != null
                             ? "案件単価" + yen(priceMin) + "から" + yen(priceMax) + "の範囲内"
                             : priceMax != null
                                     ? "案件単価上限" + yen(priceMax) + "以下"
                                     : "案件単価下限" + yen(priceMin) + "以上")
                     + "）";
-            case UNREGISTERED -> "単価未登録（規則判定: 希望単価または案件単価が未登録のため"
+            case UNREGISTERED -> "単価未登録（計算結果: 希望単価または案件単価が未登録のため"
                     + "範囲内か判定できない）";
         };
     }

@@ -1664,6 +1664,75 @@ public class GlBankStatementServiceImpl implements GlBankStatementService {
         return toLineView(reloadLine(line.getId()), account, true);
     }
 
+    /**
+     * 税区分を指定しない時に使う、科目の既定の税区分（#1718）。費用の科目への入金は仕入の返還、
+     * 売上の科目からの出金は売上の返還なので、既定の税区分と税率が同じ返還の税区分へ読み替える。
+     * 控除割合が100%でない仕入など、同じ計算にならない税区分は読み替えず、向きの検査で断る。
+     */
+    private String defaultTaxCodeForDirection(String tenantId, GlAccount target, boolean deposit,
+                                              LocalDate txDate) {
+        String code = target.getDefaultTaxCode();
+        if (code == null || code.isBlank()) {
+            return code;
+        }
+        GlTaxCode tax = foundationService.resolveTaxCode(tenantId, code, txDate);
+        if (tax == null) {
+            return code;
+        }
+        List<String> returnCodes;
+        if (deposit && "TAXABLE_PURCHASE".equals(tax.getTaxCategory())
+                && tax.getDeductibleRatio() != null
+                && tax.getDeductibleRatio().compareTo(BigDecimal.ONE) == 0) {
+            returnCodes = List.of("PUR_RETURN_10");
+        } else if (!deposit && "TAXABLE_SALES".equals(tax.getTaxCategory())) {
+            returnCodes = List.of("SALE_RETURN_10", "SALE_RETURN_8");
+        } else {
+            return code;
+        }
+        for (String returnCode : returnCodes) {
+            GlTaxCode candidate = foundationService.resolveTaxCode(tenantId, returnCode, txDate);
+            if (candidate != null && candidate.getTaxRate() != null && tax.getTaxRate() != null
+                    && candidate.getTaxRate().compareTo(tax.getTaxRate()) == 0) {
+                return returnCode;
+            }
+        }
+        return code;
+    }
+
+    /** 仕訳にできない向きと税区分の組み合わせか。向きを問わない税区分（非課税・対象外など）は仕訳にできる。 */
+    private static boolean taxDirectionMismatch(GlTaxCode tax, boolean deposit) {
+        return switch (tax.getTaxCategory() == null ? "" : tax.getTaxCategory()) {
+            case "TAXABLE_PURCHASE", "SALES_REFUND" -> deposit;
+            case "PURCHASE_REFUND", "TAXABLE_SALES" -> !deposit;
+            default -> false;
+        };
+    }
+
+    /**
+     * 摘要規則を足す時に、候補に出ても仕訳にできない税区分を断る（#1718）。
+     * 向きが「両方」の規則は、明細の向きが決まるまで判定できないため、対応づけの時の検査に任せる。
+     */
+    private void assertRuleTaxDirection(String tenantId, Long entityId, GlAccount target,
+                                        String requestedTaxCode, String direction) {
+        LocalDate today = LocalDate.now(clock);
+        GlSetting setting = foundationService.getCurrentSetting(entityId, today);
+        boolean exclusive = setting != null && "TAXABLE".equals(setting.getTaxPayerType())
+                && "EXCLUSIVE".equals(setting.getTaxAccountingMethod());
+        if ("BOTH".equals(direction) || !exclusive) {
+            return;
+        }
+        boolean deposit = BankStatementLine.DEPOSIT.equals(direction);
+        String code = requestedTaxCode != null ? requestedTaxCode
+                : defaultTaxCodeForDirection(tenantId, target, deposit, today);
+        if (code == null || code.isBlank()) {
+            return;
+        }
+        GlTaxCode tax = foundationService.resolveTaxCode(tenantId, code, today);
+        if (tax != null && taxDirectionMismatch(tax, deposit)) {
+            throw BusinessException.of(400, "error.gl.bank.taxDirectionMismatch", code);
+        }
+    }
+
     /** 科目選択の仕訳。税区分の種類と入出金の向きが合わない組み合わせは推測せず拒む。 */
     private GlEntry postAccountEntry(BankStatementLine line, IssuerBankAccount account,
                                      String accountCode, String requestedTaxCode) {
@@ -1680,9 +1749,10 @@ public class GlBankStatementServiceImpl implements GlBankStatementService {
                 && "EXCLUSIVE".equals(setting.getTaxAccountingMethod());
         RoundingMode mode = GlTaxCalculator.parseRoundingMode(
                 setting == null ? null : setting.getTaxRoundingMode());
-        String taxCode = requestedTaxCode != null && !requestedTaxCode.isBlank()
-                ? requestedTaxCode.trim() : target.getDefaultTaxCode();
         boolean deposit = BankStatementLine.DEPOSIT.equals(line.getDirection());
+        String taxCode = requestedTaxCode != null && !requestedTaxCode.isBlank()
+                ? requestedTaxCode.trim()
+                : defaultTaxCodeForDirection(tenantId, target, deposit, txDate);
         BigDecimal amount = line.getAmount();
 
         List<LineRequest> lines = new ArrayList<>();
@@ -1833,7 +1903,10 @@ public class GlBankStatementServiceImpl implements GlBankStatementService {
         if (!List.of("CONTAINS", "EXACT", "PREFIX").contains(matchType)) {
             throw BusinessException.of(400, "error.gl.bank.matchTypeInvalid");
         }
-        requireGlAccount(tenantId, entityId, request.getAccountCode(), LocalDate.now(clock));
+        GlAccount target = requireGlAccount(tenantId, entityId, request.getAccountCode(), LocalDate.now(clock));
+        String taxCode = request.getTaxCode() == null || request.getTaxCode().isBlank()
+                ? null : request.getTaxCode().trim();
+        assertRuleTaxDirection(tenantId, entityId, target, taxCode, direction);
         Long bankAccountId = request.getBankAccountId() == null ? 0L : request.getBankAccountId();
         if (bankAccountId != 0) {
             IssuerBankAccount account = requireAccount(bankAccountId);
@@ -1850,8 +1923,7 @@ public class GlBankStatementServiceImpl implements GlBankStatementService {
         rule.setPattern(request.getPattern().trim());
         rule.setNormalizedPattern(normalizeForRule(request.getPattern()));
         rule.setAccountCode(request.getAccountCode().trim());
-        rule.setTaxCode(request.getTaxCode() == null || request.getTaxCode().isBlank()
-                ? null : request.getTaxCode().trim());
+        rule.setTaxCode(taxCode);
         rule.setPriority(request.getPriority() == null ? 100 : request.getPriority());
         rule.setEnabled(1);
         rule.setCreatedBy(scopeService.currentUserId());

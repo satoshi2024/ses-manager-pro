@@ -61,8 +61,8 @@ $(function () {
             const selected = keepPeriod ? $('#etaxPeriod').val() : null;
             overview = data;
             $('#etaxPeriod').html(data.periods.map(function (p) {
-                return '<option value="' + p.periodId + '">' + GL.esc(p.name) + '（' + GL.esc(p.startDate) + ' 〜 ' + GL.esc(p.endDate) + '）</option>';
-            }).join(''));
+                return '<option value="' + p.periodId + '">' + GL.esc(GL.periodLabel(p)) + '</option>';
+            }).join('') || GL.noPeriodOption());
             const finalized = data.periods.find(function (p) { return p.finalizedStatementId; });
             if (selected && data.periods.some(function (p) { return String(p.periodId) === selected; })) {
                 $('#etaxPeriod').val(selected);
@@ -123,6 +123,11 @@ $(function () {
         });
     }
 
+    /* CSVの値は区切りなしの数字。画面では桁区切りを付けて読めるようにする（#1725）。 */
+    function amountText(value) {
+        return /^-?\d+$/.test(String(value == null ? '' : value)) ? GL.yen(value) : GL.esc(value);
+    }
+
     function renderCheck(c) {
         const ok = c.issues.length === 0;
         $('#etaxCheckSummary').html(ok
@@ -130,7 +135,9 @@ $(function () {
             : '<span class="badge bg-danger">' + GL.esc(t('gl.etax.issueCount', [c.issues.length])) + '</span>');
         $('#etaxMappingChanged').toggleClass('d-none', !c.mappingChanged);
         $('#etaxIssues').html(c.issues.map(function (i) {
-            return '<li class="list-group-item px-0 text-danger"><i class="bi bi-exclamation-triangle me-1"></i>' + GL.esc(i.message) + '</li>';
+            return '<li class="list-group-item px-0 text-danger"><i class="bi bi-exclamation-triangle me-1"></i>' + (i.code === 'COMPANY_NAME_MISSING'
+                ? GL.noticeHtml(i.message, 'system-config', '/system-config/issuer-profile', 'gl.link.issuerProfile', '発行法人プロフィールを開く')
+                : GL.esc(i.message)) + '</li>';
         }).join(''));
         const targets = [{ type: 'ALL', title: t('gl.etax.allInOne') }].concat(c.statements);
         $('#etaxDownloads').html(c.exportable ? targets.map(function (s) {
@@ -144,7 +151,7 @@ $(function () {
                 + GL.esc(t('gl.etax.value')) + '</th><th>' + GL.esc(t('gl.etax.rowKind')) + '</th><th>' + GL.esc(t('gl.etax.level')) + '</th><th>'
                 + GL.esc(t('gl.etax.code')) + '</th></tr></thead><tbody>'
                 + s.rows.map(function (r) {
-                    const value = r.kind === '2' ? '<td>' + GL.esc(r.value) + '</td>' : '<td class="text-end">' + GL.esc(r.value) + '</td>';
+                    const value = r.kind === '2' ? '<td>' + GL.esc(r.value) + '</td>' : '<td class="text-end">' + amountText(r.value) + '</td>';
                     return '<tr' + (r.kind === 'T' ? ' class="table-light fw-bold"' : '') + '><td style="padding-left:' + (r.level * 12 - 12) + 'px">'
                         + GL.esc(r.name) + '</td>' + value + '<td>' + GL.esc(GL.label('etaxRowKind', r.kind)) + '</td><td>' + GL.esc(r.level)
                         + '</td><td class="font-monospace">' + GL.esc(r.code) + '</td></tr>';

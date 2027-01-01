@@ -11,6 +11,9 @@ $(function () {
 
     const TAX_CATEGORIES = ['TAXABLE_SALES', 'SALES_REFUND', 'EXEMPT_EXPORT', 'NON_TAXABLE', 'TAXABLE_PURCHASE', 'PURCHASE_REFUND', 'OUT_OF_SCOPE'];
 
+    const PERIOD_ACTIONS = '#btnProvisionalCf,#btnFinalizeYe,#btnOpenAccrualModal,#btnOpenTaxSettleModal,#btnOpenIncomeTaxModal,#btnOpenDividendModal,'
+        + '#btnSaveNotes,#yeBankOverrideReason,#yeAbnormalOverrideReason,#yeBusinessArOverrideReason';
+
     function loadBase() {
         if (!entityId) return;
         $.when(
@@ -21,12 +24,16 @@ $(function () {
             accounts = acctList || [];
             const $ps = $('#glYePeriodSelect').empty();
             if (periods.length === 0) {
-                $ps.append('<option value="">' + GL.esc(t('gl.js.noPeriod')) + '</option>');
+                $ps.append(GL.noPeriodOption());
                 periodId = null;
+                // 期が無い間は、期に対する操作を押せないままにする（#1727）
+                $(PERIOD_ACTIONS).prop('disabled', true);
+                $('#glYePeriodMeta').removeClass('d-none').html(GL.noticeHtml(t('gl.closing.js.noPeriodMsg'),
+                    'general-ledger', '/general-ledger/settings', 'gl.link.settings', '会計設定を開く'));
                 return;
             }
             periods.forEach(function (p) {
-                $ps.append('<option value="' + p.id + '">' + GL.esc(p.name + ' [' + GL.label('periodStatus', p.status) + '] (' + p.startDate + '〜' + p.endDate + ')') + '</option>');
+                $ps.append('<option value="' + p.id + '">' + GL.esc(GL.periodLabel(p)) + '</option>');
             });
             if (!periodId || !periods.some(function (p) { return String(p.id) === String(periodId); })) {
                 periodId = periods[periods.length - 1].id;
@@ -63,8 +70,7 @@ $(function () {
     function loadChecklist() {
         GL.api('/api/general-ledger/year-end/checklist?legalEntityId=' + entityId + '&periodId=' + periodId).then(function (c) {
             const isFinal = c.periodStatus === 'FINALIZED';
-            $('#btnProvisionalCf,#btnFinalizeYe,#btnOpenAccrualModal,#btnOpenTaxSettleModal,#btnOpenIncomeTaxModal,#btnOpenDividendModal,#btnSaveNotes,#yeBankOverrideReason,#yeAbnormalOverrideReason,#yeBusinessArOverrideReason')
-                .prop('disabled', isFinal);
+            $(PERIOD_ACTIONS).prop('disabled', isFinal);
             const items = c.items || [];
             const bankOver = items.some(function (it) { return it.code === 'BANK_RECONCILED' && !it.ok && it.overridable; });
             const abnOver = items.some(function (it) { return it.code === 'NO_ABNORMAL_BALANCE' && !it.ok && it.overridable; });
@@ -74,7 +80,7 @@ $(function () {
             $('#yeBusinessArOverrideWrap').toggleClass('d-none', !arOver || isFinal);
             $('#glYePeriodMeta').removeClass('d-none').html(
                 '<strong>' + GL.esc(c.periodName) + '</strong> (' + GL.esc(c.startDate) + '〜' + GL.esc(c.endDate) + ') / '
-                + t('gl.ye.js.status', ['<span class="badge bg-secondary">' + GL.esc(c.periodStatus) + '</span>']) + ' / '
+                + t('gl.ye.js.status', ['<span class="badge bg-secondary">' + GL.esc(GL.label('periodStatus', c.periodStatus)) + '</span>']) + ' / '
                 + t('gl.ye.js.filingDeadline', ['<strong>' + GL.esc(c.taxFilingDeadline) + '</strong>'])
             );
             const $b = $('#yeChecklistBody').empty();
@@ -124,11 +130,17 @@ $(function () {
         }).fail(GL.notifyError);
     }
 
+    /* 版の種類。e-Tax の画面と同じ言葉で出す（#1728） */
+    function versionStatus(status) {
+        return status === 'FINALIZED' ? t('gl.etax.finalizedVersion')
+            : status === 'SNAPSHOT' ? t('gl.etax.snapshotVersion') : status;
+    }
+
     function loadVersions() {
         GL.api('/api/general-ledger/year-end/statements/versions?legalEntityId=' + entityId + '&periodId=' + periodId).then(function (list) {
             const $sel = $('#yeVersionSelect').empty().append('<option value="">' + GL.esc(t('gl.ye.latestPreview')) + '</option>');
             (list || []).forEach(function (v) {
-                $sel.append('<option value="' + v.id + '">v' + v.versionNo + ' [' + v.statementStatus + '] ' + (v.generatedAt || '').slice(0, 16).replace('T', ' ') + '</option>');
+                $sel.append('<option value="' + v.id + '">v' + v.versionNo + ' ' + GL.esc(versionStatus(v.statementStatus)) + ' ' + (v.generatedAt || '').slice(0, 16).replace('T', ' ') + '</option>');
             });
         }).fail(GL.notifyError);
     }
@@ -164,7 +176,7 @@ $(function () {
             // 4等式検証
             const eqs = (b.validation && b.validation.equations) ? b.validation.equations : [];
             let vHtml = '<div class="alert ' + (b.validation && b.validation.allValid ? 'alert-success' : 'alert-danger') + ' py-2 small mb-0">';
-            vHtml += '<strong>' + GL.esc(t('gl.ye.js.equations', [t(b.validation && b.validation.allValid ? 'gl.ye.js.equationsOk' : 'gl.ye.js.equationsNg')])) + '</strong><ul class="mb-0 ps-3 mt-1">';
+            vHtml += '<strong>' + GL.esc(t('gl.ye.js.equations', [t(b.validation && b.validation.allValid ? 'gl.ye.js.equationsOk' : 'gl.ye.js.equationsNg')])) + '</strong><ul class="list-unstyled mb-0 mt-1">';
             eqs.forEach(function (e) {
                 vHtml += '<li>' + (e.valid ? '✅ ' : '❌ ') + '<strong>' + GL.esc(t('gl.ye.js.eq.' + e.code)) + '</strong> — ' + GL.esc(equationDetail(e)) + '</li>';
             });
@@ -266,8 +278,8 @@ $(function () {
                     + '<td class="text-end">' + (Number(r.taxRate) * 100).toFixed(2).replace(/\.00$/, '') + '%</td>'
                     + '<td class="text-end">' + (Number(r.deductibleRatio) * 100).toFixed(0) + '%</td>'
                     + '<td>' + (r.bookOnlyException ? '<span class="badge bg-info text-dark">' + GL.esc(t('gl.ye.js.bookOnly')) + '</span>' : '—') + '</td>'
-                    + '<td class="text-end">¥' + GL.yen(r.baseAmount) + '</td>'
-                    + '<td class="text-end">¥' + GL.yen(r.taxAmount) + '</td>'
+                    + '<td class="text-end">' + GL.yen(r.baseAmount) + '</td>'
+                    + '<td class="text-end">' + GL.yen(r.taxAmount) + '</td>'
                     + '<td class="text-end">' + r.lineCount + '</td></tr>');
             });
         }).fail(GL.notifyError);

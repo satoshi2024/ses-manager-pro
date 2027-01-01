@@ -43,6 +43,8 @@ public class GeminiProjectParseServiceImpl implements ProjectParseService {
             不明な値は null、値を捏造しないでください。
             日付の期間は YYYY-MM-DD 形式に変換してください。
             スキル名は正式名（例: React, AWS, Java）で列挙してください。
+            remoteAllowed は勤務形態で、"フル出社"・"フルリモート"・"ハイブリッド" のいずれかの文字列か null にしてください。true や false は使わないでください。
+            一部リモート・リモート併用・週に数日だけ出社は "ハイブリッド"、常駐・リモート不可は "フル出社"、完全リモートは "フルリモート" です。リモートの割合が分からないときは null にしてください。
             単価は必ず円単位の整数で入力してください（70万円=700000）。
             warnings は利用者が読む日本語で書き、項目名や schema 等の内部用語を使わないでください。
             {"project":{"name":"案件名","minUnitPrice":null,"maxUnitPrice":null,"location":null,"remoteAllowed":null,"startDate":null,"endDate":null,"commercialFlow":null,"headCount":null,"endClientName":null,"description":null},"skills":[{"name":"Java"}],"warnings":[]}

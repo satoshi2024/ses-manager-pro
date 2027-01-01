@@ -632,7 +632,7 @@ class SecondFactorLoginProductionIntegrationTest {
         assertThat(redirect(get("/security/settings").accept(MediaType.TEXT_HTML), session)).as("第二要素の前").isEqualTo("/mfa/setup");
         enroll(session);
         String settings = page("/security/settings", session);
-        assertThat(settings).contains("自分の安全の設定").contains("id=\"security-sessions\"").contains("id=\"security-codes-reissue\"")
+        assertThat(settings).contains("セキュリティ設定").contains("id=\"security-sessions\"").contains("id=\"security-codes-reissue\"")
                 .doesNotContain("/js/common.js");
         assertThat(page("/engineer/list", session)).contains("href=\"/security/settings\"");
 

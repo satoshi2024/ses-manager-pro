@@ -61,7 +61,7 @@ $(function () {
         const badge = mode === 'EXCLUDE' ? 'bg-secondary' : mode === 'INCLUDE' ? 'bg-success' : 'bg-light text-dark';
         const where = a.eltSubmissionName || a.eltSubmissionGroupCode || '';
         return '<span class="badge ' + badge + '">' + GL.esc(SES.i18n.t('gl.eltax.declaration.' + mode)) + '</span>'
-            + (where ? ' <span class="small">' + GL.esc(where) + '</span>' : '');
+            + (where ? ' <span class="small text-nowrap">' + GL.esc(where) + '</span>' : '');
     }
 
     function fillEltFields(a) {
@@ -151,11 +151,11 @@ $(function () {
             accounts = acctList || [];
             const $ps = $('#glFaPeriodSelect').empty();
             if (periods.length === 0) {
-                $ps.append('<option value="">' + GL.esc(t('gl.js.noPeriod')) + '</option>');
+                $ps.append(GL.noPeriodOption());
                 periodId = null;
             } else {
                 periods.forEach(function (p) {
-                    $ps.append('<option value="' + GL.esc(p.id) + '">' + GL.esc(p.name + ' (' + p.startDate + '〜' + p.endDate + ')') + '</option>');
+                    $ps.append('<option value="' + GL.esc(p.id) + '">' + GL.esc(GL.periodLabel(p)) + '</option>');
                 });
                 if (!periodId || !periods.some(function (p) { return String(p.id) === String(periodId); })) {
                     periodId = periods[periods.length - 1].id;
@@ -207,13 +207,13 @@ $(function () {
                     + '<td>' + GL.esc(a.name) + (a.mAssetTag ? ' <span class="badge bg-light text-dark">' + GL.esc(a.mAssetTag) + '</span>' : '') + '</td>'
                     + '<td>' + GL.esc(labelOf(KIND_LABELS, a.assetKind)) + '</td>'
                     + '<td>' + GL.esc(a.inServiceDate) + '</td>'
-                    + '<td class="text-end">¥' + GL.yen(a.acquisitionCost) + '</td>'
-                    + '<td class="text-end">¥' + GL.yen(a.accumulatedDepreciation) + '</td>'
-                    + '<td class="text-end fw-bold">¥' + GL.yen(a.currentBookValue) + '</td>'
+                    + '<td class="text-end">' + GL.yen(a.acquisitionCost) + '</td>'
+                    + '<td class="text-end">' + GL.yen(a.accumulatedDepreciation) + '</td>'
+                    + '<td class="text-end fw-bold">' + GL.yen(a.currentBookValue) + '</td>'
                     + '<td class="small">' + GL.esc(labelOf(TREATMENT_LABELS, a.depreciationTreatment)) + ' / ' + GL.esc(labelOf(METHOD_LABELS, a.depreciationMethod)) + lifeStr + '</td>'
                     + '<td>' + eltCellHtml(a) + '</td>'
                     + '<td>' + statusBadge + '</td>'
-                    + '<td class="text-nowrap"><div class="btn-group btn-group-sm">' + acts.join('') + '</div></td>'
+                    + '<td class="text-nowrap"><div class="d-inline-flex flex-wrap gap-1">' + acts.join('') + '</div></td>'
                     + '</tr>');
             });
         }).fail(GL.notifyError);
@@ -235,9 +235,9 @@ $(function () {
                         + '<td>' + GL.esc(h.periodName || h.periodId) + '</td>'
                         + '<td>' + GL.esc(labelOf(SCOPE_LABELS, h.runScope) + (h.targetMonthKey && h.targetMonthKey !== h.runScope ? (' / ' + h.targetMonthKey) : '')) + '</td>'
                         + '<td>' + GL.esc((h.assetCode || '') + ' ' + (h.assetName || '')) + '</td>'
-                        + '<td class="text-end">¥' + GL.yen(h.openingBookValue) + '</td>'
-                        + '<td class="text-end">¥' + GL.yen(h.depreciationAmount) + '</td>'
-                        + '<td class="text-end">¥' + GL.yen(h.closingBookValue) + '</td>'
+                        + '<td class="text-end">' + GL.yen(h.openingBookValue) + '</td>'
+                        + '<td class="text-end">' + GL.yen(h.depreciationAmount) + '</td>'
+                        + '<td class="text-end">' + GL.yen(h.closingBookValue) + '</td>'
                         + '<td><span class="badge ' + (h.status === 'POSTED' ? 'bg-success' : h.status === 'DRAFT' ? 'bg-warning text-dark' : 'bg-secondary') + '">' + GL.esc(labelOf(HIST_STATUS_LABELS, h.status)) + '</span></td>'
                         + '<td>' + link + '</td></tr>');
                 });
@@ -261,9 +261,9 @@ $(function () {
                 }
                 r.rows.forEach(function (row) {
                     $b.append('<tr><td><code>' + GL.esc(row.accountCode) + '</code> ' + GL.esc(row.accountName) + '</td>'
-                        + '<td class="text-end">¥' + GL.yen(row.ledgerBookValue) + '</td>'
-                        + '<td class="text-end">¥' + GL.yen(row.glBalance) + '</td>'
-                        + '<td class="text-end ' + (row.matched ? '' : 'text-danger fw-bold') + '">¥' + GL.yen(row.difference) + '</td>'
+                        + '<td class="text-end">' + GL.yen(row.ledgerBookValue) + '</td>'
+                        + '<td class="text-end">' + GL.yen(row.glBalance) + '</td>'
+                        + '<td class="text-end ' + (row.matched ? '' : 'text-danger fw-bold') + '">' + GL.yen(row.difference) + '</td>'
                         + '<td>' + (row.matched ? '<span class="badge bg-success">' + GL.esc(t('gl.js.match')) + '</span>' : '<span class="badge bg-danger">' + GL.esc(t('gl.fa.js.mismatch')) + '</span>') + '</td></tr>');
                 });
             }).fail(GL.notifyError);
@@ -276,11 +276,11 @@ $(function () {
                 (b.groups || []).forEach(function (g) {
                     $t.append('<tr><td>' + GL.esc(t('gl.fa.js.beppyo.' + g.groupKey)) + '</td>'
                         + '<td class="text-end">' + g.assetCount + '</td>'
-                        + '<td class="text-end">¥' + GL.yen(g.acquisitionCostTotal) + '</td>'
-                        + '<td class="text-end">¥' + GL.yen(g.openingBookValueTotal) + '</td>'
-                        + '<td class="text-end">¥' + GL.yen(g.depreciationLimitTotal) + '</td>'
-                        + '<td class="text-end">¥' + GL.yen(g.depreciationAmountTotal) + '</td>'
-                        + '<td class="text-end">¥' + GL.yen(g.closingBookValueTotal) + '</td></tr>');
+                        + '<td class="text-end">' + GL.yen(g.acquisitionCostTotal) + '</td>'
+                        + '<td class="text-end">' + GL.yen(g.openingBookValueTotal) + '</td>'
+                        + '<td class="text-end">' + GL.yen(g.depreciationLimitTotal) + '</td>'
+                        + '<td class="text-end">' + GL.yen(g.depreciationAmountTotal) + '</td>'
+                        + '<td class="text-end">' + GL.yen(g.closingBookValueTotal) + '</td></tr>');
                 });
             }).fail(GL.notifyError);
     }
@@ -301,13 +301,14 @@ $(function () {
             deferrals.forEach(function (s) {
                 const warn = s.consistencyWarningNote
                     ? '<div class="alert alert-warning py-1 px-2 small mb-2">' + GL.esc(consistencyWarning(s)) + '</div>' : '';
+                const hasActive = (s.lines || []).some(function (l) { return l.status === 'DRAFT' || l.status === 'POSTED'; });
                 const badge = s.shortTermExpenseFlag === 1
                     ? '<span class="badge bg-info text-dark">' + GL.esc(t('gl.fa.js.shortTerm')) + '</span>'
-                    : '<span class="badge bg-secondary">' + GL.esc(GL.label('deferralStatus', s.status)) + '</span>';
-                const hasActive = (s.lines || []).some(function (l) { return l.status === 'DRAFT' || l.status === 'POSTED'; });
-                const btns = '<div class="btn-group btn-group-sm">'
-                    + '<button type="button" data-gl-write class="btn btn-outline-primary btn-edit-def" data-id="' + s.id + '">' + GL.esc(t('common.edit')) + '</button>'
-                    + (hasActive ? '' : '<button type="button" data-gl-write class="btn btn-outline-danger btn-del-def" data-id="' + s.id + '">' + GL.esc(t('common.delete')) + '</button>')
+                    : '<span class="badge bg-secondary">' + GL.esc(s.status === 'ACTIVE' && !hasActive
+                        ? t('gl.fa.js.deferralNotStarted') : GL.label('deferralStatus', s.status)) + '</span>';
+                const btns = '<div class="d-inline-flex flex-wrap gap-1">'
+                    + '<button type="button" data-gl-write class="btn btn-sm btn-outline-primary btn-edit-def" data-id="' + s.id + '">' + GL.esc(t('common.edit')) + '</button>'
+                    + (hasActive ? '' : '<button type="button" data-gl-write class="btn btn-sm btn-outline-danger btn-del-def" data-id="' + s.id + '">' + GL.esc(t('common.delete')) + '</button>')
                     + '</div>';
                 let html = '<div class="border rounded p-2 mb-3">'
                     + '<div class="d-flex flex-wrap justify-content-between align-items-center mb-1 gap-2">'
@@ -318,7 +319,7 @@ $(function () {
                     html += '<div class="table-responsive"><table class="table table-sm mb-0"><thead><tr><th>' + GL.esc(t('gl.fa.targetMonth')) + '</th><th class="text-end">' + GL.esc(t('gl.fa.js.transferAmount')) + '</th><th class="text-end">' + GL.esc(t('gl.fa.js.balance')) + '</th><th>' + GL.esc(t('gl.fa.status')) + '</th><th>' + GL.esc(t('gl.fa.draftEntry')) + '</th></tr></thead><tbody>';
                     s.lines.forEach(function (l) {
                         const lk = l.entryId ? GL.entryLink(l.entryId, t('gl.js.entryNo', [l.entryNumber != null ? l.entryNumber : '—']), entityId) : (l.draftId ? '<a href="/general-ledger/entries">' + GL.esc(t('gl.js.draftNo', [l.draftId])) + '</a>' : '—');
-                        html += '<tr><td>' + GL.esc(l.workMonth) + '</td><td class="text-end">¥' + GL.yen(l.amount) + '</td><td class="text-end">¥' + GL.yen(l.remainingAfter) + '</td>'
+                        html += '<tr><td>' + GL.esc(l.workMonth) + '</td><td class="text-end">' + GL.yen(l.amount) + '</td><td class="text-end">' + GL.yen(l.remainingAfter) + '</td>'
                             + '<td>' + GL.esc(GL.label('deferralLineStatus', l.status)) + '</td><td>' + lk + '</td></tr>';
                     });
                     html += '</tbody></table></div>';
@@ -328,6 +329,12 @@ $(function () {
             });
         }).fail(GL.notifyError);
     }
+
+    /* 貸借対照表との照合は固定資産の話なので、前払費用のタブでは出さない（#1728） */
+    $('#glFaTabs').on('shown.bs.tab', function (e) {
+        const target = e.target && e.target.getAttribute('data-bs-target');
+        $('#glFaReconcileWrap').toggleClass('d-none', target === '#tab-fa-deferral');
+    });
 
     function applyDefaultAccountsForKind(kind) {
         const assetAcct = kind === 'INTANGIBLE' ? findAccountByCode('1230')
@@ -596,16 +603,16 @@ $(function () {
             lastPreview.forEach(function (it) {
                 const amtCell = (!it.alreadyExists && it.treatment === 'DEFERRED_ARBITRARY')
                     ? '<input type="number" class="form-control form-control-sm text-end js-deferred-amt" data-asset-id="' + it.fixedAssetId + '" min="0" max="' + it.openingBookValue + '" value="' + it.depreciationAmount + '">'
-                    : ('¥' + GL.yen(it.depreciationAmount));
+                    : GL.yen(it.depreciationAmount);
                 const note = it.skipReason ? GL.esc(it.skipReason) : GL.esc(t(it.revisedRateApplied ? 'gl.fa.js.revisedRate' : 'gl.fa.js.willCreate'));
                 $b.append('<tr>'
                     + '<td><code>' + GL.esc(it.assetCode) + '</code></td>'
                     + '<td>' + GL.esc(it.assetName) + '</td>'
                     + '<td class="small">' + GL.esc(labelOf(TREATMENT_LABELS, it.treatment) + ' / ' + labelOf(METHOD_LABELS, it.method)) + '</td>'
-                    + '<td class="text-end">¥' + GL.yen(it.openingBookValue) + '</td>'
-                    + '<td class="text-end">¥' + GL.yen(it.depreciationLimit) + '</td>'
+                    + '<td class="text-end">' + GL.yen(it.openingBookValue) + '</td>'
+                    + '<td class="text-end">' + GL.yen(it.depreciationLimit) + '</td>'
                     + '<td class="text-end">' + amtCell + '</td>'
-                    + '<td class="text-end">¥' + GL.yen(it.closingBookValue) + '</td>'
+                    + '<td class="text-end">' + GL.yen(it.closingBookValue) + '</td>'
                     + '<td class="small">' + (it.appliedRate || '—') + '</td>'
                     + '<td class="small">' + note + '</td></tr>');
             });

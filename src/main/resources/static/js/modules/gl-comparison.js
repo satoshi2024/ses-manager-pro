@@ -91,14 +91,25 @@ $(function () {
             + GL.esc(t('gl.comparison.saveReason', '理由を保存')) + '</button></div>' + stale;
     }
 
-    function amountsCells(local, freee, diff) {
+    /* その科目の区分（BS / PL）の freee 試算表を取り込んであるか。未取込なら差額は出さない（#1728） */
+    function isImported(row) {
+        if (!view.snapshotImported) return false;
+        const types = view.snapshotTypes;
+        if (!Array.isArray(types) || !types.length || !row.category) return true;
+        const type = ['ASSET', 'LIABILITY', 'EQUITY'].indexOf(row.category) >= 0 ? 'BS' : 'PL';
+        return types.some(function (st) { return st.reportType === type; });
+    }
+
+    function amountsCells(local, freee, diff, imported) {
         function cell(l, f, d) {
-            const cls = Number(d) !== 0 ? ' text-danger fw-bold' : '';
+            const cls = imported && Number(d) !== 0 ? ' text-danger fw-bold' : '';
             return '<td class="text-end"><div>' + GL.yen(l) + '</div>'
-                + '<div class="text-muted small">' + GL.yen(f) + '</div>'
-                + '<div class="small' + cls + '">' + GL.yen(d) + '</div></td>';
+                + '<div class="text-muted small">' + (imported ? GL.yen(f) : '—') + '</div>'
+                + '<div class="small' + cls + '">' + (imported ? GL.yen(d) : '—') + '</div></td>';
         }
-        return cell(local.opening, freee.opening, diff.opening)
+        const names = '<td class="small text-nowrap"><div>' + GL.esc(t('gl.comparison.line.local', '自社')) + '</div>'
+            + '<div class="text-muted">freee</div><div>' + GL.esc(t('gl.comparison.line.diff', '差額')) + '</div></td>';
+        return names + cell(local.opening, freee.opening, diff.opening)
             + cell(local.debit, freee.debit, diff.debit)
             + cell(local.credit, freee.credit, diff.credit)
             + cell(local.closing, freee.closing, diff.closing);
@@ -213,7 +224,7 @@ $(function () {
                     + ' data-report-type="' + type + '">'
                     + GL.esc(t('gl.comparison.recordEmpty', '0件として記録')) + '</button>'
                 : '';
-            return '<br>' + GL.esc(line) + btn;
+            return '<div class="d-flex flex-wrap align-items-center gap-1 mt-2"><span>' + GL.esc(line) + '</span>' + btn + '</div>';
         });
         info.html(GL.esc(info.text()) + typeLines.join(''));
 
@@ -243,12 +254,13 @@ $(function () {
                 : GL.esc(t('gl.comparison.localJournal', '自社仕訳'));
             const freeeLink = '<a href="' + GL.esc(r.freeeJournalPath) + '">'
                 + GL.esc(t('gl.comparison.freeeJournal', 'freee仕訳')) + '</a>';
-            return '<tr' + (r.hasDiff ? ' class="table-warning"' : '') + '>'
+            const imported = isImported(r);
+            return '<tr' + (r.hasDiff && imported ? ' class="table-warning"' : '') + '>'
                 + '<td>' + GL.esc(r.glAccountCode + ' ' + r.glAccountName)
                 + '<div class="small">' + localLink + ' / ' + freeeLink + '</div></td>'
                 + '<td>' + GL.esc((r.freeeAccountNames || []).join(', ')) + '</td>'
-                + amountsCells(r.local, r.freee, r.diff)
-                + '<td>' + (r.hasDiff
+                + amountsCells(r.local, r.freee, r.diff, imported)
+                + '<td>' + (r.hasDiff && imported
                     ? reasonCell('ACCOUNT', r.glAccountId, r.reasonCode, r.memo, r.reasonEffective)
                     : '') + '</td></tr>';
         }).join(''));

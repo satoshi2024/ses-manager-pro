@@ -4,19 +4,24 @@
       layout:decorate="~{layout/base}">
 <head>
     <title th:text="#{gl.bank.title}">銀行明細・残高照合</title>
+    <link rel="stylesheet" th:href="@{/css/gl.css}">
 </head>
 <body>
 <div layout:fragment="content">
-    <div class="d-flex flex-wrap justify-content-between align-items-center mb-3 gap-2">
-        <div>
+    <div class="gl-header d-flex flex-wrap justify-content-between align-items-center mb-3 gap-2">
+        <div class="gl-header-title">
             <h4 class="mb-0" th:text="#{gl.bank.title}">銀行明細・残高照合</h4>
             <div class="text-muted small" th:text="#{gl.bank.subtitle}">Trunk（Web通帳）CSVの取込、入金・出金の対応づけ、残高の照合</div>
         </div>
         <div class="d-flex flex-wrap align-items-center gap-2">
-            <label for="glLegalEntitySelect" class="form-label mb-0 small fw-bold text-nowrap" th:text="#{gl.common.legalEntity}">法人</label>
-            <select id="glLegalEntitySelect" class="form-select form-select-sm" style="width: auto; min-width: 200px;"></select>
-            <label for="glBankAccountSelect" class="form-label mb-0 small fw-bold text-nowrap" th:text="#{gl.bank.account}">口座</label>
-            <select id="glBankAccountSelect" class="form-select form-select-sm" style="width: auto; min-width: 240px;"></select>
+            <div class="gl-control d-flex align-items-center gap-2">
+                <label for="glLegalEntitySelect" class="form-label mb-0 small fw-bold text-nowrap" th:text="#{gl.common.legalEntity}">法人</label>
+                <select id="glLegalEntitySelect" class="form-select form-select-sm" style="width: auto; min-width: 200px;"></select>
+            </div>
+            <div class="gl-control d-flex align-items-center gap-2">
+                <label for="glBankAccountSelect" class="form-label mb-0 small fw-bold text-nowrap" th:text="#{gl.bank.account}">口座</label>
+                <select id="glBankAccountSelect" class="form-select form-select-sm" style="width: auto; min-width: 240px;"></select>
+            </div>
         </div>
     </div>
 
@@ -40,7 +45,7 @@
                     <label for="glBankFreeeWalletableId" class="form-label small mb-1" th:text="#{gl.bank.freeeWalletableId}">freee口座ID</label>
                     <input id="glBankFreeeWalletableId" class="form-control form-control-sm" style="width: 140px;" inputmode="numeric">
                 </div>
-                <button type="button" class="btn btn-sm btn-outline-primary" data-gl-write id="btnSaveBankSetting" th:text="#{gl.bank.saveSetting}">口座設定を保存</button>
+                <button type="button" class="btn btn-sm btn-outline-primary" data-gl-write disabled id="btnSaveBankSetting" th:text="#{gl.bank.saveSetting}">口座設定を保存</button>
             </div>
         </div>
     </div>
@@ -52,15 +57,15 @@
             <div class="text-muted small mb-2" th:text="#{gl.bank.csvSizeHint}">CSVは10MBまで取り込めます。大きい場合は期間を分けて取り込んでください。</div>
             <div class="d-flex flex-wrap align-items-end gap-2 mb-2">
                 <div>
-                    <label for="glBankCsvFile" class="form-label small mb-1" th:text="#{gl.bank.selectFile}">Web通帳CSV file</label>
+                    <label for="glBankCsvFile" class="form-label small mb-1" th:text="#{gl.bank.selectFile}">Web通帳CSVファイル</label>
                     <input data-gl-write id="glBankCsvFile" type="file" accept=".csv" class="form-control form-control-sm" style="width: auto;">
                 </div>
-                <button type="button" class="btn btn-sm btn-primary" data-gl-write id="btnBankPreview" th:text="#{gl.bank.preview}">読み取って確認する</button>
+                <button type="button" class="btn btn-sm btn-primary" data-gl-write disabled id="btnBankPreview" th:text="#{gl.bank.preview}">読み取って確認する</button>
                 <button type="button" class="btn btn-sm btn-success" data-gl-write id="btnBankImport" disabled th:text="#{gl.bank.importConfirm}">この内容で取り込む</button>
             </div>
             <div id="glBankPreviewSummary" class="small"></div>
             <div class="table-responsive">
-                <table class="table table-sm table-hover mb-0">
+                <table class="table table-sm table-hover mb-0 gl-stack">
                     <thead><tr>
                         <th th:text="#{gl.bank.date}">日付</th>
                         <th th:text="#{gl.bank.direction}">入出金</th>
@@ -89,7 +94,7 @@
             </span>
         </div>
         <div class="card-body table-responsive p-0">
-            <table class="table table-sm table-hover mb-0">
+            <table class="table table-sm table-hover mb-0 gl-stack">
                 <thead><tr>
                     <th th:text="#{gl.bank.date}">日付</th>
                     <th th:text="#{gl.bank.direction}">入出金</th>
@@ -111,7 +116,7 @@
             <span class="d-flex align-items-center gap-2">
                 <label for="glBankAsOf" class="form-label mb-0 small" th:text="#{gl.bank.asOf}">基準日</label>
                 <input id="glBankAsOf" type="date" class="form-control form-control-sm" style="width: auto;">
-                <button type="button" class="btn btn-sm btn-outline-primary" id="btnBankReconcile" th:text="#{common.search}">検索</button>
+                <button type="button" class="btn btn-sm btn-outline-primary" disabled id="btnBankReconcile" th:text="#{common.search}">検索</button>
             </span>
         </div>
         <div class="card-body">
@@ -158,19 +163,19 @@
                     <label for="glBankRuleTax" class="form-label small mb-1" th:text="#{gl.bank.taxCode}">税区分コード（任意）</label>
                     <input id="glBankRuleTax" class="form-control form-control-sm" style="width: 160px;">
                 </div>
-                <button type="button" class="btn btn-sm btn-outline-primary" data-gl-write id="btnAddBankRule" th:text="#{gl.bank.addRule}">規則を足す</button>
+                <button type="button" class="btn btn-sm btn-outline-primary" data-gl-write disabled id="btnAddBankRule" th:text="#{gl.bank.addRule}">規則を足す</button>
             </div>
             <div id="glBankRulesList" class="small"></div>
         </div>
     </div>
 
     <div class="card">
-        <div class="card-header fw-bold" th:text="#{gl.bank.importsTitle}">取込履歴（元のfile）</div>
+        <div class="card-header fw-bold" th:text="#{gl.bank.importsTitle}">取込履歴（元のファイル）</div>
         <div class="card-body table-responsive p-0">
-            <table class="table table-sm table-hover mb-0">
+            <table class="table table-sm table-hover mb-0 gl-stack">
                 <thead><tr>
                     <th th:text="#{gl.bank.period}">対象日</th>
-                    <th th:text="#{gl.bank.fileName}">file名</th>
+                    <th th:text="#{gl.bank.fileName}">ファイル名</th>
                     <th class="text-end" th:text="#{gl.bank.openingBalance}">始まりの残高</th>
                     <th class="text-end" th:text="#{gl.bank.closingBalance}">終わりの残高</th>
                     <th class="text-end" th:text="#{gl.bank.lineCount}">明細件数</th>
