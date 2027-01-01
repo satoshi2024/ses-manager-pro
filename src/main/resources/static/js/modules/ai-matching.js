@@ -376,12 +376,12 @@ function renderMatchResultsHTML(loadingId, results) {
                         <button class="btn btn-sm btn-outline-secondary" type="button"
                             data-item-id="${match.itemId || ''}" data-decision="HOLD"
                             onclick="submitAiFeedback(this)">${SES.escapeHtml(SES.i18n.t('ai.btn.feedback.hold'))}</button>
-                        <button class="btn btn-sm btn-primary bg-gradient-blue border-0 rounded-pill px-3 shadow-sm"
+                        ${(SES.action?.can('proposal.create') ?? true) ? `<button class="btn btn-sm btn-primary bg-gradient-blue border-0 rounded-pill px-3 shadow-sm"
                             data-project-id="${match.projectId}" data-score="${match.score}"
                             data-item-id="${match.itemId || ''}" data-trace-id="${match.traceId || ''}"
                             onclick="proposeToProjectFromBtn(this)">
                             <i class="bi bi-send-fill me-1"></i>${SES.i18n.t('ai.btn.propose')}
-                        </button>
+                        </button>` : ''}
                     </div>
                 </div>
             </div>

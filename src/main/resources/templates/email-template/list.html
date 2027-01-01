@@ -13,7 +13,7 @@
             <p class="text-muted small mb-0" th:text="#{emailTemplate.subtitle}">提案・面接依頼・フォローアップなどの定型文管理</p>
         </div>
         <div>
-            <button class="btn btn-primary bg-gradient-blue border-0 shadow-sm rounded-pill px-3" onclick="showTemplateModal()">
+            <button class="btn btn-primary bg-gradient-blue border-0 shadow-sm rounded-pill px-3" onclick="showTemplateModal()" th:unless="${deniedActions != null and deniedActions.contains('email.create')}">
                 <i class="bi bi-plus-lg me-1"></i><th:block th:text="#{emailTemplate.btn.new}">新規テンプレート</th:block>
             </button>
         </div>

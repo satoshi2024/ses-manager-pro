@@ -343,6 +343,11 @@
         $('#mergeTargetId').html(organizationOptionHtml('', false));
     }
 
+    /** 親組織の無い（最上位の）組織を登録できるか。サーバーの判定（error.organization.rootNotAllowed）と同じ。 */
+    function canCreateRootOrganization() {
+        return $('#organizationPageConfig').attr('data-root-creatable') !== 'false';
+    }
+
     function openOrganizationModal() {
         organizationStatus = '有効';
         $('#organizationId').val(''); $('#organizationVersion').val('0');
@@ -350,6 +355,7 @@
         $('#organizationParent').html(organizationOptionHtml('', true));
         $('#organizationValidFrom').val(localDateString()); $('#organizationValidTo').val('');
         $('#organizationLegalEntity').val(defaultLegalEntity(''));
+        $('#organizationParentHelp').toggleClass('d-none', canCreateRootOrganization());
         $('#organizationModalTitle').text(message('organization.new', '組織登録'));
         bootstrap.Modal.getOrCreateInstance(document.getElementById('organizationModal')).show();
     }
@@ -416,11 +422,19 @@
             withoutSelfAndDescendants(currentOrganizations || organizations, item.id)));
         $('#organizationValidFrom').val(item.validFrom); $('#organizationValidTo').val(item.validTo || '');
         $('#organizationLegalEntity').val(item.legalEntityId == null ? '' : item.legalEntityId);
+        // 案内は登録の時だけ（既にある最上位の組織は、範囲内なら編集できる）。
+        $('#organizationParentHelp').addClass('d-none');
         $('#organizationModalTitle').text(message('organization.edit', '組織編集'));
     }
 
     function saveOrganization() {
         var id = $('#organizationId').val();
+        // 送ると必ず断られる登録は、送る前に止める（#1777）。
+        if (!id && !$('#organizationParent').val() && !canCreateRootOrganization()) {
+            showError(message('organization.parent.rootNotCreatable',
+                '最上位の組織は作成できません。親組織を選んでください。最上位の組織が必要な時は、管理者に依頼してください。'));
+            return;
+        }
         var legalEntityId = legalEntityOrError('#organizationLegalEntity');
         if (legalEntityId === undefined) { return; }
         var payload = {

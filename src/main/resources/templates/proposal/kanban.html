@@ -13,7 +13,7 @@
             <p class="text-muted small mb-0" th:text="#{kanban.pipeline.desc}">ドラッグ＆ドロップで提案ステータスを更新できます</p>
         </div>
         <div>
-            <button class="btn btn-primary bg-gradient-blue border-0 shadow-sm rounded-pill px-3" onclick="openNewProposalModal()">
+            <button class="btn btn-primary bg-gradient-blue border-0 shadow-sm rounded-pill px-3" onclick="openNewProposalModal()" th:unless="${deniedActions != null and deniedActions.contains('proposal.create')}">
                 <i class="bi bi-plus-lg me-1"></i><th:block th:text="#{kanban.proposal.new}">新規提案</th:block>
             </button>
         </div>

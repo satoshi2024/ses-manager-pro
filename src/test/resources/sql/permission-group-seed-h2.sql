@@ -177,3 +177,22 @@ INSERT INTO t_permission_group_action (tenant_id, group_id, action_key, deny_fla
   ('default', 9, 'general-ledger.update', 1, 0),
   ('default', 9, 'general-ledger.delete', 1, 0),
   ('default', 9, 'privacy.*', 1, 0);
+
+-- V317: 営業（2）は要員の削除とメールテンプレートの変更、HR（3）は顧客・案件・提案・契約の変更を拒否する（#1770・#1776）。
+INSERT INTO t_permission_group_action (tenant_id, group_id, action_key, deny_flag, deleted_flag) VALUES
+  ('default', 2, 'engineer.delete', 1, 0),
+  ('default', 2, 'email.create', 1, 0),
+  ('default', 2, 'email.update', 1, 0),
+  ('default', 2, 'email.delete', 1, 0),
+  ('default', 3, 'customer.create', 1, 0),
+  ('default', 3, 'customer.update', 1, 0),
+  ('default', 3, 'customer.delete', 1, 0),
+  ('default', 3, 'project.create', 1, 0),
+  ('default', 3, 'project.update', 1, 0),
+  ('default', 3, 'project.delete', 1, 0),
+  ('default', 3, 'proposal.create', 1, 0),
+  ('default', 3, 'proposal.update', 1, 0),
+  ('default', 3, 'proposal.delete', 1, 0),
+  ('default', 3, 'contract.create', 1, 0),
+  ('default', 3, 'contract.update', 1, 0),
+  ('default', 3, 'contract.delete', 1, 0);

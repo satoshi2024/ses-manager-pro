@@ -1,3 +1,8 @@
+// 権限の無い操作のボタンは出さない（#1776）。サーバー側の403は別に効く。
+function canWriteProject(operation) {
+    return SES.action?.can('project.' + operation) ?? true;
+}
+
 let allSkillTags = [];
 
 let customersPromise = null;
@@ -6,7 +11,7 @@ $(document).ready(function() {
     loadProjects(SES.listState.page());
     Promise.all([loadCustomersForSelect(), loadAllSkillTags()]).catch(e => console.error(e));
     // #320: ヘッダー「案件を登録」から来たら登録モーダルを開く
-    if (SES.util.consumeNewActionParam()) {
+    if (SES.util.consumeNewActionParam() && canWriteProject('create')) {
         openNewProject();
         bootstrap.Modal.getOrCreateInstance(document.getElementById('projectModal')).show();
     }
@@ -194,8 +199,8 @@ function renderProjects(records) {
 <div class="d-flex flex-wrap justify-content-end align-items-center gap-1"><div class="btn-group btn-group-sm" role="group">
                         <a href="/project/detail?id=${proj.id}" class="btn btn-outline-secondary" title="詳細"><i class="bi bi-eye"></i></a>
                         <button type="button" class="btn btn-outline-success text-success border-success" title="${SES.i18n.t('js.project.search_candidate')}" onclick="findMatchingEngineers(${proj.id})"><i class="bi bi-robot"></i></button>
-                        ${proj.operable ? `<button type="button" class="btn btn-outline-info text-info border-info" title="${SES.i18n.t('common.edit')}" onclick="editProject(${proj.id})"><i class="bi bi-pencil"></i></button>
-                        <button type="button" class="btn btn-outline-danger text-danger border-danger" title="${SES.i18n.t('common.delete')}" onclick="deleteProject(${proj.id})"><i class="bi bi-trash"></i></button>` : ''}
+                        ${proj.operable && canWriteProject('update') ? `<button type="button" class="btn btn-outline-info text-info border-info" title="${SES.i18n.t('common.edit')}" onclick="editProject(${proj.id})"><i class="bi bi-pencil"></i></button>` : ''}
+                        ${proj.operable && canWriteProject('delete') ? `<button type="button" class="btn btn-outline-danger text-danger border-danger" title="${SES.i18n.t('common.delete')}" onclick="deleteProject(${proj.id})"><i class="bi bi-trash"></i></button>` : ''}
                     </div>
                 </div>
 </td>
@@ -561,7 +566,7 @@ function findMatchingEngineers(projectId) {
                                 <p class="small text-light mb-2"><span class="badge bg-primary bg-opacity-25 text-primary border border-primary border-opacity-50 me-1">${SES.i18n.t('js.project.match.ai_eval')}</span>${SES.escapeHtml(match.reason)}</p>
                                 <p class="small text-muted mb-2"><i class="bi bi-star-fill text-warning me-1"></i>${SES.escapeHtml(match.sellingPoints || SES.i18n.t('js.project.match.no_remarks'))}</p>
                                 <div class="text-end">
-                                    ${match.isExternalBp ? 
+                                    ${!(SES.action?.can('proposal.create') ?? true) ? '' : match.isExternalBp ? 
                                         `<button class="btn btn-sm btn-outline-info rounded-pill px-3 shadow-sm" onclick="promoteAndProposeBp(this, ${match.bpAvailabilityId}, ${projectId}, ${match.score}, ${proposalPriceYen})">
                                             <i class="bi bi-person-plus-fill me-1"></i>${SES.escapeHtml(SES.i18n.t('project.convertToEngineerPropose'))}
                                         </button>` :

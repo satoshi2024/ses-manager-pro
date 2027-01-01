@@ -1,3 +1,8 @@
+// 権限の無い操作のボタンは出さない（#1770）。サーバー側の403は別に効く。
+function canWriteEmailTemplate(operation) {
+    return SES.action?.can('email.' + operation) ?? true;
+}
+
 let templateModal = null;
 let currentTemplates = [];
 let editingTemplateVersion = null; // 編集画面を開いた時の版（#1696）
@@ -58,12 +63,12 @@ function renderTemplates(list) {
                 <td class="py-3 text-nowrap"><span class="status-badge ${typeBadge}">${SES.i18n.e('emailTemplateType', t.templateType)}</span></td>
                 <td class="py-3 text-muted text-truncate" style="max-width:300px;">${SES.escapeHtml(t.subjectTemplate)}</td>
                 <td class="px-4 py-3 text-end"><div class="d-flex flex-wrap justify-content-end align-items-center gap-1">
-                    <button class="btn btn-sm btn-outline-secondary" title="${SES.i18n.t('common.edit', '編集')}" aria-label="${SES.i18n.t('common.edit', '編集')}" onclick="editTemplate(${t.id})">
+                    ${canWriteEmailTemplate('update') ? `<button class="btn btn-sm btn-outline-secondary" title="${SES.i18n.t('common.edit', '編集')}" aria-label="${SES.i18n.t('common.edit', '編集')}" onclick="editTemplate(${t.id})">
                         <i class="bi bi-pencil" aria-hidden="true"></i>
-                    </button>
-                    <button class="btn btn-sm btn-outline-danger" title="${SES.i18n.t('common.delete', '削除')}" aria-label="${SES.i18n.t('common.delete', '削除')}" onclick="deleteTemplate(${t.id})">
+                    </button>` : ''}
+                    ${canWriteEmailTemplate('delete') ? `<button class="btn btn-sm btn-outline-danger" title="${SES.i18n.t('common.delete', '削除')}" aria-label="${SES.i18n.t('common.delete', '削除')}" onclick="deleteTemplate(${t.id})">
                         <i class="bi bi-trash" aria-hidden="true"></i>
-                    </button>
+                    </button>` : ''}
                 </div></td>
             </tr>
         `;

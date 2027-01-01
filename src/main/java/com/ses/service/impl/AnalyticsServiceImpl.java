@@ -60,7 +60,9 @@ public class AnalyticsServiceImpl implements AnalyticsService {
         // 母集団はダッシュボードと揃える: tenantで絞り、データ/組織スコープが効くロールでは
         // スコープ内の要員だけを数える（絞らないと当月値が画面間で一致しない）。
         List<EngineerCreatedAtDto> allEngineers = engineerMapper.selectCreatedAtOnly(tenantId);
-        java.util.Set<Long> allowedEngineerIds = effectiveEngineerIds(LocalDate.now());
+        // 営業は本人の担当要員だけで数える（#1770）。待機要員・空き予定の一覧は提案の仕事に要るため絞らない。
+        java.util.Set<Long> allowedEngineerIds = com.ses.service.security.EffectiveScopeIds.figureEngineerIds(
+                dataScopeService, organizationScopeService, LocalDate.now());
         if (allowedEngineerIds != null) {
             allEngineers = allEngineers.stream()
                     .filter(e -> allowedEngineerIds.contains(e.getId()))

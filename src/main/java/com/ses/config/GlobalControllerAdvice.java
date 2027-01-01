@@ -295,6 +295,48 @@ public class GlobalControllerAdvice {
         }
     }
 
+    /** 書き込みのボタンを持つ画面と、その画面で判定する action（#1770・#1776）。 */
+    private static final java.util.Map<String, List<String>> PAGE_WRITE_ACTIONS = java.util.Map.of(
+            "/engineer", List.of("engineer.delete", "proposal.create"),
+            "/customer", List.of("customer.create", "customer.update", "customer.delete"),
+            "/project", List.of("project.create", "project.update", "project.delete", "proposal.create"),
+            "/proposal", List.of("proposal.create", "proposal.update", "proposal.delete"),
+            "/contract", List.of("contract.create", "contract.update", "contract.delete"),
+            "/ai/matching", List.of("proposal.create"),
+            "/interview", List.of("proposal.update"),
+            "/email/template", List.of("email.create", "email.update", "email.delete"));
+
+    /**
+     * 今の画面で使えない書き込みの action。押すと必ず 403 になるボタンを出さないために使う
+     * （body の data-denied-actions と各テンプレート）。上の画面以外は空。判定できない時は
+     * その画面の action を全て使えない扱いにする（fail-closed。サーバー側の 403 は別に効く）。
+     */
+    @ModelAttribute("deniedActions")
+    public List<String> deniedActions(Authentication authentication, HttpServletRequest request) {
+        String uri = com.ses.common.util.RequestPaths.pathWithinApplication(request);
+        List<String> actions = PAGE_WRITE_ACTIONS.entrySet().stream()
+                .filter(entry -> isPathPrefix(uri, entry.getKey()))
+                .map(java.util.Map.Entry::getValue).findFirst().orElse(List.of());
+        if (actions.isEmpty()) {
+            return actions;
+        }
+        com.ses.service.security.AuthorizationService authorizationService =
+                authorizationServiceProvider == null ? null : authorizationServiceProvider.getIfAvailable();
+        if (authentication == null || isBootstrapSession(request) || authorizationService == null) {
+            return actions;
+        }
+        try {
+            return actions.stream()
+                    .filter(action -> !(authorizationService.isAllowed(authentication, action)
+                            && allowsInBreakGlassIfBound(request, authentication, action)))
+                    .toList();
+        } catch (RuntimeException e) {
+            log.warn("書き込み権限の判定に失敗したためボタンを出しません: exceptionClass={}",
+                    e.getClass().getSimpleName());
+            return actions;
+        }
+    }
+
     /**
      * ログイン中ユーザーのロールがアクセス可能なメニューキー一覧
      * サイドバーのメニュー表示可否の判定に使用する。

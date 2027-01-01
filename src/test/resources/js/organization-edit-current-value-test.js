@@ -80,7 +80,9 @@ function chain(sel) {
             };
         },
         prop() { return this; },
-        attr() { return undefined; },
+        attr(name) { return s.attrs ? s.attrs[name] : undefined; },
+        toggleClass(name, on) { (s.classes = s.classes || {})[name] = !!on; return this; },
+        addClass(name) { return this.toggleClass(name, true); },
         on() { return this; },
         is() { return false; }
     };
@@ -177,5 +179,21 @@ shownModals.length = 0;
 sandbox.window.editOrganization(10);
 assert.deepStrictEqual(shownModals, [], '取得失敗時はモーダルを開かない');
 assert.ok(toastErrors.length > 0, '取得失敗がエラー表示される');
+
+// #1777: 最上位の組織を作れない人には、登録フォームを開いた時に案内を出し、親の無い登録は送らない。
+savedPayload = null;
+el('#organizationPageConfig').attrs = { 'data-root-creatable': 'false' };
+sandbox.window.openOrganizationModal();
+assert.strictEqual(el('#organizationParentHelp').classes['d-none'], false, '登録フォームに案内が出る');
+el('#organizationParent').html = '';
+el('#organizationParent').options = [];
+el('#organizationParent').value = '';
+toastErrors.length = 0;
+sandbox.window.saveOrganization();
+assert.strictEqual(savedPayload, null, '必ず断られる登録は送らない');
+assert.deepStrictEqual(toastErrors, ['organization.parent.rootNotCreatable']);
+el('#organizationPageConfig').attrs = { 'data-root-creatable': 'true' };
+sandbox.window.openOrganizationModal();
+assert.strictEqual(el('#organizationParentHelp').classes['d-none'], true, '管理者には出さない');
 
 console.log('ok - 組織編集は現在値で開き、基準日の status/parentId へ巻き戻らない');

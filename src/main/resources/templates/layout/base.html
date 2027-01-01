@@ -43,7 +43,7 @@
     <!-- Additional CSS from specific pages -->
     <th:block layout:fragment="page-css"></th:block>
 </head>
-<body th:attr="data-allowed-menus=${allowedMenus == null ? '' : #strings.listJoin(allowedMenus, ',')},data-gl-can-write=${glCanWrite == null ? 'true' : glCanWrite}">
+<body th:attr="data-allowed-menus=${allowedMenus == null ? '' : #strings.listJoin(allowedMenus, ',')},data-gl-can-write=${glCanWrite == null ? 'true' : glCanWrite},data-denied-actions=${deniedActions == null ? '' : #strings.listJoin(deniedActions, ',')}">
     
     <!-- Toast Notification Container（#903: ヘッダーの操作を隠さないよう、top は common.css で
          ヘッダー高さ＋8px に置く。z-index 1060 はモーダル 1055 より上なので、モーダル表示中でも見える） -->
@@ -183,6 +183,7 @@
     <!-- Custom JS -->
     <script th:src="@{/js/i18n.js(lang=${#locale.toLanguageTag()},v=${#dates.createNow().getTime()})}"></script>
     <script th:src="@{/js/common.js}"></script>
+    <script th:src="@{/js/action-permission.js}"></script>
     <script th:src="@{/js/date-picker.js}"></script>
     <script th:src="@{/js/modules/security-common.js}"></script>
     <script sec:authorize="hasRole('要員')" th:src="@{/js/pwa-queue.js}"></script>
