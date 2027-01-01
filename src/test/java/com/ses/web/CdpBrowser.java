@@ -400,6 +400,7 @@ public final class CdpBrowser implements AutoCloseable {
             }
             Thread.sleep(300);
         }
+        reportTimeout(jsExpression, timeout);
         return false;
     }
 
@@ -418,7 +419,85 @@ public final class CdpBrowser implements AutoCloseable {
             if (value.asBoolean()) return true;
             Thread.sleep(300);
         }
+        reportTimeout(jsExpression, timeout);
         return false;
+    }
+
+    /** 長い待機が時間切れになった時、browser が何を待っていたかを標準エラーへ出す（CIのlogだけで原因を切り分けるため）。 */
+    private void reportTimeout(String jsExpression, Duration timeout) {
+        if (timeout.compareTo(Duration.ofSeconds(10)) < 0) return;
+        try {
+            System.err.println("[CDP timeout] 条件: " + jsExpression + System.lineSeparator() + describePageState());
+        } catch (Exception diagnosticFailure) {
+            System.err.println("[CDP timeout] 状態を取得できません: " + diagnosticFailure);
+        }
+    }
+
+    /** 今のURL・Service Workerの状態・応答の無い要求・失敗した要求・console errorを文字列にする。queryとfragmentは出さない。 */
+    String describePageState() throws Exception {
+        StringBuilder out = new StringBuilder();
+        out.append("page: ").append(evaluate("JSON.stringify({path: location.pathname, readyState: document.readyState,"
+                + " timeOrigin: Math.round(performance.timeOrigin), now: Date.now(),"
+                + " controller: !!navigator.serviceWorker && !!navigator.serviceWorker.controller && navigator.serviceWorker.controller.state,"
+                + " loading: performance.getEntriesByType('navigation').map(function(n){return [n.type, Math.round(n.responseEnd), Math.round(n.loadEventEnd)];})})")
+                .asText("評価できません")).append('\n');
+        int before = protocolEvents.size();
+        send("ServiceWorker.enable", Map.of());
+        Thread.sleep(500);
+        for (JsonNode event : protocolEvents.subList(before, protocolEvents.size())) {
+            if (!event.path("method").asText("").startsWith("ServiceWorker.")) continue;
+            for (JsonNode version : event.path("params").path("versions")) {
+                out.append("serviceWorker: status=").append(version.path("status").asText())
+                        .append(" running=").append(version.path("runningStatus").asText())
+                        .append(" clients=").append(version.path("controlledClients").size()).append('\n');
+            }
+            if (event.path("params").has("errorMessage")) {
+                out.append("serviceWorker error: ").append(event.path("params").path("errorMessage").path("errorMessage").asText()).append('\n');
+            }
+        }
+        send("ServiceWorker.disable", Map.of());
+
+        Map<String, String> open = new java.util.LinkedHashMap<>();
+        java.util.ArrayDeque<String> recent = new java.util.ArrayDeque<>();
+        for (JsonNode event : protocolEvents) {
+            String method = event.path("method").asText("");
+            JsonNode params = event.path("params");
+            String requestId = params.path("requestId").asText("");
+            switch (method) {
+                case "Network.requestWillBeSent" -> {
+                    String line = params.path("timestamp").asText() + " " + params.path("type").asText() + " "
+                            + params.path("request").path("method").asText() + " " + pathOf(params.path("request").path("url").asText(""));
+                    open.put(requestId, line);
+                    recent.add("送信 " + line);
+                }
+                case "Network.responseReceived" -> recent.add("応答 " + params.path("timestamp").asText() + " "
+                        + params.path("response").path("status").asText() + " sw=" + params.path("response").path("fromServiceWorker").asText()
+                        + " " + pathOf(params.path("response").path("url").asText("")));
+                case "Network.loadingFinished" -> open.remove(requestId);
+                case "Network.loadingFailed" -> {
+                    String line = open.remove(requestId);
+                    recent.add("失敗 " + params.path("timestamp").asText() + " " + params.path("errorText").asText()
+                            + " canceled=" + params.path("canceled").asText() + " " + line);
+                }
+                case "Page.frameNavigated" -> recent.add("遷移 " + pathOf(params.path("frame").path("url").asText("")));
+                case "Page.javascriptDialogOpening" -> recent.add("dialog " + params.path("type").asText());
+                case "Page.frameRequestedNavigation" -> recent.add("遷移の要求 " + params.path("reason").asText() + " "
+                        + pathOf(params.path("url").asText("")));
+                default -> { /* 切り分けに使わない */ }
+            }
+        }
+        while (recent.size() > 40) recent.removeFirst();
+        open.values().forEach(line -> out.append("応答待ち: ").append(line).append('\n'));
+        recent.forEach(line -> out.append("  ").append(line).append('\n'));
+        consoleEvents.stream().skip(Math.max(0, consoleEvents.size() - 5)).forEach(event -> {
+            String text = event.toString();
+            out.append("console: ").append(text, 0, Math.min(300, text.length())).append('\n');
+        });
+        return out.toString();
+    }
+
+    private static String pathOf(String url) {
+        return url.replaceFirst("[?#].*$", "");
     }
 
     private static final class TransientEvaluationException extends IllegalStateException {
