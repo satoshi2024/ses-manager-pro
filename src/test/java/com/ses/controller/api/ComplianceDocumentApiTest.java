@@ -656,7 +656,7 @@ class ComplianceDocumentApiTest {
         v.setMappingCode("G2-MAPPING");
         v.setMappingVersion("MAPPING-2026-07");
         v.setEffectiveFrom(java.time.LocalDate.of(2026, 1, 1));
-        v.setEffectiveTo(java.time.LocalDate.of(2026, 12, 31));
+        v.setEffectiveTo(java.time.LocalDate.of(2099, 12, 31));
         String mappingHash = canonicalizer.computeMappingHash(v, java.util.List.of());
         String policyHash = com.ses.test.ComplianceAdoptionFixture.policyHash(canonicalizer);
 
@@ -666,7 +666,7 @@ class ComplianceDocumentApiTest {
         if (mappingCount == null || mappingCount == 0) {
             jdbcTemplate.update("INSERT INTO m_compliance_mapping_version "
                     + "(tenant_id, mapping_code, mapping_version, mapping_hash, review_policy_hash, effective_from, effective_to, status, active_slot, created_by, version) "
-                    + "VALUES ('default', 'G2-MAPPING', 'MAPPING-2026-07', ?, ?, '2026-01-01', '2026-12-31', 'ACTIVE', 1, 1, 1)",
+                    + "VALUES ('default', 'G2-MAPPING', 'MAPPING-2026-07', ?, ?, '2026-01-01', '2099-12-31', 'ACTIVE', 1, 1, 1)",
                     mappingHash, policyHash);
             mappingId = jdbcTemplate.queryForObject("SELECT id FROM m_compliance_mapping_version WHERE mapping_code='G2-MAPPING' AND active_slot=1", Long.class);
             com.ses.test.ComplianceAdoptionFixture.adopt(jdbcTemplate, mappingId);
@@ -1022,8 +1022,8 @@ class ComplianceDocumentApiTest {
 
     @Test
     void 派遣中に60歳になると変更通知の指摘が1件出て作り直して交付すると消える() throws Exception {
-        assertClientNoticeChange("UPDATE t_engineer SET birth_date='"
-                + java.time.LocalDate.now().minusYears(60) + "' WHERE id=(SELECT engineer_id FROM t_contract WHERE id=?)");
+        // 契約は2026年中なので、契約の途中で60歳になる生年月日を固定で使う（今日から数えると契約後の日付になる）。
+        assertClientNoticeChange("UPDATE t_engineer SET birth_date='1966-06-01' WHERE id=(SELECT engineer_id FROM t_contract WHERE id=?)");
     }
 
     @Test
