@@ -43,7 +43,7 @@
                     <div class="col-md-2 d-flex flex-wrap gap-1">
                         <button type="submit" class="btn btn-sm btn-primary" th:text="#{common.search}">検索</button>
                         <button type="button" class="btn btn-sm btn-outline-secondary" id="bkReset" th:text="#{common.reset}">クリア</button>
-                        <button type="button" class="btn btn-sm btn-outline-secondary" id="bkDetailToggle" data-bs-toggle="collapse" data-bs-target="#bkDetailFilters" aria-expanded="false" aria-controls="bkDetailFilters">
+                        <button type="button" class="btn btn-sm btn-outline-secondary" id="bkDetailToggle" data-detail-books="journal ledger tb" data-bs-toggle="collapse" data-bs-target="#bkDetailFilters" aria-expanded="false" aria-controls="bkDetailFilters">
                             <span th:text="#{gl.book.detailFilters}">詳細条件</span>
                             <span class="badge text-bg-primary d-none" id="bkDetailBadge"></span>
                         </button>

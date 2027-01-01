@@ -247,8 +247,13 @@ async function contract() {
     'contract.contractType.contract': 'Contract Work',
     'contract.contractType.dispatch': 'Dispatch',
     'js.contract.type.quasi': 'Quasi-Mandate',
-    'common.msg.saveFail': 'Save failed', 'common.msg.networkError': 'Network error'
+    'common.msg.saveFail': 'Save failed', 'common.msg.networkError': 'Network error',
+    'contract.priceRevision.deleteConfirm': 'Delete the revision from {0}?',
+    'common.deleteConfirmTitle': 'Delete confirmation', 'common.delete': 'Delete'
   };
+  // #1745: 削除は SES.util.confirm（SweetAlert2）を通る。取消時は callback を呼ばない
+  const confirmCalls = [];
+  let confirmAccepted = true;
   const sandbox = {
     console, $, document: documentStub, URLSearchParams, window: { location: { search: '' } },
     bootstrap: { Modal },
@@ -264,7 +269,11 @@ async function contract() {
     SES: {
       escapeHtml, i18n: { t: translator(messages) }, csrf: { header: () => ({}) },
       toast: { success() {}, error() {} },
-      util: { consumeNewActionParam: () => false }
+      util: { consumeNewActionParam: () => false,
+        confirm: (message, onConfirm, options) => {
+          confirmCalls.push([message, options]);
+          if (confirmAccepted) onConfirm();
+        } }
     }
   };
   run(sandbox, 'src/main/resources/static/js/modules/contract.js');
@@ -297,7 +306,21 @@ async function contract() {
   // 万一の403・競合も画面内トーストで出す。
   await sandbox.submitPriceRevision();
   assert.deepStrictEqual(toasts.pop(), ['error', 'No cost permission']);
-  await sandbox.deletePriceRevision(10, '2027-01');
+  // 確認を取り消したら DELETE を送らない（確認の文言・ボタンも対象月を出す）
+  confirmAccepted = false;
+  const fetchesBeforeCancel = fetches.length;
+  sandbox.deletePriceRevision(10, '2027-01');
+  await tick();
+  assert.strictEqual(fetches.length, fetchesBeforeCancel, '取消時は API を呼ばない');
+  const lastConfirm = confirmCalls[confirmCalls.length - 1];
+  assert.strictEqual(lastConfirm[0], 'Delete the revision from 2027-01?');
+  assert.strictEqual(lastConfirm[1].title, 'Delete confirmation');
+  assert.strictEqual(lastConfirm[1].confirmButtonText, 'Delete');
+  assert.strictEqual(lastConfirm[1].confirmButtonColor, '#dc3545');
+  // 確認したら確定側（deletePriceRevisionConfirmed）が DELETE を送り、競合はトーストで出す
+  confirmAccepted = true;
+  sandbox.deletePriceRevision(10, '2027-01');
+  await tick();
   assert.deepStrictEqual(toasts.pop(), ['error', 'Already applied']);
   assert.ok(fetches.some(call => call[1] === 'DELETE'));
 }

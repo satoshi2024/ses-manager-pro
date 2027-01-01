@@ -93,7 +93,8 @@
         const options = orgs.map(function (org) {
             const typeLabel = portalTypeLabel(org.type);
             return '<option value="' + org.id + '">' + esc(org.organizationName || ('#' + org.id))
-                + esc(SES.i18n.t('portalAdmin.orgs.typeSuffix', [typeLabel])) + '</option>';
+                + esc(SES.i18n.t('portalAdmin.orgs.typeSuffix', [typeLabel]))
+                + ' (#' + esc(org.id) + ')</option>';
         }).join('');
         $('#invitationOrgId').html('<option value="">' + t('portalAdmin.invitations.org') + '</option>' + options);
     }
@@ -208,7 +209,7 @@
         if (select.find('option').length > 1) return;
         SES.api.get('/api/autocomplete/engineer-options').then(function (options) {
             (options || []).forEach(function (option) {
-                select.append($('<option>').val(option.id).text(option.name || ''));
+                select.append($('<option>').val(option.id).text((option.name || '') + ' (#' + option.id + ')'));
             });
         }).catch(function (error) {
             reportError(error, t('common.msg.fetchFail'));
@@ -383,7 +384,7 @@
                 (userData.records || []).forEach(function (user) {
                     if (seen[user.id]) return;
                     seen[user.id] = true;
-                    options += '<option value="' + user.id + '">' + esc(user.email || ('#' + user.id)) + '</option>';
+                    options += '<option value="' + user.id + '">' + esc(user.email || ('#' + user.id)) + ' (#' + esc(user.id) + ')</option>';
                 });
             });
             $('#sessionUserId').html(options);

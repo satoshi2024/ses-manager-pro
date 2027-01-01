@@ -563,6 +563,9 @@ $(function () {
 
     GL.loadLegalEntities('#glLegalEntitySelect', function (id) {
         entityId = id;
+        // 法人を変えたら前の法人の科目名・hidden IDを持ち越さない
+        $('#cmpMapFreeeName').val('');
+        $('#cmpMapFreeeId').val('');
         refreshAll();
     }).then(function (id) {
         entityId = id;

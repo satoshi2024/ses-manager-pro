@@ -243,12 +243,19 @@ public class LifecycleTaskServiceImpl extends ServiceImpl<LifecycleTaskMapper, L
             throw BusinessException.of(400, "error.lifecycle.caseNotActive", "進行中の案件のみタスク免除が可能です");
         }
 
-        // 免除には必ず承認済みの ApprovalRequest (RequestType = LIFECYCLE_EXCEPTION, targetId = taskId, status = APPROVED) が必須
+        // 免除には必ず承認済みの ApprovalRequest (RequestType = LIFECYCLE_EXCEPTION,
+        // targetType = LIFECYCLE_TASK, targetId = taskId, status = APPROVED) が必須。
+        // 同じ種別でも資産貸与（ASSET_ASSIGNMENT）・要員（ENGINEER）宛ての申請があり、
+        // targetId の数値がタスクIDと一致するだけでは免除の根拠にできない。
+        // 作成経路は LifecycleApiController が targetType を固定し、汎用承認APIは
+        // adapter を持つ種別を受け付けないため、正当な申請に値が欠けることはない
+        // （target_type は NOT NULL）。null 許容にはしない。
         if (approvalRequestId == null) {
             throw BusinessException.of(400, "error.lifecycle.waiveRequiresApproval", "免除には承認済みの例外申請が必要です");
         }
         com.ses.entity.ApprovalRequest approvalReq = approvalRequestMapper.selectByIdAndTenant(approvalRequestId, tenantId);
         if (approvalReq == null || !"LIFECYCLE_EXCEPTION".equals(approvalReq.getRequestType())
+                || !"LIFECYCLE_TASK".equals(approvalReq.getTargetType())
                 || !taskId.equals(approvalReq.getTargetId())
                 || !"APPROVED".equalsIgnoreCase(approvalReq.getStatus())) {
             throw BusinessException.of(400, "error.lifecycle.waiveRequiresApproval", "有効な承認済み例外申請が見つかりません");
@@ -326,10 +333,11 @@ public class LifecycleTaskServiceImpl extends ServiceImpl<LifecycleTaskMapper, L
         }
         Engineer engineer = findEngineerInTenant(lcCase, tenantId);
         scopeService.assertCanEditTask(user, task, lcCase, engineer);
-        // waiveTask が受け付ける条件（種別・対象タスク・承認済み）と同源にする。
+        // waiveTask が受け付ける条件（種別・対象種別・対象タスク・承認済み）と同源にする。
         return approvalRequestMapper.selectList(new LambdaQueryWrapper<com.ses.entity.ApprovalRequest>()
                         .eq(com.ses.entity.ApprovalRequest::getTenantId, tenantId)
                         .eq(com.ses.entity.ApprovalRequest::getRequestType, "LIFECYCLE_EXCEPTION")
+                        .eq(com.ses.entity.ApprovalRequest::getTargetType, "LIFECYCLE_TASK")
                         .eq(com.ses.entity.ApprovalRequest::getTargetId, taskId)
                         .in(com.ses.entity.ApprovalRequest::getStatus, List.of("approved", "APPROVED"))
                         .orderByDesc(com.ses.entity.ApprovalRequest::getId))

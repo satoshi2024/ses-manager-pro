@@ -25,16 +25,8 @@ function gateMappingLabelFor(id) {
 
 // 状態遷移は誤クリックの影響が大きいため、実行前に必ず確認する（#1743）
 function gateConfirm(title, text, confirmText, onConfirm) {
-    Swal.fire({
-        title: title,
-        text: text,
-        icon: 'warning',
-        showCancelButton: true,
-        confirmButtonText: confirmText,
-        cancelButtonText: SES.i18n.t('common.cancel', 'キャンセル')
-    }).then(function (result) {
-        if (result.isConfirmed) onConfirm();
-    });
+    // 共通の確認ダイアログへ寄せ、テーマ・ボタン文言を全画面でそろえる
+    SES.util.confirm(text, onConfirm, { title: title, confirmButtonText: confirmText });
 }
 
 // 業務エラー（400/403/409等）は応答の message に理由が入る。応答が無い時だけ通信エラーと出す。
@@ -440,15 +432,22 @@ function saveReviewerType() {
 
 function toggleReviewerType(id, enabled) {
     const label = gateReviewerTypeLabels[id] || ('#' + id);
-    const action = enabled ? 'enable' : 'disable';
-    gateConfirm(
-        SES.i18n.t('compliance.gate.confirm.reviewerType.' + action + '.title',
-            enabled ? '有効化しますか？' : '無効化しますか？'),
-        SES.i18n.t('compliance.gate.confirm.reviewerType.' + action + '.text', [label],
-            enabled ? '「' + label + '」を有効化しますか？'
-                : '「' + label + '」を無効化しますか？無効化すると、審査要件グループへの追加や外部確認の提出に使えなくなります。'),
-        SES.i18n.t('compliance.gate.common.' + action, enabled ? '有効化' : '無効化'),
-        function () { toggleReviewerTypeConfirmed(id, enabled); });
+    // i18nキーは連結せず、有効化・無効化で分けて書く（静的検査で拾えるように）
+    if (enabled) {
+        gateConfirm(
+            SES.i18n.t('compliance.gate.confirm.reviewerType.enable.title', '有効化しますか？'),
+            SES.i18n.t('compliance.gate.confirm.reviewerType.enable.text', [label],
+                '「' + label + '」を有効化しますか？'),
+            SES.i18n.t('compliance.gate.common.enable', '有効化'),
+            function () { toggleReviewerTypeConfirmed(id, enabled); });
+    } else {
+        gateConfirm(
+            SES.i18n.t('compliance.gate.confirm.reviewerType.disable.title', '無効化しますか？'),
+            SES.i18n.t('compliance.gate.confirm.reviewerType.disable.text', [label],
+                '「' + label + '」を無効化しますか？無効化すると、審査要件グループへの追加や外部確認の提出に使えなくなります。'),
+            SES.i18n.t('compliance.gate.common.disable', '無効化'),
+            function () { toggleReviewerTypeConfirmed(id, enabled); });
+    }
 }
 
 function toggleReviewerTypeConfirmed(id, enabled) {

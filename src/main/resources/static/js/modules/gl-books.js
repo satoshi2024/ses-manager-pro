@@ -20,6 +20,12 @@ $(function () {
             const books = String($(this).data('book-filter')).split(' ');
             $(this).toggleClass('d-none', books.indexOf(currentBook) === -1);
         });
+        // 詳細条件は補助簿では1件も効かないため、ボタンごと隠す（開いていたら畳む）
+        const detailBooks = String($('#bkDetailToggle').data('detail-books') || 'journal ledger tb').split(' ');
+        const showDetail = detailBooks.indexOf(currentBook) !== -1;
+        $('#bkDetailToggle').toggleClass('d-none', !showDetail)
+            .attr('aria-expanded', showDetail && $('#bkDetailFilters').hasClass('show') ? 'true' : 'false');
+        if (!showDetail) $('#bkDetailFilters').removeClass('show');
         updateDetailBadge();
     }
 

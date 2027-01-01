@@ -1651,10 +1651,8 @@
                 icon: 'warning',
                 showCancelButton: true,
                 reverseButtons: true,
-                confirmButtonText: ses && ses.i18n
-                    ? ses.i18n.t('common.btn.confirm', '確定する') : '確定する',
-                cancelButtonText: ses && ses.i18n
-                    ? ses.i18n.t('common.cancel', 'キャンセル') : 'キャンセル'
+                confirmButtonText: uiText('common.btn.confirm', '確定する'),
+                cancelButtonText: uiText('common.cancel', 'キャンセル')
             }));
             return !!(result && result.isConfirmed);
         } catch (_) {

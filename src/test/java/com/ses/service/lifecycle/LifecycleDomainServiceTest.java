@@ -799,6 +799,88 @@ class LifecycleDomainServiceTest {
     }
 
     @Test
+    @DisplayName("免除候補は対象種別・承認済み・自tenantの申請だけを返し、権限のない利用者には返さない")
+    void listWaiveApprovalsFiltersByTargetTypeStatusTenantAndEditScope() {
+        LifecycleTemplateDto tpl = templateService.createTemplate(LifecycleTemplateDto.builder()
+                .templateType("LEAVE").name("免除候補確認フロー").validFrom(LocalDate.now().minusDays(1))
+                .tasks(List.of(LifecycleTemplateTaskDto.builder()
+                        .taskCode("WAIVE_CANDIDATE").taskName("免除候補確認")
+                        .assigneeRule("ROLE").assigneeRuleValue("HR")
+                        .isMandatory(1).isBlocking(1).isEngineerVisible(1).sortOrder(10).build()))
+                .build(), adminUser.getId());
+        LifecycleCaseDto caseDto = caseService.createCase(hrUser.getId(), CreateLifecycleCaseCommand.builder()
+                .engineerId(testEngineer.getId()).lifecycleType("LEAVE").templateId(tpl.getId())
+                .anchorDate(LocalDate.now()).build());
+        Long taskId = caseDto.getTasks().get(0).getId();
+        long suffix = System.nanoTime();
+
+        com.ses.entity.ApprovalRequest approved = waiveApproval(
+                "AR-WAIVE-OK-" + suffix, "default", "LIFECYCLE_TASK", taskId, "APPROVED");
+        com.ses.entity.ApprovalRequest unapproved = waiveApproval(
+                "AR-WAIVE-PENDING-" + suffix, "default", "LIFECYCLE_TASK", taskId, "in_review");
+        // 同じ種別・同じ数値IDでも資産貸与宛ての申請はこのタスクの免除根拠にならない。
+        com.ses.entity.ApprovalRequest otherTargetType = waiveApproval(
+                "AR-WAIVE-ASSET-" + suffix, "default", "ASSET_ASSIGNMENT", taskId, "APPROVED");
+        com.ses.entity.ApprovalRequest otherTenant = waiveApproval(
+                "AR-WAIVE-TENANT-" + suffix, "tenant-b", "LIFECYCLE_TASK", taskId, "APPROVED");
+
+        // 正常: 承認済み・対象種別一致・自tenantの申請だけが候補になる（未承認・他対象・他tenantは出ない）。
+        assertEquals(List.of(approved.getId()),
+                taskService.listWaiveApprovals(taskId, hrUser.getId()).stream()
+                        .map(com.ses.dto.common.OptionDto::getId).toList());
+
+        // 候補に出ない申請を直接指定しても免除できない。
+        for (com.ses.entity.ApprovalRequest rejected : List.of(unapproved, otherTargetType, otherTenant)) {
+            BusinessException ex = assertThrows(BusinessException.class, () ->
+                    taskService.waiveTask(taskId, adminUser.getId(), rejected.getId(), "対象違い"));
+            assertEquals("error.lifecycle.waiveRequiresApproval", ex.getMessageKey());
+        }
+        assertNotEquals("WAIVED", taskMapper.selectById(taskId).getStatus());
+
+        // 編集権限なし: 要員本人でも担当でないタスクの候補は取得できない。
+        BusinessException denied = assertThrows(BusinessException.class, () ->
+                taskService.listWaiveApprovals(taskId, engineerUser.getId()));
+        assertEquals(403, denied.getCode());
+        assertEquals("error.lifecycle.notAssignedToYou", denied.getMessageKey());
+
+        // 他テナント: タスク自体が見えず404になる。
+        SysUser hrB = SysUser.builder().tenantId("tenant-b").username("hr_waive_b_" + suffix)
+                .password("pass").realName("tenant B HR").role("HR").status(1).build();
+        sysUserMapper.insert(hrB);
+        TenantTestSecurity.bindAs(hrB.getId(), hrB.getUsername(), "tenant-b", "HR");
+        try {
+            BusinessException notFound = assertThrows(BusinessException.class, () ->
+                    taskService.listWaiveApprovals(taskId, hrB.getId()));
+            assertEquals(404, notFound.getCode());
+            assertEquals("error.lifecycle.taskNotFound", notFound.getMessageKey());
+        } finally {
+            TenantTestSecurity.bindAs("default", "管理者");
+        }
+
+        // 正常な承認申請では免除できる。
+        taskService.waiveTask(taskId, adminUser.getId(), approved.getId(), "承認済み例外");
+        assertEquals("WAIVED", taskMapper.selectById(taskId).getStatus());
+    }
+
+    private com.ses.entity.ApprovalRequest waiveApproval(String requestNo, String tenantId,
+                                                          String targetType, Long targetId, String status) {
+        com.ses.entity.ApprovalRequest request = com.ses.entity.ApprovalRequest.builder()
+                .tenantId(tenantId)
+                .requestNo(requestNo)
+                .requestType("LIFECYCLE_EXCEPTION")
+                .targetType(targetType)
+                .targetId(targetId)
+                .targetVersion(0L)
+                .applicantId(hrUser.getId())
+                .routeSnapshotJson("[]")
+                .status(status)
+                .payloadJson("{}")
+                .build();
+        approvalRequestMapper.insert(request);
+        return request;
+    }
+
+    @Test
     @DisplayName("F2-6: スコープ境界（要員本人への非公開タスク隠蔽・案件ステータス編集拒否）")
     void testScopeBoundaryAndEngineerVisibility() {
         LifecycleTemplateDto tpl = LifecycleTemplateDto.builder()
