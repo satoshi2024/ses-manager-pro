@@ -479,6 +479,8 @@ public final class CdpBrowser implements AutoCloseable {
                     recent.add("失敗 " + params.path("timestamp").asText() + " " + params.path("errorText").asText()
                             + " canceled=" + params.path("canceled").asText() + " " + line);
                 }
+                case "Runtime.exceptionThrown" -> recent.add("例外 " + params.path("exceptionDetails").path("text").asText() + " "
+                        + params.path("exceptionDetails").path("exception").path("description").asText());
                 case "Page.frameNavigated" -> recent.add("遷移 " + pathOf(params.path("frame").path("url").asText("")));
                 case "Page.javascriptDialogOpening" -> recent.add("dialog " + params.path("type").asText());
                 case "Page.frameRequestedNavigation" -> recent.add("遷移の要求 " + params.path("reason").asText() + " "
