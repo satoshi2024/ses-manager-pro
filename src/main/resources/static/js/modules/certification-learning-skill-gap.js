@@ -334,7 +334,7 @@
             document.getElementById('cert-gap-course-description').value = item.description || '';
             document.getElementById('cert-gap-course-active').value = item.activeFlag == null ? 1 : item.activeFlag;
             const select = document.getElementById('cert-gap-course-skills');
-            select.innerHTML = skillTags.map(function (tag) { return '<option value="' + esc(tag.id) + '">' + esc(tag.category || '') + ' / ' + esc(tag.skillName || '') + ' (#' + esc(tag.id) + ')</option>'; }).join('');
+            select.innerHTML = skillTags.map(function (tag) { return '<option value="' + esc(tag.id) + '">' + esc(tag.category || '') + ' / ' + esc(tag.skillName || ('#' + tag.id)) + '</option>'; }).join('');
             const selected = new Set((item.skills || []).map(function (skill) { return String(skill.skillId); }));
             Array.from(select.options).forEach(function (option) { option.selected = selected.has(option.value); });
             bootstrap.Modal.getOrCreateInstance(document.getElementById('cert-gap-course-modal')).show();

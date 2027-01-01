@@ -94,7 +94,7 @@
             const typeLabel = portalTypeLabel(org.type);
             return '<option value="' + org.id + '">' + esc(org.organizationName || ('#' + org.id))
                 + esc(SES.i18n.t('portalAdmin.orgs.typeSuffix', [typeLabel]))
-                + ' (#' + esc(org.id) + ')</option>';
+                + '</option>';
         }).join('');
         $('#invitationOrgId').html('<option value="">' + t('portalAdmin.invitations.org') + '</option>' + options);
     }
@@ -384,7 +384,7 @@
                 (userData.records || []).forEach(function (user) {
                     if (seen[user.id]) return;
                     seen[user.id] = true;
-                    options += '<option value="' + user.id + '">' + esc(user.email || ('#' + user.id)) + ' (#' + esc(user.id) + ')</option>';
+                    options += '<option value="' + user.id + '">' + esc(user.email || ('#' + user.id)) + '</option>';
                 });
             });
             $('#sessionUserId').html(options);
