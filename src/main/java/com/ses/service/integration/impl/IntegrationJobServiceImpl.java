@@ -227,7 +227,8 @@ public class IntegrationJobServiceImpl extends ServiceImpl<IntegrationJobMapper,
             return;
         }
 
-        // #1711: 送信が成功したら接続の送信抑制（利用制限の疑い等）を解く
+        // #1711: 送信（書き込み）が成功したら接続の送信抑制をすべて解く
+        // （書き込みの403の印もここで消える）
         if (integrationConnectionMapper != null && job.getConnectionId() != null) {
             integrationConnectionMapper.clearSendSuspension(job.getConnectionId(), LocalDateTime.now());
         }

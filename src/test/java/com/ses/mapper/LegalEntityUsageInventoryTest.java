@@ -48,7 +48,11 @@ class LegalEntityUsageInventoryTest {
             Map.entry("t_gl_direct_post_request", "即時確定の依頼番号。親の t_gl_entry を数える"),
             Map.entry("t_gl_period_event", "親の t_gl_period / t_gl_period_month を数える追記専用履歴"),
             Map.entry("t_gl_recurring_draft_log", "毎月下書き生成の重複防止記録。親の t_gl_draft / m_gl_template を数える"),
-            Map.entry("t_gl_switch_event", "親の t_gl_ledger_switch / t_gl_switch_check を数える追記専用履歴"));
+            Map.entry("t_gl_switch_event", "親の t_gl_ledger_switch / t_gl_switch_check を数える追記専用履歴"),
+            Map.entry("t_attendance_sync_run", "外部勤怠同期の実行履歴。元の勤怠（t_attendance_month 等）と要員を別に数える。"
+                    + "消えない履歴を数えると法人の付け替えが永久に止まる"),
+            Map.entry("t_attendance_sync_person", "外部勤怠同期の人ごと結果（実行履歴）。元の勤怠と要員を別に数え、"
+                    + "次回同期で法人の番号を書き換える。消えない履歴を数えると付け替えが永久に止まる"));
 
     private static final String COLUMN_NAME = "`?(\\w*legal_entity_id|owner_company_id)`?";
     private static final Pattern CREATE = Pattern.compile("(?i)CREATE TABLE\\s+(?:IF NOT EXISTS\\s+)?`?(\\w+)`?\\s*\\(");

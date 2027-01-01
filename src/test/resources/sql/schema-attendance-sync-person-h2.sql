@@ -69,4 +69,6 @@ CREATE TABLE IF NOT EXISTS t_attendance_sync_lease (
 -- V315（#1715）: 裏ジョブの再開予定と制限待機回数
 ALTER TABLE t_attendance_sync_run ADD COLUMN IF NOT EXISTS next_attempt_at DATETIME;
 ALTER TABLE t_attendance_sync_run ADD COLUMN IF NOT EXISTS rate_limit_pause_count INT NOT NULL DEFAULT 0;
+-- V316（#1711）: 制限待機の合計上限の起算点
+ALTER TABLE t_attendance_sync_run ADD COLUMN IF NOT EXISTS send_wait_started_at DATETIME;
 ALTER TABLE t_attendance_sync_run ADD COLUMN IF NOT EXISTS scope_snapshot TEXT;

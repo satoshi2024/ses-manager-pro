@@ -347,6 +347,15 @@ class ComposedMessageKeyCoverageTest {
                 "SystemConfigServiceImpl の attendance.sync.provider の許可値（AttendanceProvider の source。"
                         + "未設定時は空文字へfallbackする）",
                 "status.provider || ''"));
+        registry.put("attendance-management.js|attendance.sync.status.", Entry.domainWith(
+                Set.of("PENDING", "RUNNING", "SUCCEEDED", "FAILED", "UNKNOWN", "NOT_LINKED", "SKIPPED"),
+                "AttendanceSyncServiceImpl の STATUS_* 定数（t_attendance_sync_person.status の値域、V314）",
+                "person.status || '-'"));
+        registry.put("attendance-management.js|attendance.sync.runStatus.", Entry.domainWith(
+                Set.of("PENDING", "RUNNING", "WAITING", "SUCCEEDED", "PARTIAL", "FAILED", "CANCELLED"),
+                "AttendanceSyncServiceImpl が t_attendance_sync_run.status へ書く値（V314 の値域に"
+                        + "WAITING / PARTIAL / CANCELLED を加えたもの）",
+                "run.status || '-'"));
         // BP会社の3箇所は画面の表にある値だけを連結する（表に無い値は連結せず値そのもの・未確認を出す）ため、表自体が値域の正本。
         registry.put("bp-company.js|bpCompany.compliance.", Entry.domainWith(
                 jsObjectKeys("bp-company.js", "function bpComplianceLabel", "known"),

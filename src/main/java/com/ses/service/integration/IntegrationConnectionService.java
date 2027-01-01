@@ -82,18 +82,27 @@ public interface IntegrationConnectionService extends IService<IntegrationConnec
      * 初めての403は利用制限の可能性として接続の送信を約10分止め
      * {@link #FORBIDDEN_SUSPECTED} を返す。待った後の試行で再び403なら権限・プラン誤りと
      * 確定して {@link #FORBIDDEN_CONFIRMED} を返す。
+     * 印は読み取りの403（FORBIDDEN_SUSPECT）と書き込みの403（FORBIDDEN_SUSPECT_WRITE）を
+     * 分ける。書き込みの印は読み取りの成功では消えないため、送信前にGETが成功する処理でも
+     * 待機後の送信403で権限誤りと確定できる。
+     *
+     * @param write 403を受けたのが書き込み（送信・取消・消込）なら true、読み取りなら false
      */
-    String registerForbidden(Long connectionId);
+    String registerForbidden(Long connectionId, boolean write);
 
     /** 応答の理由から権限誤りとはっきり分かる403を、待たずに確定として記録する（#1711）。 */
     void registerForbiddenConfirmed(Long connectionId);
 
     /**
-     * 403が利用制限の可能性という印（FORBIDDEN_SUSPECT）だけを解除する（#1711）。
-     * 取得・送信の成功で制限が解けたことが分かるため。権限誤りと確定した印や
-     * 429の抑制は、読み取りが成功しても解除しない。
+     * 403が利用制限の可能性という印だけを解除する（#1711）。
+     * 読み取りの成功では読み取りの印（FORBIDDEN_SUSPECT）だけを消し、書き込みの印
+     * （FORBIDDEN_SUSPECT_WRITE）は消さない（読み取りの権限があっても書き込みの権限が
+     * 無いことがあるため）。書き込みの成功では両方の印を消す。
+     * 権限誤りと確定した印や429の抑制は解除しない。
+     *
+     * @param write 成功したのが書き込みなら true、読み取りなら false
      */
-    void clearForbiddenSuspect(Long connectionId);
+    void clearForbiddenSuspect(Long connectionId, boolean write);
 
     /** 送信抑制を解除する（送信成功・接続し直しのとき。#1711）。 */
     void clearSendSuspension(Long connectionId);

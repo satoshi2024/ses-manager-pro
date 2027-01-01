@@ -201,7 +201,7 @@ public class FreeeAccountingProvider implements AccountingProvider {
             ResponseEntity<String> response = executeWith401Recovery(connection, headers -> {
                 HttpEntity<?> entity = new HttpEntity<>(headers);
                 return restTemplate.exchange(url, HttpMethod.DELETE, entity, String.class);
-            });
+            }, true);
 
             String reqId = extractRequestId(response.getHeaders());
             return CanonicalDealResult.builder()
@@ -219,9 +219,9 @@ public class FreeeAccountingProvider implements AccountingProvider {
                         .errorMessageSafe("外部取引は既に削除済です (404)")
                         .build();
             }
-            return handleApiException(httpEx, "DELETE /api/1/deals/" + externalDealId, connection);
+            return handleApiException(httpEx, "DELETE /api/1/deals/" + externalDealId, connection, true);
         } catch (Exception e) {
-            return handleApiException(e, "DELETE /api/1/deals/" + externalDealId, connection);
+            return handleApiException(e, "DELETE /api/1/deals/" + externalDealId, connection, true);
         }
     }
 
@@ -410,7 +410,7 @@ public class FreeeAccountingProvider implements AccountingProvider {
             } catch (HttpClientErrorException.Forbidden e) {
                 // #1711/#1716: 取得の403も利用制限の可能性として接続を止める
                 CanonicalDealResult forbidden = forbiddenResult(connection, e,
-                        "error.accounting.freeeForbidden");
+                        "error.accounting.freeeForbidden", false);
                 fetchFailed = true;
                 errorCode = forbidden.getErrorCode();
                 break passLoop;
@@ -492,7 +492,7 @@ public class FreeeAccountingProvider implements AccountingProvider {
             } catch (HttpClientErrorException.Forbidden e) {
                 // #1711/#1716: 入金取得の403も利用制限の可能性として接続を止めて待たせる
                 CanonicalDealResult forbidden = forbiddenResult(connection, e,
-                        "error.accounting.freeeForbidden");
+                        "error.accounting.freeeForbidden", false);
                 if ("PLAN_LIMITATION".equals(forbidden.getErrorCode())) {
                     throw com.ses.common.exception.BusinessException.of(403,
                             "error.accounting.freeeForbidden");
@@ -617,7 +617,7 @@ public class FreeeAccountingProvider implements AccountingProvider {
             ResponseEntity<JsonNode> response = executeWith401Recovery(connection, headers -> {
                 HttpEntity<Object> entity = new HttpEntity<>(body, headers);
                 return restTemplate.exchange(url, HttpMethod.POST, entity, JsonNode.class);
-            });
+            }, true);
             String adjustmentDealId = null;
             JsonNode responseBody = response.getBody();
             if (responseBody != null && responseBody.hasNonNull("new_deal_id")
@@ -638,7 +638,7 @@ public class FreeeAccountingProvider implements AccountingProvider {
             // 口座明細の消込は「[会計] 明細 更新」の権限が要る（取引の作成とは別）。実freeeで、明細の参照だけでは403になった。
             // ただし利用制限の403と見分けが付かないため、初めての403は待って再試行する（#1711）。
             // 待った後も403なら、必要な権限を案内して失敗にする。
-            return forbiddenResult(connection, e, "error.accounting.freeeWalletTxnWriteForbidden");
+            return forbiddenResult(connection, e, "error.accounting.freeeWalletTxnWriteForbidden", true);
         } catch (HttpClientErrorException.Conflict e) {
             log.warn("freeeの口座明細または取引が既に別の明細・取引と消込済みです: walletTxnId={} dealId={} error_code=DEPOSIT_ALREADY_RECONCILED",
                     walletTxnId, externalDealId);
@@ -650,7 +650,7 @@ public class FreeeAccountingProvider implements AccountingProvider {
                     .retryable(false)
                     .build();
         } catch (Exception e) {
-            return handleApiException(e, "POST /api/1/wallet_txns/{id}/reconcile", connection);
+            return handleApiException(e, "POST /api/1/wallet_txns/{id}/reconcile", connection, true);
         }
     }
 
@@ -1062,7 +1062,7 @@ public class FreeeAccountingProvider implements AccountingProvider {
             ResponseEntity<JsonNode> response = executeWith401Recovery(connection, headers -> {
                 HttpEntity<FreeeDealCreateRequest> entity = new HttpEntity<>(request, headers);
                 return restTemplate.exchange(url, HttpMethod.POST, entity, JsonNode.class);
-            });
+            }, true);
 
             String reqId = extractRequestId(response.getHeaders());
             JsonNode root = response.getBody();
@@ -1115,7 +1115,7 @@ public class FreeeAccountingProvider implements AccountingProvider {
                     return verified;
                 }
             }
-            return handleApiException(e, "POST " + path, connection);
+            return handleApiException(e, "POST " + path, connection, true);
         }
     }
 
@@ -1379,7 +1379,7 @@ public class FreeeAccountingProvider implements AccountingProvider {
             } catch (HttpClientErrorException.Forbidden e) {
                 // #1711: 確認中の403も利用制限の可能性として扱う（接続の送信抑制はここで設定）
                 CanonicalDealResult forbidden = forbiddenResult(connection, e,
-                        "error.accounting.freeeForbidden");
+                        "error.accounting.freeeForbidden", false);
                 return new DealScan(DealScan.Status.RATE_LIMITED, matches,
                         forbidden.getErrorCode(),
                         forbidden.getRetryAfterSeconds() != null ? forbidden.getRetryAfterSeconds() : 0);
@@ -1487,8 +1487,19 @@ public class FreeeAccountingProvider implements AccountingProvider {
         }
     }
 
+    /** 読み取り（GET）の実行。成功しても書き込みの403の印は消さない（#1711）。 */
     private <T> ResponseEntity<T> executeWith401Recovery(IntegrationConnection connection,
                                                          RestExecution<T> execution) {
+        return executeWith401Recovery(connection, execution, false);
+    }
+
+    /**
+     * @param write 書き込み（POST・DELETE）なら true。成功したら読み取り・書き込み
+     *              両方の403の印を消す。読み取りの成功では読み取りの印だけを消す。
+     */
+    private <T> ResponseEntity<T> executeWith401Recovery(IntegrationConnection connection,
+                                                         RestExecution<T> execution,
+                                                         boolean write) {
         requireFreeeEnabled();
         com.ses.dto.accounting.TokenSnapshot tokenSnapshot = connectionService.getTokenSnapshot(connection.getId());
         if (tokenSnapshot == null || tokenSnapshot.getAccessToken() == null || tokenSnapshot.getAccessToken().isBlank()) {
@@ -1504,10 +1515,11 @@ public class FreeeAccountingProvider implements AccountingProvider {
             // #1716: 日次上限の接近を数える（401後の再送も1回として数える）
             connectionService.recordApiCall(connection.getId());
             ResponseEntity<T> response = execution.execute(headers);
-            // #1711: 取得（fetchPayments・fetchBankDeposits等）も送信も、成功すれば
-            // 利用制限の可能性という403の印は解けたものとして消す。消さないと、取得が
-            // 成功した後の送信403が「待った後の403」として権限誤りに確定してしまう。
-            connectionService.clearForbiddenSuspect(connection.getId());
+            // #1711: 成功すれば利用制限の可能性という403の印は解けたものとして消す。
+            // ただし読み取りの成功で消すのは読み取りの印だけ。書き込みの印まで消すと、
+            // 送信前のGETが成功するたびに印が消え、書き込み権限不足の403がいつまでも
+            // 「利用制限の可能性」のまま確定しない。
+            connectionService.clearForbiddenSuspect(connection.getId(), write);
             return response;
         } catch (HttpClientErrorException httpEx) {
             if (httpEx.getStatusCode().value() == 401) {
@@ -1525,7 +1537,7 @@ public class FreeeAccountingProvider implements AccountingProvider {
                         // 最大1回のリプレイ実行
                         connectionService.recordApiCall(connection.getId());
                         ResponseEntity<T> replayed = execution.execute(newHeaders);
-                        connectionService.clearForbiddenSuspect(connection.getId());
+                        connectionService.clearForbiddenSuspect(connection.getId(), write);
                         return replayed;
                     }
                 } catch (com.ses.common.exception.TokenRefreshInProgressException refreshInProgress) {
@@ -1619,7 +1631,8 @@ public class FreeeAccountingProvider implements AccountingProvider {
      */
     private CanonicalDealResult forbiddenResult(IntegrationConnection connection,
                                                 HttpClientErrorException httpEx,
-                                                String confirmedMessageKey) {
+                                                String confirmedMessageKey,
+                                                boolean write) {
         String errorType = safeFreeeErrorType(httpEx);
         String reqId = extractRequestId(httpEx.getResponseHeaders());
         if ("user_do_not_have_permission".equals(errorType)) {
@@ -1634,7 +1647,7 @@ public class FreeeAccountingProvider implements AccountingProvider {
                     .retryable(false)
                     .build();
         }
-        String decision = connectionService.registerForbidden(connection.getId());
+        String decision = connectionService.registerForbidden(connection.getId(), write);
         if (IntegrationConnectionService.FORBIDDEN_CONFIRMED.equals(decision)) {
             log.warn("freee forbidden after wait: status_code=403 error_type={} error_code=PLAN_LIMITATION",
                     errorType);
@@ -1703,7 +1716,8 @@ public class FreeeAccountingProvider implements AccountingProvider {
         }
     }
 
-    private CanonicalDealResult handleApiException(Exception e, String apiPath, IntegrationConnection connection) {
+    private CanonicalDealResult handleApiException(Exception e, String apiPath, IntegrationConnection connection,
+                                                  boolean write) {
         if (e instanceof com.ses.common.exception.TokenRefreshInProgressException) {
             log.warn("freee API呼出し中に他ノードのトークン更新待ちになりました: api_path={} error_code=TOKEN_REFRESH_IN_PROGRESS", apiPath);
             return CanonicalDealResult.builder()
@@ -1744,7 +1758,7 @@ public class FreeeAccountingProvider implements AccountingProvider {
                 // #1711: freeeの利用制限は429ではなく403で返り、約10分で回復する。
                 // 初めての403は利用制限の可能性として接続の送信を止め、自動で再試行する。
                 // 待った後も403なら権限・プラン誤りとして失敗にする。
-                return forbiddenResult(connection, httpEx, "error.accounting.freeeForbidden");
+                return forbiddenResult(connection, httpEx, "error.accounting.freeeForbidden", write);
             } else if (statusCode == 429) {
                 int retryAfter = parseRetryAfterSeconds(httpEx, 60);
                 // #1716: この接続の送信をRetry-Afterの間止める（ほかのジョブも送らない）

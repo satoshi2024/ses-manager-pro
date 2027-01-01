@@ -93,9 +93,10 @@ public class IntegrationConnection {
     private LocalDateTime sendSuspendedUntil;
 
     /**
-     * 送信抑制の種別（#1711）: FORBIDDEN_SUSPECT（403が利用制限の可能性。期限後に1件だけ
-     * 試し、再び403なら権限誤りと確定する）/ FORBIDDEN_CONFIRMED（権限・プラン誤りと確定）/
-     * RATE_LIMITED（429）。NULL = 抑制なし。
+     * 送信抑制の種別（#1711）: FORBIDDEN_SUSPECT（読み取りの403が利用制限の可能性。
+     * 期限後に1件だけ試し、再び403なら権限誤りと確定する）/ FORBIDDEN_SUSPECT_WRITE
+     * （書き込みの403。同上だが読み取りの成功では消えず、書き込みの成功でだけ消える）/
+     * FORBIDDEN_CONFIRMED（権限・プラン誤りと確定）/ RATE_LIMITED（429）。NULL = 抑制なし。
      */
     private String sendSuspensionKind;
 

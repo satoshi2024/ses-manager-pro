@@ -508,7 +508,7 @@ class IntegrationConnectionAndJobTest {
                 "INV-1711-OTHER", "hash-1711-b");
 
         // 403（利用制限の可能性）で接続の送信を止める
-        assertThat(connectionService.registerForbidden(suspended.getId()))
+        assertThat(connectionService.registerForbidden(suspended.getId(), true))
                 .isEqualTo(com.ses.service.integration.IntegrationConnectionService.FORBIDDEN_SUSPECTED);
 
         // due一覧・claimとも抑制中の接続のジョブを取らない。ほかの接続は進む
@@ -599,11 +599,11 @@ class IntegrationConnectionAndJobTest {
     @DisplayName("#1711: 403の印を付けてから1時間を超えたら次の403は初回として扱うこと")
     void forbiddenSuspectStaleOverOneHour_treatedAsFirst() {
         IntegrationConnection conn = connectionService.getOrCreateConnection("tenant-1711-stale", 113L, "freee", "accounting");
-        assertThat(connectionService.registerForbidden(conn.getId()))
+        assertThat(connectionService.registerForbidden(conn.getId(), false))
                 .isEqualTo(IntegrationConnectionService.FORBIDDEN_SUSPECTED);
         jdbcTemplate.update("UPDATE m_integration_connection SET send_suspended_until = ? WHERE id = ?",
                 java.sql.Timestamp.valueOf(java.time.LocalDateTime.now().minusMinutes(51)), conn.getId());
-        assertThat(connectionService.registerForbidden(conn.getId()))
+        assertThat(connectionService.registerForbidden(conn.getId(), false))
                 .isEqualTo(IntegrationConnectionService.FORBIDDEN_SUSPECTED);
         IntegrationConnection restamped = connectionService.getById(conn.getId());
         assertThat(restamped.getSendSuspensionKind()).isEqualTo("FORBIDDEN_SUSPECT");
@@ -611,8 +611,47 @@ class IntegrationConnectionAndJobTest {
 
         jdbcTemplate.update("UPDATE m_integration_connection SET send_suspended_until = ? WHERE id = ?",
                 java.sql.Timestamp.valueOf(java.time.LocalDateTime.now().minusMinutes(1)), conn.getId());
-        assertThat(connectionService.registerForbidden(conn.getId()))
+        assertThat(connectionService.registerForbidden(conn.getId(), false))
                 .isEqualTo(IntegrationConnectionService.FORBIDDEN_CONFIRMED);
+    }
+
+    @Test
+    @DisplayName("#1711: 書き込みの403の印は読み取りの成功で消えず、書き込みの成功で消えること")
+    void writeForbiddenSuspect_clearedOnlyByWriteSuccess() {
+        IntegrationConnection conn = connectionService.getOrCreateConnection("tenant-1711-write", 114L, "freee", "accounting");
+        assertThat(connectionService.registerForbidden(conn.getId(), true))
+                .isEqualTo(IntegrationConnectionService.FORBIDDEN_SUSPECTED);
+        assertThat(connectionService.getById(conn.getId()).getSendSuspensionKind())
+                .isEqualTo("FORBIDDEN_SUSPECT_WRITE");
+
+        // 待機明けに読み取りが成功しても書き込みの印は残る
+        jdbcTemplate.update("UPDATE m_integration_connection SET send_suspended_until = ? WHERE id = ?",
+                java.sql.Timestamp.valueOf(java.time.LocalDateTime.now().minusMinutes(1)), conn.getId());
+        connectionService.clearForbiddenSuspect(conn.getId(), false);
+        assertThat(connectionService.getById(conn.getId()).getSendSuspensionKind())
+                .isEqualTo("FORBIDDEN_SUSPECT_WRITE");
+
+        // 待機後の書き込み403で権限誤りと確定する
+        assertThat(connectionService.registerForbidden(conn.getId(), true))
+                .isEqualTo(IntegrationConnectionService.FORBIDDEN_CONFIRMED);
+        assertThat(connectionService.getById(conn.getId()).getSendSuspensionKind())
+                .isEqualTo("FORBIDDEN_CONFIRMED");
+
+        // 書き込みの印は書き込みの成功で消える（1時間超の古い印は初回扱いのまま）
+        IntegrationConnection stale = connectionService.getOrCreateConnection("tenant-1711-write-stale", 115L, "freee", "accounting");
+        assertThat(connectionService.registerForbidden(stale.getId(), true))
+                .isEqualTo(IntegrationConnectionService.FORBIDDEN_SUSPECTED);
+        jdbcTemplate.update("UPDATE m_integration_connection SET send_suspended_until = ? WHERE id = ?",
+                java.sql.Timestamp.valueOf(java.time.LocalDateTime.now().minusMinutes(51)), stale.getId());
+        assertThat(connectionService.registerForbidden(stale.getId(), true))
+                .isEqualTo(IntegrationConnectionService.FORBIDDEN_SUSPECTED);
+        IntegrationConnection restamped = connectionService.getById(stale.getId());
+        assertThat(restamped.getSendSuspensionKind()).isEqualTo("FORBIDDEN_SUSPECT_WRITE");
+        assertThat(restamped.getSendSuspendedUntil()).isAfter(java.time.LocalDateTime.now().plusMinutes(9));
+        connectionService.clearForbiddenSuspect(stale.getId(), true);
+        IntegrationConnection cleared = connectionService.getById(stale.getId());
+        assertThat(cleared.getSendSuspensionKind()).isNull();
+        assertThat(cleared.getSendSuspendedUntil()).isNull();
     }
 
     @Test

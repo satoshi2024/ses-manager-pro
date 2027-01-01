@@ -29,6 +29,10 @@ public class FreeeConnection extends BaseEntity {
     private LocalDateTime refreshLeaseExpiresAt;
     /** 接続ごとの送信抑制期限（#1711）。この時刻までfreeeへ送らない。NULL = 抑制なし。 */
     private LocalDateTime sendSuspendedUntil;
-    /** 送信抑制の種別（#1711）: FORBIDDEN_SUSPECT / FORBIDDEN_CONFIRMED / RATE_LIMITED。 */
+    /**
+     * 送信抑制の種別（#1711）: FORBIDDEN_SUSPECT（読み取りの403）/
+     * FORBIDDEN_SUSPECT_WRITE（書き込みの403。書き込みの成功でだけ消える）/
+     * FORBIDDEN_CONFIRMED / RATE_LIMITED。
+     */
     private String sendSuspensionKind;
 }

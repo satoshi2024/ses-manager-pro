@@ -432,25 +432,27 @@ class AttendanceSyncPersonResultTest {
     }
 
     @Test
-    void リースを失って未完了が残る実行は成功にせず_続きから進める() {
+    void リースを失った実行は成功にせず取り消す_1715() {
         long a = insertEngineerWithMonth("承認済", "2026-08");
         long b = insertEngineerWithMonth("承認済", "2026-08");
         attendanceSyncService.enqueue("2026-08", "push", false);
         // 1人目の送信中にリースを別の実行へ引き継がれた状態を再現する
         stub.pushHooks.put(a, () -> jdbcTemplate.update(
-                "UPDATE t_attendance_sync_lease SET lease_token = 'taken-over' "
+                "UPDATE t_attendance_sync_lease SET lease_token = 'other-token' "
                         + "WHERE work_month = '2026-08' AND direction = 'push'"));
 
         assertEquals(1, attendanceSyncService.processDueRuns(5));
         assertEquals(List.of(a), stub.pushCalls);
         assertEquals("SUCCEEDED", person(a, "push").getStatus());
         assertEquals("PENDING", person(b, "push").getStatus());
-        assertEquals("WAITING", latestPushRun().getStatus(),
-                "未完了の人が残る実行をSUCCEEDEDにしない");
+        // 未完了の人が残る実行をSUCCEEDEDにもWAITINGにもせず、再開時と同じCANCELLEDにする。
+        // 対象者の行が引き継いだ側へ移って未完了が見えなくなっても「成功」にならないため。
+        assertEquals("CANCELLED", latestPushRun().getStatus());
+        assertNull(latestPushRun().getNextAttemptAt());
         assertFalse(attendanceSyncService.lastResult().isSuccess(),
                 "直近結果も成功として表示しない");
 
-        // リースが戻れば（引き継ぎが解ければ）残りの人だけを続ける
+        // 取り消した実行は、リースが戻っても再開しない（未完了の人は送り直しで進む）
         String leaseToken = jdbcTemplate.queryForObject(
                 "SELECT lease_token FROM t_attendance_sync_run WHERE work_month = '2026-08' AND direction = 'push'",
                 String.class);
@@ -458,9 +460,43 @@ class AttendanceSyncPersonResultTest {
                 + "WHERE work_month = '2026-08' AND direction = 'push'", leaseToken);
         makeRunDue();
         stub.pushCalls.clear();
+        assertEquals(0, attendanceSyncService.processDueRuns(5));
+        assertTrue(stub.pushCalls.isEmpty());
+        assertEquals("CANCELLED", latestPushRun().getStatus());
+    }
+
+    @Test
+    void 制限待機の合計が72時間を超えたら失敗として確定する_1711() {
+        long a = insertEngineerWithMonth("承認済", "2026-08");
+        long b = insertEngineerWithMonth("承認済", "2026-08");
+        stub.pushFailures.put(a, BusinessException.rateLimited("error.payroll.rateLimited", 120));
+        attendanceSyncService.enqueue("2026-08", "push", false);
+
+        attendanceSyncService.processDueRuns(5);
+        assertEquals("WAITING", latestPushRun().getStatus());
+        assertNotNull(jdbcTemplate.queryForObject(
+                "SELECT send_wait_started_at FROM t_attendance_sync_run "
+                        + "WHERE work_month = '2026-08' AND direction = 'push'",
+                java.time.LocalDateTime.class), "最初の待機で待機開始日時を刻む");
+
+        // 待機開始から72時間を超えた状態で再び制限に当たったら、WAITINGを繰り返さず失敗にする
+        jdbcTemplate.update("UPDATE t_attendance_sync_run SET send_wait_started_at = "
+                + "DATEADD('HOUR', -73, CURRENT_TIMESTAMP) WHERE work_month = '2026-08' AND direction = 'push'");
+        makeRunDue();
+        stub.pushCalls.clear();
         assertEquals(1, attendanceSyncService.processDueRuns(5));
-        assertEquals(List.of(b), stub.pushCalls, "送信済みの人には送らない");
-        assertEquals("SUCCEEDED", latestPushRun().getStatus());
+        assertEquals(List.of(a), stub.pushCalls, "上限超過の後は残りの人へ進まない");
+        AttendanceSyncRunDto done = latestPushRun();
+        assertEquals("FAILED", done.getStatus(), "待機（WAITING）には入らない");
+        assertNull(done.getNextAttemptAt());
+        assertEquals("FAILED", person(a, "push").getStatus());
+        assertEquals("FAILED", person(b, "push").getStatus());
+        assertEquals("error.accounting.freeeRateLimitWaitExceeded",
+                person(a, "push").getErrorMessage());
+
+        stub.pushCalls.clear();
+        assertEquals(0, attendanceSyncService.processDueRuns(5), "終わった実行は再開しない");
+        assertTrue(stub.pushCalls.isEmpty());
     }
 
     @Test

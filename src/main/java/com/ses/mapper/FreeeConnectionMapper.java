@@ -122,9 +122,20 @@ public interface FreeeConnectionMapper extends BaseMapper<FreeeConnection> {
                        @Param("until") LocalDateTime until,
                        @Param("now") LocalDateTime now);
 
-    /** 送信抑制を解除する（成功時。#1711）。 */
+    /** 送信抑制を解除する（書き込みの成功時。#1711）。 */
     @Update("UPDATE t_freee_connection SET send_suspended_until = NULL, "
             + "send_suspension_kind = NULL, updated_at = #{now} "
             + "WHERE id = #{id} AND send_suspension_kind IS NOT NULL AND deleted_flag = 0")
     int clearSendSuspension(@Param("id") Long id, @Param("now") LocalDateTime now);
+
+    /**
+     * 読み取りの成功で解除してよい送信抑制だけを解除する（#1711）。
+     * 書き込みの403の印（FORBIDDEN_SUSPECT_WRITE）と権限確定（FORBIDDEN_CONFIRMED）は
+     * 読み取り権限だけでは解けたと言えないため残す。
+     */
+    @Update("UPDATE t_freee_connection SET send_suspended_until = NULL, "
+            + "send_suspension_kind = NULL, updated_at = #{now} "
+            + "WHERE id = #{id} AND send_suspension_kind IN ('FORBIDDEN_SUSPECT', 'RATE_LIMITED') "
+            + "AND deleted_flag = 0")
+    int clearReadSendSuspension(@Param("id") Long id, @Param("now") LocalDateTime now);
 }

@@ -90,6 +90,8 @@ public class AttendanceSyncServiceImpl implements AttendanceSyncService {
     static final String STATUS_SKIPPED = "SKIPPED";
     /** 法人・月・方向リースの期限（分）。1人ごとに延ばすので、落ちた実行だけが期限切れになる。 */
     static final int LEASE_MINUTES = 10;
+    /** 制限（429・制限の可能性がある403）で待つ合計時間の上限（時間。会計側と同じ72時間。#1711）。 */
+    static final int SEND_WAIT_MAX_HOURS = 72;
 
     private final List<AttendanceProvider> providers;
     private final AttendanceMonthMapper attendanceMonthMapper;
@@ -235,7 +237,7 @@ public class AttendanceSyncServiceImpl implements AttendanceSyncService {
         for (AttendanceSyncPerson person : pendingPersonsOfRun(run)) {
             if (!renewLease(run, target, "push")) {
                 result.getErrors().add("run=" + run.getId() + ": error.attendance.sync.leaseLost");
-                finishRun(run, target, "push");
+                cancelRunLeaseLost(run);
                 return false;
             }
             PauseSignal pause = pushOne(run,
@@ -324,8 +326,8 @@ public class AttendanceSyncServiceImpl implements AttendanceSyncService {
 
     /** 権限誤りと確定した失敗か。制限の可能性がある403（rateLimitSuspected）とは区別する。 */
     private boolean isPermissionDenied(BusinessException e) {
-        String key = e.getMessageKey() != null ? e.getMessageKey() : e.getMessage();
-        return "error.payroll.permissionDenied".equals(key);
+        String messageKey = e.getMessageKey() != null ? e.getMessageKey() : e.getMessage();
+        return "error.payroll.permissionDenied".equals(messageKey);
     }
 
     /**
@@ -336,8 +338,8 @@ public class AttendanceSyncServiceImpl implements AttendanceSyncService {
         if (e.getRetryAfterSeconds() != null) {
             return Math.max(1, e.getRetryAfterSeconds());
         }
-        String key = e.getMessageKey() != null ? e.getMessageKey() : e.getMessage();
-        return "error.payroll.rateLimitSuspected".equals(key) ? 600 : defaultSeconds;
+        String messageKey = e.getMessageKey() != null ? e.getMessageKey() : e.getMessage();
+        return "error.payroll.rateLimitSuspected".equals(messageKey) ? 600 : defaultSeconds;
     }
 
 
@@ -414,10 +416,12 @@ public class AttendanceSyncServiceImpl implements AttendanceSyncService {
         String[] cursorAfter = {cursorBefore};
         boolean[] anyFailure = {false};
         ZoneId zone = tenantZone();
+        boolean leaseLost = false;
         for (AttendanceSyncPerson person : pendingPersonsOfRun(run)) {
             if (!renewLease(run, target, "pull")) {
                 result.getErrors().add("run=" + run.getId() + ": error.attendance.sync.leaseLost");
                 anyFailure[0] = true;
+                leaseLost = true;
                 break;
             }
             PauseSignal pause = pullOne(run,
@@ -429,7 +433,11 @@ public class AttendanceSyncServiceImpl implements AttendanceSyncService {
                 return handlePause(run, target, "pull", pause, result);
             }
         }
-        finishRun(run, target, "pull");
+        if (leaseLost) {
+            cancelRunLeaseLost(run);
+        } else {
+            finishRun(run, target, "pull");
+        }
         if (!anyFailure[0] && cursorAfter[0] != null && !cursorAfter[0].equals(cursorBefore)) {
             saveCursor(legalEntityId, cursorAfter[0]);
         }
@@ -1153,23 +1161,35 @@ public class AttendanceSyncServiceImpl implements AttendanceSyncService {
      * 制限（429・制限の可能性がある403）で残りを止める（#1715）。
      * 待った後の403がもう一度返れば権限の誤りとして、残りを失敗にして終える。
      * 権限誤りが確定した失敗（terminalFailure）は待たずに同じく失敗にして終える。
+     * 制限で待つ合計時間が上限（{@link #SEND_WAIT_MAX_HOURS}時間、会計側と同じ考え方）を
+     * 超えたら、WAITINGのまま終わらなくならないよう失敗として確定する（#1711）。
      *
      * @return 待機に入った場合true（実行は終端にしない）
      */
     private boolean handlePause(AttendanceSyncRun run, YearMonth target, String direction,
                                 PauseSignal signal, AttendanceSyncResultDto result) {
-        if (signal.terminalFailure()
+        LocalDateTime now = LocalDateTime.now();
+        boolean waitExceeded = run.getSendWaitStartedAt() != null
+                && run.getSendWaitStartedAt().plusHours(SEND_WAIT_MAX_HOURS).isBefore(now);
+        if (signal.terminalFailure() || waitExceeded
                 || (signal.permissionSuspected() && value(run.getRateLimitPauseCount()) >= 1)) {
-            failRemainingPersons(run, signal.errorMessage());
-            result.getErrors().add("run=" + run.getId() + ": " + signal.errorMessage());
+            String errorMessage = waitExceeded && !signal.terminalFailure()
+                    ? "error.accounting.freeeRateLimitWaitExceeded" : signal.errorMessage();
+            failRemainingPersons(run, errorMessage);
+            result.getErrors().add("run=" + run.getId() + ": " + errorMessage);
             finishRun(run, target, direction);
             return false;
         }
-        LocalDateTime nextAttemptAt = LocalDateTime.now().plusSeconds(signal.waitSeconds());
+        LocalDateTime nextAttemptAt = now.plusSeconds(signal.waitSeconds());
         var update = new com.baomidou.mybatisplus.core.conditions.update.LambdaUpdateWrapper<AttendanceSyncRun>()
                 .eq(AttendanceSyncRun::getId, run.getId())
                 .set(AttendanceSyncRun::getStatus, "WAITING")
                 .set(AttendanceSyncRun::getNextAttemptAt, nextAttemptAt);
+        if (run.getSendWaitStartedAt() == null) {
+            // 待機の合計上限の起算点。最初の待機でだけ刻み、再開後も引き継ぐ
+            update.set(AttendanceSyncRun::getSendWaitStartedAt, now);
+            run.setSendWaitStartedAt(now);
+        }
         if (signal.permissionSuspected()) {
             update.set(AttendanceSyncRun::getRateLimitPauseCount,
                     value(run.getRateLimitPauseCount()) + 1);
@@ -1335,10 +1355,29 @@ public class AttendanceSyncServiceImpl implements AttendanceSyncService {
     }
 
     /**
+     * リースを別の実行に引き継がれた実行を取り消す（#1715）。
+     * 対象者の行は引き継いだ側の実行へ移っていることがあり、未完了の人が残っていない
+     * ように見えても、この実行が全員を進めたわけではない。finishRunで成功と表示せず、
+     * 再開時にリースを取れなかった場合と同じCANCELLEDにする。未完了の人は
+     * 引き継いだ側の実行・送り直しで進む。リースは自分のものではないので解放しない。
+     */
+    private void cancelRunLeaseLost(AttendanceSyncRun run) {
+        refreshRunCounts(run);
+        attendanceSyncRunMapper.update(null,
+                new com.baomidou.mybatisplus.core.conditions.update.LambdaUpdateWrapper<AttendanceSyncRun>()
+                        .eq(AttendanceSyncRun::getId, run.getId())
+                        .set(AttendanceSyncRun::getStatus, "CANCELLED")
+                        .set(AttendanceSyncRun::getNextAttemptAt, null)
+                        .set(AttendanceSyncRun::getFinishedAt, LocalDateTime.now()));
+        run.setStatus("CANCELLED");
+        run.setNextAttemptAt(null);
+    }
+
+    /**
      * 実行を終端状態にし、リースを解放する。人数は人ごと行から数え直す。
-     * 未完了（PENDING / RUNNING）の人が残っている場合は成功にしない。リースを
-     * 失って途中で止まった場合も含め、WAITINGにしてWorkerに続きを進めさせる
-     * （別の実行がリースを引き継いでいれば、再開時に取り消される）。
+     * 未完了（PENDING / RUNNING）の人が残っている場合は成功にせず、
+     * WAITINGにしてWorkerに続きを進めさせる。
+     * リースを失った経路では呼ばない（{@link #cancelRunLeaseLost}）。
      */
     private void finishRun(AttendanceSyncRun run, YearMonth target, String direction) {
         refreshRunCounts(run);

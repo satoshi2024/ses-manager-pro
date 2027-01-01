@@ -2331,6 +2331,83 @@ class FreeeAccountingProviderTest {
         assertThat(result.isSuccess()).isFalse();
         assertThat(result.getErrorCode()).isEqualTo("RATE_LIMIT_SUSPECTED");
         assertThat(result.isRetryable()).isTrue();
+        assertThat(connectionService.getById(testConnection.getId()).getSendSuspensionKind())
+                .isEqualTo("FORBIDDEN_SUSPECT_WRITE");
+    }
+
+    @Test
+    @DisplayName("#1711: 送信403の後に待機明けのGETが成功しても印は消えず、次の送信403で権限誤りと確定すること")
+    void sendForbiddenThenFetchSuccessThenSendForbidden_confirmsPermission() {
+        // 1回目: 作成前の既存取引確認（GET）は成功し、送信（POST）が403
+        mockServer.expect(requestTo(partnerScanUrl(0))).andExpect(method(HttpMethod.GET))
+                .andRespond(withSuccess("{\"deals\": []}", MediaType.APPLICATION_JSON));
+        mockServer.expect(requestTo("https://api.freee.co.jp/api/1/deals"))
+                .andExpect(method(HttpMethod.POST))
+                .andRespond(withStatus(HttpStatus.FORBIDDEN));
+        CanonicalDealResult first = freeeProvider.upsertSalesInvoice(testConnection,
+                guardedInvoice("INV-WRITE-403"), AccountingProvider.DealCreateGuard.ADOPT_OWN_OR_REFUSE);
+        mockServer.verify();
+        assertThat(first.getErrorCode()).isEqualTo("RATE_LIMIT_SUSPECTED");
+        assertThat(first.isRetryable()).isTrue();
+        assertThat(connectionService.getById(testConnection.getId()).getSendSuspensionKind())
+                .isEqualTo("FORBIDDEN_SUSPECT_WRITE");
+
+        // 待機明け: 読み取り（入金取得）が成功しても書き込みの印は消えない
+        jdbcTemplate.update("UPDATE m_integration_connection SET send_suspended_until = ? WHERE id = ?",
+                java.sql.Timestamp.valueOf(java.time.LocalDateTime.now().minusMinutes(1)),
+                testConnection.getId());
+        mockServer.reset();
+        String depositsUrl = "https://api.freee.co.jp/api/1/wallet_txns?company_id=99999"
+                + "&walletable_type=bank_account&entry_side=income"
+                + "&start_date=2026-08-01&end_date=2026-08-31&limit=100&offset=0";
+        mockServer.expect(requestTo(depositsUrl)).andExpect(method(HttpMethod.GET))
+                .andRespond(withSuccess("{\"wallet_txns\": []}", MediaType.APPLICATION_JSON));
+        assertThat(freeeProvider.fetchBankDeposits(testConnection,
+                LocalDate.of(2026, 8, 1), LocalDate.of(2026, 8, 31))).isEmpty();
+        mockServer.verify();
+        assertThat(connectionService.getById(testConnection.getId()).getSendSuspensionKind())
+                .isEqualTo("FORBIDDEN_SUSPECT_WRITE");
+
+        // 2回目: 作成前のGETが成功しても印は残り、送信403で権限誤りと確定する
+        mockServer.reset();
+        mockServer.expect(requestTo(partnerScanUrl(0))).andExpect(method(HttpMethod.GET))
+                .andRespond(withSuccess("{\"deals\": []}", MediaType.APPLICATION_JSON));
+        mockServer.expect(requestTo("https://api.freee.co.jp/api/1/deals"))
+                .andExpect(method(HttpMethod.POST))
+                .andRespond(withStatus(HttpStatus.FORBIDDEN));
+        CanonicalDealResult second = freeeProvider.upsertSalesInvoice(testConnection,
+                guardedInvoice("INV-WRITE-403"), AccountingProvider.DealCreateGuard.ADOPT_OWN_OR_REFUSE);
+        mockServer.verify();
+        assertThat(second.isSuccess()).isFalse();
+        assertThat(second.getErrorCode()).isEqualTo("PLAN_LIMITATION");
+        assertThat(second.isRetryable()).isFalse();
+        assertThat(connectionService.getById(testConnection.getId()).getSendSuspensionKind())
+                .isEqualTo("FORBIDDEN_CONFIRMED");
+    }
+
+    @Test
+    @DisplayName("#1711: 書き込みの成功で書き込みの403の印を消すこと")
+    void writeSuccess_clearsWriteForbiddenSuspect() {
+        jdbcTemplate.update("UPDATE m_integration_connection SET send_suspension_kind = 'FORBIDDEN_SUSPECT_WRITE', "
+                        + "send_suspended_until = ? WHERE id = ?",
+                java.sql.Timestamp.valueOf(java.time.LocalDateTime.now().minusMinutes(1)),
+                testConnection.getId());
+        CanonicalSalesInvoice invoice = CanonicalSalesInvoice.builder()
+                .invoiceId(1711L).invoiceNo("INV-WRITE-CLEAR").total(new BigDecimal("200000"))
+                .details(List.of(CanonicalSalesInvoice.Detail.builder()
+                        .description("SES請求").amount(new BigDecimal("200000"))
+                        .accountItemCode("4001").taxCode("129").build()))
+                .build();
+        mockServer.expect(requestTo("https://api.freee.co.jp/api/1/deals"))
+                .andExpect(method(HttpMethod.POST))
+                .andRespond(withSuccess("{\"deal\": {\"id\": 57111, \"company_id\": 99999, \"amount\": 200000}}",
+                        MediaType.APPLICATION_JSON));
+        CanonicalDealResult result = freeeProvider.upsertSalesInvoice(testConnection, invoice);
+        mockServer.verify();
+        assertThat(result.isSuccess()).isTrue();
+        IntegrationConnection cleared = connectionService.getById(testConnection.getId());
+        assertThat(cleared.getSendSuspensionKind()).isNull();
+        assertThat(cleared.getSendSuspendedUntil()).isNull();
     }
 
     @Test

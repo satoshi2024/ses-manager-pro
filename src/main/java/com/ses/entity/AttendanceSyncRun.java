@@ -23,7 +23,7 @@ public class AttendanceSyncRun extends BaseEntity {
     private String workMonth;
     private String direction;
     private String provider;
-    /** PENDING / RUNNING / WAITING / SUCCEEDED / PARTIAL / FAILED */
+    /** PENDING / RUNNING / WAITING / SUCCEEDED / PARTIAL / FAILED / CANCELLED */
     private String status;
     private String correlationId;
     private String leaseToken;
@@ -37,6 +37,8 @@ public class AttendanceSyncRun extends BaseEntity {
     private LocalDateTime nextAttemptAt;
     /** 制限の可能性がある403で待った回数。2回目の403は権限の誤りとして失敗にする（#1715） */
     private Integer rateLimitPauseCount;
+    /** 制限（429・制限の可能性がある403）による待機の開始日時。合計待機の上限判定用（#1711） */
+    private LocalDateTime sendWaitStartedAt;
     /** 受付時のcaller scope（JSON。対象者を列挙できないproviderの裏取得でscopeを広げないため） */
     private String scopeSnapshot;
     private Integer version;

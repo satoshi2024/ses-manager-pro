@@ -80,6 +80,10 @@ public class FreeeIntegrationServiceImpl extends ServiceImpl<FreeeConnectionMapp
     private static final int PAGE_SIZE = 100;
     /** 外部待機の総上限（ms）。 */
     private static final long MAX_BACKOFF_MS = 30_000L;
+    /** 利用制限の可能性がある403で送信を止める秒数（#1711。公式仕様: 約10分で再び使える）。 */
+    private static final int FORBIDDEN_SUSPEND_SECONDS = 600;
+    /** 403の印を付けてからこの秒数を超えたら、次の403は初回として扱い直す（#1711）。 */
+    private static final int FORBIDDEN_SUSPECT_STALE_SECONDS = 3600;
 
     /** pagination上限（testで縮小可能なseam。上限到達は空データとして扱わない）。 */
     private int maxPages = MAX_PAGES;
@@ -1310,11 +1314,21 @@ public class FreeeIntegrationServiceImpl extends ServiceImpl<FreeeConnectionMapp
             try {
                 HttpEntity<?> entity = body == null ? new HttpEntity<>(h) : new HttpEntity<>(body, h);
                 JsonNode result = restTemplate.exchange(baseUrl + path, method, entity, JsonNode.class).getBody();
-                // #1711: 成功したら送信抑制（利用制限の疑い等）を解く
+                // #1711: 成功したら送信抑制（利用制限の疑い等）を解く。ただし書き込みの403の印
+                // （FORBIDDEN_SUSPECT_WRITE）と権限確定の印は、読み取りの成功では消さない。
+                // 読み取り権限だけある接続では、送信前のGET成功で印が消えると送信403が毎回
+                // 「初めての403」になり、権限不足と確定しないまま待機を繰り返すため。
                 if (c.getSendSuspensionKind() != null) {
-                    connectionMapper.clearSendSuspension(c.getId(), LocalDateTime.now());
-                    c.setSendSuspensionKind(null);
-                    c.setSendSuspendedUntil(null);
+                    if (isWriteMethod(method)) {
+                        connectionMapper.clearSendSuspension(c.getId(), LocalDateTime.now());
+                        c.setSendSuspensionKind(null);
+                        c.setSendSuspendedUntil(null);
+                    } else if ("FORBIDDEN_SUSPECT".equals(c.getSendSuspensionKind())
+                            || "RATE_LIMITED".equals(c.getSendSuspensionKind())) {
+                        connectionMapper.clearReadSendSuspension(c.getId(), LocalDateTime.now());
+                        c.setSendSuspensionKind(null);
+                        c.setSendSuspendedUntil(null);
+                    }
                 }
                 return result;
             } catch (org.springframework.web.client.HttpClientErrorException.Unauthorized ex) {
@@ -1353,7 +1367,13 @@ public class FreeeIntegrationServiceImpl extends ServiceImpl<FreeeConnectionMapp
                         || (retryAfterSeconds != null && retryAfterSeconds * 1000L > MAX_BACKOFF_MS)) {
                     long waitMs = retryAfterMillis(ex);
                     int waitSeconds = (int) Math.max(1, waitMs / 1000);
-                    connectionMapper.suspendSending(c.getId(), "RATE_LIMITED",
+                    // 書き込み403の印・権限確定の印は429で上書きしない（#1711）。
+                    // RATE_LIMITEDに変わると読み取りの成功で消え、送信403が再び
+                    // 「初めての403」になって権限確定が遅れるため、期限だけ延ばす。
+                    String suspensionKind = "FORBIDDEN_SUSPECT_WRITE".equals(c.getSendSuspensionKind())
+                            || "FORBIDDEN_CONFIRMED".equals(c.getSendSuspensionKind())
+                            ? c.getSendSuspensionKind() : "RATE_LIMITED";
+                    connectionMapper.suspendSending(c.getId(), suspensionKind,
                             LocalDateTime.now().plusSeconds(waitSeconds),
                             LocalDateTime.now());
                     log.warn("freee API rate limit exceeded: status=429 retryAfterSeconds={} requestId={} correlationId={}",
@@ -1386,7 +1406,7 @@ public class FreeeIntegrationServiceImpl extends ServiceImpl<FreeeConnectionMapp
                     // 利用制限の可能性として接続の送信を止め、待った後も403なら権限誤りとする。
                     // エラーの種別だけを秘密を除いてログに残す。
                     String code = errorCode(ex.getResponseBodyAsByteArray());
-                    Integer suspectWaitSeconds = registerForbidden(c, code);
+                    Integer suspectWaitSeconds = registerForbidden(c, code, method);
                     log.warn("freee API forbidden: status=403 error_type={} confirmed={} requestId={} correlationId={}",
                             safeCode(code), suspectWaitSeconds == null, requestId(ex), correlation);
                     if (suspectWaitSeconds == null) {
@@ -1413,28 +1433,52 @@ public class FreeeIntegrationServiceImpl extends ServiceImpl<FreeeConnectionMapp
         }
     }
 
+    /** 書き込み系のHTTPメソッドか（403の印の付け方・消し方を読み取りと分ける。#1711）。 */
+    private static boolean isWriteMethod(HttpMethod method) {
+        return method != null && !HttpMethod.GET.equals(method) && !HttpMethod.HEAD.equals(method);
+    }
+
     /**
      * 403の記録（#1711）。権限誤りと確定したら null、利用制限の可能性として
      * 接続の送信を約10分止めたら、抑制が解けるまでの残り秒数を返す。
+     *
+     * <p>印は読み取りの403（FORBIDDEN_SUSPECT）と書き込みの403
+     * （FORBIDDEN_SUSPECT_WRITE）を分ける。書き込みの印は書き込みの成功でだけ消えるため、
+     * 送信前のGETが成功しても残り、待機明けの送信403で権限不足と確定する。
+     * 印を付けてから1時間を超えた後の403は、待機直後の試行ではないため初回として扱い直す
+     * （会計側 IntegrationConnectionServiceImpl と同じ考え方）。</p>
      */
-    private Integer registerForbidden(FreeeConnection c, String code) {
+    private Integer registerForbidden(FreeeConnection c, String code, HttpMethod method) {
         LocalDateTime now = LocalDateTime.now();
         if ("user_do_not_have_permission".equals(code)
                 || "FORBIDDEN_CONFIRMED".equals(c.getSendSuspensionKind())) {
             connectionMapper.suspendSending(c.getId(), "FORBIDDEN_CONFIRMED", null, now);
             return null;
         }
-        if ("FORBIDDEN_SUSPECT".equals(c.getSendSuspensionKind())) {
+        String suspectKind = isWriteMethod(method) ? "FORBIDDEN_SUSPECT_WRITE" : "FORBIDDEN_SUSPECT";
+        if ("FORBIDDEN_SUSPECT".equals(c.getSendSuspensionKind())
+                || "FORBIDDEN_SUSPECT_WRITE".equals(c.getSendSuspensionKind())) {
             if (c.getSendSuspendedUntil() != null && c.getSendSuspendedUntil().isAfter(now)) {
                 // 抑制中にもう一度403が返った場合（競合等）は残り時間だけ待たせる
                 return remainingSeconds(c.getSendSuspendedUntil());
+            }
+            if (c.getSendSuspendedUntil() != null
+                    && c.getSendSuspendedUntil()
+                            .plusSeconds(FORBIDDEN_SUSPECT_STALE_SECONDS - FORBIDDEN_SUSPEND_SECONDS)
+                            .isBefore(now)) {
+                // 印を付けてから1時間を超えている。前回の403と結び付けて権限誤りと
+                // 確定せず、今回の403を初回として扱い直す。
+                connectionMapper.suspendSending(c.getId(), suspectKind,
+                        now.plusSeconds(FORBIDDEN_SUSPEND_SECONDS), now);
+                return FORBIDDEN_SUSPEND_SECONDS;
             }
             // 約10分待った後の試行でも403。権限誤りと確定する
             connectionMapper.suspendSending(c.getId(), "FORBIDDEN_CONFIRMED", null, now);
             return null;
         }
-        connectionMapper.suspendSending(c.getId(), "FORBIDDEN_SUSPECT", now.plusSeconds(600), now);
-        return 600;
+        connectionMapper.suspendSending(c.getId(), suspectKind,
+                now.plusSeconds(FORBIDDEN_SUSPEND_SECONDS), now);
+        return FORBIDDEN_SUSPEND_SECONDS;
     }
 
     /** 抑制解除までの残り秒数（切り上げ、最低1秒）。 */
