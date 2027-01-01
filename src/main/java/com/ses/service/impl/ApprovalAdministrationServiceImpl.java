@@ -89,8 +89,18 @@ public class ApprovalAdministrationServiceImpl implements ApprovalAdministration
     @Override
     public List<String> listRequestTypes() {
         Set<String> types = new TreeSet<>();
-        adapters.forEach(adapter -> types.addAll(adapter.supportedRequestTypes()));
+        adapters.forEach(adapter -> {
+            types.addAll(adapter.supportedRequestTypes());
+            types.removeAll(adapter.aliasRequestTypes());
+        });
         return List.copyOf(types);
+    }
+
+    /** 保存の検証に使う種別。既存データが持つ旧い書き方の別名も受け付ける（#1760）。 */
+    private Set<String> acceptedRequestTypes() {
+        Set<String> types = new java.util.HashSet<>();
+        adapters.forEach(adapter -> types.addAll(adapter.supportedRequestTypes()));
+        return types;
     }
 
     @Override
@@ -311,7 +321,7 @@ public class ApprovalAdministrationServiceImpl implements ApprovalAdministration
         assertActiveUser(request.toUserId());
         List<String> types = request.requestTypes() == null ? List.of() : request.requestTypes().stream()
                 .filter(Objects::nonNull).map(String::trim).filter(s -> !s.isBlank()).distinct().toList();
-        if (!listRequestTypes().containsAll(types)) {
+        if (!acceptedRequestTypes().containsAll(types)) {
             throw BusinessException.of(400, "error.approval.requestTypeInvalid");
         }
         ApprovalDelegation row = ApprovalDelegation.builder().tenantId(tenant())
@@ -383,7 +393,7 @@ public class ApprovalAdministrationServiceImpl implements ApprovalAdministration
 
     private void validateRoute(ApprovalRouteSaveRequest request) {
         // 存在しない申請種別・ロールのルートは黙って適用されないまま残るため登録時点で拒否する（#328）。
-        if (request.requestType() == null || !listRequestTypes().contains(request.requestType().trim())) {
+        if (request.requestType() == null || !acceptedRequestTypes().contains(request.requestType().trim())) {
             throw BusinessException.of(400, "error.approval.requestTypeInvalid");
         }
         normalizeOptional(request.applicantRoleCondition());

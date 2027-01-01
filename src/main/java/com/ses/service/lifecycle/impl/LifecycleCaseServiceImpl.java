@@ -175,6 +175,10 @@ public class LifecycleCaseServiceImpl extends ServiceImpl<LifecycleCaseMapper, L
         LifecycleTemplate template;
         if (cmd.getTemplateId() != null) {
             template = templateMapper.selectById(cmd.getTemplateId());
+            // 画面で選ばせるため、無効にした版では起票しない（#1763）。
+            if (template != null && !"ACTIVE".equals(template.getStatus())) {
+                template = null;
+            }
         } else {
             template = templateService.findActiveByTypeAndDate(lifecycleType.name(), anchorDate);
         }

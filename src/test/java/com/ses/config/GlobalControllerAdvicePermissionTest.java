@@ -257,6 +257,26 @@ class GlobalControllerAdvicePermissionTest {
         assertEquals(false, noAuthAdvice.glCanWrite(viewer, glRequest));
     }
 
+    /** #1782: 契約画面では、権限のある書き込み操作だけを返す。 */
+    @Test
+    void contractWriteActionsは許可された操作だけを返す() {
+        AuthorizationService authorizationService = mock(AuthorizationService.class);
+        UsernamePasswordAuthenticationToken viewer = new UsernamePasswordAuthenticationToken(
+                "viewer", null, List.of(new SimpleGrantedAuthority("ROLE_HR")));
+        GlobalControllerAdvice advice = new GlobalControllerAdvice(null,
+                com.ses.test.MenuAccessFixtures.providerOf(authorizationService), null);
+        org.springframework.mock.web.MockHttpServletRequest list =
+                new org.springframework.mock.web.MockHttpServletRequest("GET", "/contract/list");
+
+        assertEquals(List.of(), advice.contractWriteActions(viewer, list));
+        when(authorizationService.isAllowed(viewer, "contract.create")).thenReturn(true);
+        when(authorizationService.isAllowed(viewer, "contract.update")).thenReturn(true);
+        assertEquals(List.of("create", "update"), advice.contractWriteActions(viewer, list));
+        assertEquals(List.of(), advice.contractWriteActions(viewer,
+                new org.springframework.mock.web.MockHttpServletRequest("GET", "/contract-document")));
+        assertEquals(List.of(), new GlobalControllerAdvice(null, null, null).contractWriteActions(viewer, list));
+    }
+
     private List<String> allowedMenus(UsernamePasswordAuthenticationToken authentication, String role, List<Menu> menus,
                                       AuthorizationService authorizationService,
                                       java.util.function.BiPredicate<org.springframework.security.core.Authentication,

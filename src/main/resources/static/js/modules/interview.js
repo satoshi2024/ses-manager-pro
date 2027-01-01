@@ -496,6 +496,7 @@
         showResigned(r);
         showWarnings(r.warnings);
         showMailNotice(r);
+        showMailKinds(r);
         loadSlots();
         loadMailHistory();
         snapshotForm();
@@ -574,6 +575,22 @@
         CHANGE: 'emailTemplate.type.interviewChange',
         CANCEL: 'emailTemplate.type.interviewCancel'
     };
+
+    // サーバーが送れる種類だけを出す。取消済みは取消の案内だけ、実施済・不参加は何も送れない（#1772）。
+    const MAIL_KINDS_BY_STATUS = { ADJUSTING: ['INVITE', 'CHANGE'], CONFIRMED: ['INVITE', 'CHANGE'], CANCELLED: ['CANCEL'] };
+
+    function showMailKinds(r) {
+        const kinds = MAIL_KINDS_BY_STATUS[r.status] || [];
+        const select = byId('iv-mail-kind');
+        const previous = select.value;
+        select.innerHTML = kinds.map(kind =>
+            `<option value="${kind}">${esc(t(MAIL_KIND_KEYS[kind]))}</option>`).join('');
+        if (kinds.includes(previous)) select.value = previous;
+        byId('iv-mail-compose').classList.toggle('d-none', !kinds.length);
+        byId('iv-mail-unavailable').classList.toggle('d-none', kinds.length > 0);
+        byId('btn-mail-send').textContent = t(r.status === 'CANCELLED' ? 'interview.mailSendCancel' : 'interview.mailSend');
+        byId('interview-mail-preview').classList.add('d-none');
+    }
 
     // 参加者・場所が未入力のことは、送信内容の確認や送信より前に知らせる（#1592）。
     // 文面に使うのは保存済みの内容なので、保存済みの値で判定する。

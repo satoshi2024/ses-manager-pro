@@ -6,6 +6,7 @@ $(function () {
     let entityId = null;
     let periods = [];
     let periodId = null;
+    let notesVersion = null;
     let accounts = [];
     let currentTaxSummary = null;
 
@@ -228,6 +229,8 @@ $(function () {
             $('#yeSceBox').html(sHtml);
 
             if (b.notes) {
+                // 編集の元の版は、今の内容（過去の版でない方）を読んだ時だけ取り直す（#1780）
+                if (!$('#yeVersionSelect').val()) notesVersion = b.notes.version == null ? null : b.notes.version;
                 $('#noteDepr').val(b.notes.depreciationPolicy || '');
                 $('#noteDeferred').val(b.notes.deferredAssetPolicy || '');
                 $('#noteTax').val(b.notes.consumptionTaxPolicy || '');
@@ -317,9 +320,13 @@ $(function () {
                 deferredAssetPolicy: $('#noteDeferred').val(),
                 consumptionTaxPolicy: $('#noteTax').val(),
                 equityChangesNote: $('#noteEquity').val(),
-                otherNotes: $('#noteOther').val()
+                otherNotes: $('#noteOther').val(),
+                version: notesVersion
             }
-        }).then(function () { GL.notifyOk(t('gl.ye.js.notesSaved')); }).fail(GL.notifyError);
+        }).then(function (saved) {
+            notesVersion = saved && saved.version != null ? saved.version : notesVersion;
+            GL.notifyOk(t('gl.ye.js.notesSaved'));
+        }).fail(GL.notifyError);
     });
 
     $('#btnSaveSnapshot').on('click', function () {

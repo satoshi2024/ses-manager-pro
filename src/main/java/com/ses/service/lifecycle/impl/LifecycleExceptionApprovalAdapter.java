@@ -49,6 +49,11 @@ public class LifecycleExceptionApprovalAdapter implements ApprovalTargetAdapter 
     }
 
     @Override
+    public Set<String> aliasRequestTypes() {
+        return Set.of("lifecycle.exception", "lifecycle.waive");
+    }
+
+    @Override
     public ApprovalSnapshot snapshot(Long targetId, Map<String, Object> command) {
         LifecycleTask task = require(targetId);
         LifecycleCase lcCase = caseMapper.selectById(task.getCaseId());

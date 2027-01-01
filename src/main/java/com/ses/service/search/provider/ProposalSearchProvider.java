@@ -45,7 +45,15 @@ public class ProposalSearchProvider implements GlobalSearchProvider {
         }
 
         LambdaQueryWrapper<Proposal> wrapper = new LambdaQueryWrapper<>();
-        wrapper.like(Proposal::getRemarks, LikeEscape.escape(query));
+        String keyword = LikeEscape.escape(query);
+        String pattern = "%" + keyword + "%";
+        // 提案は備考が空のことが多いため、要員名・案件名・顧客名でも探せるようにする（#1766）。
+        wrapper.and(w -> w.like(Proposal::getRemarks, keyword)
+                .or().apply("EXISTS (SELECT 1 FROM t_engineer e WHERE e.id = t_proposal.engineer_id"
+                        + " AND e.deleted_flag = 0 AND e.full_name LIKE {0})", pattern)
+                .or().apply("EXISTS (SELECT 1 FROM t_project pj LEFT JOIN m_customer c ON c.id = pj.customer_id"
+                        + " WHERE pj.id = t_proposal.project_id AND pj.deleted_flag = 0"
+                        + " AND (pj.project_name LIKE {0} OR c.company_name LIKE {0}))", pattern));
 
         if (dataScopeService.isScoped()) {
             wrapper.in(Proposal::getId, dataScopeService.allowedProposalIds());

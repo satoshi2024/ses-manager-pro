@@ -10,11 +10,13 @@ import java.time.LocalDateTime;
  * {@code applicantName} は申請者の氏名（他組織・無効・退社者でも出す。#769）。
  * {@code currentApproverNames} は現在の段の承認者氏名、{@code myTurn} は閲覧者が
  * 今処理できるか（#1139。管理者の全体表示でも自分の番か見分けられるようにする）。
+ * {@code myTurnAsDelegate} は、本人が承認者ではなく代理として処理できる場合だけ true（#1769）。
  */
 public record ApprovalRequestListItem(Long id, String requestNo, String requestType,
                                       String targetType, Long targetId, Long applicantId,
                                       BigDecimal amountSnapshot, String status, Integer currentStep,
                                       LocalDateTime requestedAt, LocalDateTime finalizedAt,
                                       String targetUrl, String requestTypeLabel, String targetLabel, String applicantName,
-                                      java.util.List<String> currentApproverNames, boolean myTurn) {
+                                      java.util.List<String> currentApproverNames, boolean myTurn,
+                                      boolean myTurnAsDelegate) {
 }

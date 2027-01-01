@@ -259,7 +259,8 @@
                         <!-- 部門損益の帰属基準。ここが未設定の要員は管理会計で「未配賦」になる。 -->
                         <div class="mb-3">
                             <label class="form-label text-muted small" for="eng-organizationId" th:text="#{engineer.organization}">所属組織</label>
-                            <select id="eng-organizationId" class="form-select form-select-dark bg-secondary text-white border-dark"><option value="">—</option></select>
+                            <select id="eng-organizationId" aria-describedby="eng-organizationHint" class="form-select form-select-dark bg-secondary text-white border-dark"><option value="">—</option></select>
+                            <div id="eng-organizationHint" class="form-text" th:text="#{engineer.organizationHint}">未設定のままだと、休暇の付与・残数照会・勤怠の集計ができません。</div>
                         </div>
                         <div class="mb-3">
                             <label class="form-label text-muted small" for="eng-costCenterId" th:text="#{engineer.costCenter}">原価部門</label>
