@@ -45,10 +45,12 @@
     <div class="card bg-card border-dark shadow-sm mt-2">
         <div class="card-header bg-transparent text-light"><i class="bi bi-inbox me-1"></i><th:block th:text="#{my.profile.section.requests}">変更申請</th:block></div>
         <div class="card-body">
-            <table class="table table-dark table-striped align-middle small">
-                <thead><tr><th th:text="#{my.changeRequest.type}">種別</th><th th:text="#{my.changeRequest.status}">状態</th><th th:text="#{my.changeRequest.approvalStatus}">承認状態</th><th th:text="#{common.actions}">操作</th></tr></thead>
-                <tbody id="requests-body"></tbody>
-            </table>
+            <div class="table-responsive">
+                <table class="table table-dark table-striped align-middle small">
+                    <thead><tr><th th:text="#{my.changeRequest.type}">種別</th><th th:text="#{my.changeRequest.status}">状態</th><th th:text="#{my.changeRequest.approvalStatus}">承認状態</th><th th:text="#{common.actions}">操作</th></tr></thead>
+                    <tbody id="requests-body"></tbody>
+                </table>
+            </div>
         </div>
     </div>
 

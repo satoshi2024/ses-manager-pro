@@ -604,10 +604,66 @@ const SES = {
             return true;
         },
 
-        // シンプルな確認ダイアログラッパー
-        confirm: function(message, onConfirm) {
-            if (window.confirm(message)) {
+        /**
+         * 確認ダイアログ（#1745）。ブラウザ標準の window.confirm ではなく SweetAlert2 で
+         * テーマ・ボタン文言を全画面でそろえる。SweetAlert2 が読めていない画面だけ
+         * window.confirm に落とす（確認自体は省略しない）。
+         * options: { title, confirmButtonText, confirmButtonColor, icon }
+         */
+        confirm: function(message, onConfirm, options) {
+            const opts = options || {};
+            if (window.Swal && typeof Swal.fire === 'function') {
+                const theme = (SES.swal && typeof SES.swal.themeConfig === 'function')
+                    ? SES.swal.themeConfig() : {};
+                const config = Object.assign({}, theme, {
+                    title: opts.title,
+                    text: message,
+                    icon: opts.icon || 'warning',
+                    showCancelButton: true,
+                    confirmButtonText: opts.confirmButtonText
+                        || SES.i18n.t('common.btn.confirm', '確定する'),
+                    confirmButtonColor: opts.confirmButtonColor || theme.confirmButtonColor,
+                    cancelButtonText: SES.i18n.t('common.cancel', 'キャンセル')
+                });
+                if (!config.title) delete config.title;
+                if (!config.confirmButtonColor) delete config.confirmButtonColor;
+                Swal.fire(config).then(function(result) {
+                    if (result && result.isConfirmed && typeof onConfirm === 'function') onConfirm();
+                });
+            } else if (window.confirm(message)) {
                 if (typeof onConfirm === 'function') onConfirm();
+            }
+        },
+
+        /**
+         * 1行入力の確認ダイアログ（#1745）。window.prompt の置き換えで、
+         * 入力値（未入力・取消時は呼ばない）を onSubmit へ渡す。
+         */
+        prompt: function(message, onSubmit, options) {
+            const opts = options || {};
+            if (window.Swal && typeof Swal.fire === 'function') {
+                const theme = (SES.swal && typeof SES.swal.themeConfig === 'function')
+                    ? SES.swal.themeConfig() : {};
+                Swal.fire(Object.assign({}, theme, {
+                    title: opts.title || message,
+                    text: opts.title ? message : undefined,
+                    input: 'text',
+                    inputPlaceholder: opts.inputPlaceholder,
+                    showCancelButton: true,
+                    confirmButtonText: opts.confirmButtonText
+                        || SES.i18n.t('common.btn.confirm', '確定する'),
+                    cancelButtonText: SES.i18n.t('common.cancel', 'キャンセル'),
+                    inputValidator: function(value) {
+                        return value && value.trim() ? null : message;
+                    }
+                })).then(function(result) {
+                    if (result && result.isConfirmed && typeof onSubmit === 'function') {
+                        onSubmit(result.value);
+                    }
+                });
+            } else {
+                const value = window.prompt(message);
+                if (value && value.trim() && typeof onSubmit === 'function') onSubmit(value);
             }
         }
     },
@@ -2894,7 +2950,18 @@ document.addEventListener('DOMContentLoaded', function() {
             .replace(/\s*-\s*(SES Manager Pro|SES管理プロ)\s*$/, '')
             .trim(); // <title>から重複アプリ名を除いて取得
         if (titleText) {
-            pageTitleHeader.textContent = titleText;
+            // 本文の見出しと全く同じ文言なら、ヘッダー側を出さない（#1746。二重表示の解消）。
+            // 見出しが無い画面・文言が違う画面では従来どおりヘッダーに画面名を出す。
+            const normalize = function (text) { return String(text || '').replace(/\s+/g, ' ').trim(); };
+            const firstHeading = document.querySelector('main h1, main h2, main h3, main h4');
+            const duplicated = firstHeading
+                && normalize(firstHeading.textContent) === normalize(titleText);
+            if (duplicated) {
+                pageTitleHeader.textContent = '';
+                pageTitleHeader.setAttribute('aria-hidden', 'true');
+            } else {
+                pageTitleHeader.textContent = titleText;
+            }
         }
     }
 

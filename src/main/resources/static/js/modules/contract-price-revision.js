@@ -99,6 +99,16 @@ function submitPriceRevision() {
 }
 
 function deletePriceRevision(contractId, month) {
+    SES.util.confirm(
+        SES.i18n.t('contract.priceRevision.deleteConfirm', [month],
+            '「' + month + '」からの単価改定予約を削除しますか？'),
+        function () { deletePriceRevisionConfirmed(contractId, month); },
+        { title: SES.i18n.t('common.deleteConfirmTitle', '削除確認'),
+          confirmButtonText: SES.i18n.t('common.delete', '削除'),
+          confirmButtonColor: '#dc3545' });
+}
+
+function deletePriceRevisionConfirmed(contractId, month) {
     return fetch(`/api/contracts/${contractId}/price-revisions/${month}`, {
         method: 'DELETE', headers: SES.csrf.header()
     }).then(res => res.json()).then(data => {

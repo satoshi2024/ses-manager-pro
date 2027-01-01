@@ -10,7 +10,7 @@
 <div layout:fragment="content">
     <div class="gl-header d-flex flex-wrap justify-content-between align-items-center mb-3 gap-2">
         <div class="gl-header-title">
-            <h4 class="mb-0" th:text="#{gl.entries.title}">仕訳・下書き</h4>
+            <h4 class="mb-0"><i class="bi bi-journal-plus me-2 text-primary" aria-hidden="true"></i><th:block th:text="#{gl.entries.title}">仕訳・下書き</th:block></h4>
             <div class="text-muted small" th:text="#{gl.entries.subtitle}">借方と貸方の一致、確定後の改ざん防止、反対仕訳による取消・訂正、ひな形、証憑</div>
         </div>
         <div class="d-flex flex-wrap align-items-center gap-2">
@@ -55,8 +55,8 @@
             <div class="card mb-3">
                 <div class="card-body">
                     <form id="searchForm" class="row g-2 align-items-end">
-                        <div class="col-md-2"><label for="epFrom" class="form-label small" th:text="#{gl.book.dateFrom}">開始日</label><input type="date" id="epFrom" class="form-control form-control-sm"></div>
-                        <div class="col-md-2"><label for="epTo" class="form-label small" th:text="#{gl.book.dateTo}">終了日</label><input type="date" id="epTo" class="form-control form-control-sm"></div>
+                        <div class="col-md-2"><label for="epFrom" class="form-label small" th:text="#{gl.book.dateFrom}">取引日開始</label><input type="date" id="epFrom" class="form-control form-control-sm"></div>
+                        <div class="col-md-2"><label for="epTo" class="form-label small" th:text="#{gl.book.dateTo}">取引日終了</label><input type="date" id="epTo" class="form-control form-control-sm"></div>
                         <div class="col-md-3"><label for="epSummary" class="form-label small" th:text="#{gl.entry.summary}">摘要</label><input type="text" id="epSummary" class="form-control form-control-sm"></div>
                         <div class="col-md-2"><label for="epType" class="form-label small" th:text="#{gl.entry.type}">種別</label>
                             <select id="epType" class="form-select form-select-sm">

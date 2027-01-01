@@ -34,6 +34,46 @@
         }
     }
 
+    /**
+     * 確認ダイアログ（#1745）。通常画面と同じ SweetAlert2 でテーマ・ボタン文言をそろえる。
+     * 独立 layout（security/fragments・password/change）でも SweetAlert2 を読むため通常はそちらを使い、
+     * 読めていない時だけ window.confirm に落とす（確認自体は省略しない）。
+     * ボタン文言は step-up の form の data-*（画面の言語）から取る。
+     */
+    async function confirm(message, confirmText) {
+        if (!window.Swal || typeof window.Swal.fire !== 'function') {
+            return window.confirm(message);
+        }
+        var form = document.getElementById('step-up-form');
+        var dataset = (form && form.dataset) || {};
+        var dark = document.documentElement
+            && document.documentElement.getAttribute('data-bs-theme') !== 'light';
+        var options = {
+            text: message,
+            icon: 'warning',
+            showCancelButton: true,
+            reverseButtons: true,
+            confirmButtonText: confirmText || dataset.msgConfirm || 'OK',
+            cancelButtonText: dataset.msgCancel || 'Cancel',
+            background: dark ? '#1a2332' : '#ffffff',
+            color: dark ? '#e8eaed' : '#1e293b',
+            confirmButtonColor: '#dc3545',
+            cancelButtonColor: '#6c757d'
+        };
+        // step-up の native modal dialog が開いている間は、その中へ出さないと
+        // top layer の外側が inert になって確認の窓を操作できない。
+        var dialog = document.getElementById('step-up-dialog');
+        if (dialog && dialog.open) {
+            options.target = dialog;
+        }
+        try {
+            var result = await window.Swal.fire(options);
+            return !!(result && result.isConfirmed);
+        } catch (error) {
+            return window.confirm(message);
+        }
+    }
+
     // 直前の確認（step-up）が要る時は、共通の modal で確かめてから同じ操作をやり直す。取り消したら null。
     async function callWithStepUp(method, url, body) {
         var result = await call(method, url, body);
@@ -123,7 +163,7 @@
             }
             // 全ての端末の省略を終えて login へ戻る。次の login は確認コードの画面を通り、回復コードを使える
             async function onSignOutAll() {
-                if (!window.confirm(form.dataset.msgSignOutAll || '')) {
+                if (!await confirm(form.dataset.msgSignOutAll || '', signOutAll.textContent.trim())) {
                     return;
                 }
                 signOutAll.disabled = true;
@@ -189,6 +229,7 @@
     }
 
     window.SesSecurity = {
+        confirm: confirm,
         call: call,
         callWithStepUp: callWithStepUp,
         stepUp: stepUp,

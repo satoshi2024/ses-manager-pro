@@ -229,6 +229,7 @@ $(function () {
         info.html(GL.esc(info.text()) + typeLines.join(''));
 
         const unmapped = view.unmappedAccounts || [];
+        attachFreeeAccountSuggest(unmapped);
         $('#cmpUnmappedCard').toggleClass('d-none', unmapped.length === 0);
         $('#cmpUnmappedBody').html(unmapped.map(function (u, i) {
             return '<tr><td>' + GL.esc(u.freeeAccountName)
@@ -328,6 +329,39 @@ $(function () {
                 + '</tbody></table></div>');
         }
     }
+
+    /**
+     * 科目対応の追加フォームのfreee科目名に、未対応科目の候補を出す（#1746）。
+     * 候補を選ぶとfreee側のID（hidden）も決まる。候補に無い名前へ書き換えたら
+     * 古いIDを残さず、IDなし（科目名だけ）の登録に戻す。
+     */
+    function attachFreeeAccountSuggest(unmapped) {
+        const input = document.getElementById('cmpMapFreeeName');
+        if (!input || !window.SES || !SES.autocomplete
+                || typeof SES.autocomplete.attach !== 'function') return;
+        const items = (unmapped || [])
+            .filter(function (u) { return u.freeeAccountName; })
+            .map(function (u) { return { id: u.freeeAccountItemId, value: u.freeeAccountName }; });
+        SES.autocomplete.attach(input, {
+            items: items,
+            onSelect: function (item) {
+                $('#cmpMapFreeeId').val(item.id == null ? '' : item.id);
+                input.value = item.value;
+            }
+        });
+    }
+
+    $('#cmpMapFreeeName').on('input', function () {
+        // 候補で選んだ科目名と違う文字になったら、対応するIDはもう当てにならない
+        const selectedId = $('#cmpMapFreeeId').val();
+        if (!selectedId) return;
+        const typed = $(this).val();
+        const stillMatches = ((view && view.unmappedAccounts) || []).some(function (u) {
+            return String(u.freeeAccountItemId) === String(selectedId)
+                && u.freeeAccountName === typed;
+        });
+        if (!stillMatches) $('#cmpMapFreeeId').val('');
+    });
 
     function loadAccounts() {
         return GL.api('/api/general-ledger/accounts?legalEntityId=' + entityId + '&includeDisabled=true')
@@ -485,8 +519,20 @@ $(function () {
     });
 
     $(document).on('click', '.cmp-delete-mapping', function () {
-        GL.api('/api/general-ledger/comparison/mappings/' + $(this).data('id'), { method: 'DELETE' })
-            .then(load).fail(GL.notifyError);
+        const mappingId = $(this).data('id');
+        const cells = $(this).closest('tr').find('td');
+        const label = [cells.eq(0).text().trim(), cells.eq(2).text().trim()]
+            .filter(function (v) { return v; }).join(' → ');
+        SES.util.confirm(
+            SES.i18n.t('gl.comparison.mappingDeleteConfirm', [label],
+                '科目対応「' + label + '」を削除しますか？'),
+            function () {
+                GL.api('/api/general-ledger/comparison/mappings/' + mappingId, { method: 'DELETE' })
+                    .then(load).fail(GL.notifyError);
+            },
+            { title: SES.i18n.t('common.deleteConfirmTitle', '削除確認'),
+              confirmButtonText: SES.i18n.t('common.delete', '削除'),
+              confirmButtonColor: '#dc3545' });
     });
 
     $('#cmpMappingForm').on('submit', function (e) {
@@ -517,6 +563,9 @@ $(function () {
 
     GL.loadLegalEntities('#glLegalEntitySelect', function (id) {
         entityId = id;
+        // 法人を変えたら前の法人の科目名・hidden IDを持ち越さない
+        $('#cmpMapFreeeName').val('');
+        $('#cmpMapFreeeId').val('');
         refreshAll();
     }).then(function (id) {
         entityId = id;

@@ -34,20 +34,22 @@
                     <h5 class="mb-0 text-light"><i class="bi bi-info-circle me-2"></i><th:block th:text="#{common.basicInfo}">基本情報</th:block></h5>
                 </div>
                 <div class="card-body text-light">
-                    <table class="table table-borderless table-dark table-sm mb-0">
-                        <tbody>
-                            <tr><th style="width: 140px;" class="text-muted" th:text="#{candidate.name}">氏名</th><td id="info-name">-</td></tr>
-                            <tr><th class="text-muted" th:text="#{candidate.currentStage}">ステージ</th><td id="info-currentStage">-</td></tr>
-                            <tr><th class="text-muted" th:text="#{candidate.contactEmail}">連絡先メール</th><td id="info-contactEmail">-</td></tr>
-                            <tr><th class="text-muted" th:text="#{candidate.contactPhone}">連絡先電話番号</th><td id="info-contactPhone">-</td></tr>
-                            <tr><th class="text-muted" th:text="#{candidate.desiredRate}">希望単価</th><td id="info-desiredRate">-</td></tr>
-                            <tr><th class="text-muted" th:text="#{candidate.source}">情報源</th><td id="info-source">-</td></tr>
-                            <tr><th class="text-muted" th:text="#{candidate.nextActionDate}">次アクション予定日</th><td id="info-nextActionDate">-</td></tr>
-                            <tr><th class="text-muted" th:text="#{interview.next}">次の面談</th><td><span id="info-nextInterview">-</span>
-                                <a id="link-register-interview" th:if="${allowedMenus != null and allowedMenus.contains('interview')}" class="ms-2" href="/interview/list" th:text="#{interview.register}">面談を登録</a></td></tr>
-                            <tr id="row-convertedEngineer" class="d-none"><th class="text-muted" th:text="#{candidate.convertedEngineerId}">変換済みエンジニアID</th><td id="info-convertedEngineerId">-</td></tr>
-                        </tbody>
-                    </table>
+                    <div class="table-responsive">
+                        <table class="table table-borderless table-dark table-sm mb-0">
+                            <tbody>
+                                <tr><th style="width: 140px;" class="text-muted" th:text="#{candidate.name}">氏名</th><td id="info-name">-</td></tr>
+                                <tr><th class="text-muted" th:text="#{candidate.currentStage}">ステージ</th><td id="info-currentStage">-</td></tr>
+                                <tr><th class="text-muted" th:text="#{candidate.contactEmail}">連絡先メール</th><td id="info-contactEmail">-</td></tr>
+                                <tr><th class="text-muted" th:text="#{candidate.contactPhone}">連絡先電話番号</th><td id="info-contactPhone">-</td></tr>
+                                <tr><th class="text-muted" th:text="#{candidate.desiredRate}">希望単価</th><td id="info-desiredRate">-</td></tr>
+                                <tr><th class="text-muted" th:text="#{candidate.source}">情報源</th><td id="info-source">-</td></tr>
+                                <tr><th class="text-muted" th:text="#{candidate.nextActionDate}">次アクション予定日</th><td id="info-nextActionDate">-</td></tr>
+                                <tr><th class="text-muted" th:text="#{interview.next}">次の面談</th><td><span id="info-nextInterview">-</span>
+                                    <a id="link-register-interview" th:if="${allowedMenus != null and allowedMenus.contains('interview')}" class="ms-2" href="/interview/list" th:text="#{interview.register}">面談を登録</a></td></tr>
+                                <tr id="row-convertedEngineer" class="d-none"><th class="text-muted" th:text="#{candidate.convertedEngineerId}">変換済みエンジニアID</th><td id="info-convertedEngineerId">-</td></tr>
+                            </tbody>
+                        </table>
+                    </div>
                 </div>
             </div>
         </div>

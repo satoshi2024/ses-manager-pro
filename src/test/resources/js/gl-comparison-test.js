@@ -30,8 +30,12 @@ function element(selector) {
   }
   return elements[selector];
 }
+const freeeNameInput = { value: '' };
+let suggestOptions = null;
+let entityChangeCallback = null;
 const documentStub = {
-  on(event, selector, handler) { delegated[event + ' ' + selector] = handler; }
+  on(event, selector, handler) { delegated[event + ' ' + selector] = handler; },
+  getElementById(id) { return id === 'cmpMapFreeeName' ? freeeNameInput : null; }
 };
 function $(arg) {
   if (typeof arg === 'function') { arg(); return undefined; }
@@ -107,7 +111,7 @@ const GL = {
   esc, yen: v => String(v), canOpenMenu: () => true,
   currentMonth: () => '2026-08',
   notifyError: e => { throw e; },
-  loadLegalEntities(selector, callback) { callback(1); return chain(Promise.resolve(1)); },
+  loadLegalEntities(selector, callback) { entityChangeCallback = callback; callback(1); return chain(Promise.resolve(1)); },
   api(path, options) {
     apiCalls.push({ path, options });
     if (path.startsWith('/api/general-ledger/accounts')) {
@@ -151,6 +155,9 @@ const box = {
   console, $, GL, URLSearchParams, encodeURIComponent,
   FormData,
   SES: {
+    autocomplete: {
+      attach(input, options) { suggestOptions = options; }
+    },
     i18n: {
       t: (key, ...args) => {
         let msg = typeof args[args.length - 1] === 'string' ? args.pop() : key;
@@ -305,6 +312,29 @@ function fakeCell(targetKey, code, memo) {
   const staleHtml = element('#cmpSnapshotInfo').html();
   assert(staleHtml.includes('集計途中'), staleHtml);
   assert(!staleHtml.includes('cmp-record-empty'), '集計途中の区分に0件記録ボタンが出ている: ' + staleHtml);
+
+  // #1746: 候補を選ぶとhidden IDが入り、名前を書き換えるとIDが消える
+  assert(suggestOptions, 'freee科目名の候補が付けられていない');
+  assert(suggestOptions.items.some(item => item.id === 999 && item.value === '未対応科目'),
+    '候補に未対応科目が無い: ' + JSON.stringify(suggestOptions.items));
+  suggestOptions.onSelect({ id: 999, value: '未対応科目' });
+  assert.strictEqual(String(element('#cmpMapFreeeId').val()), '999', '候補選択でhidden IDが入らない');
+  assert.strictEqual(freeeNameInput.value, '未対応科目');
+  element('#cmpMapFreeeName').val('未対応科目');
+  element('#cmpMapFreeeName').handlers.input.call({ __jq: { val: () => '未対応科目' } });
+  assert.strictEqual(String(element('#cmpMapFreeeId').val()), '999', '同じ名前のままなのにIDが消えた');
+  element('#cmpMapFreeeName').val('書き換えた科目');
+  freeeNameInput.value = '書き換えた科目';
+  element('#cmpMapFreeeName').handlers.input.call({ __jq: { val: () => '書き換えた科目' } });
+  assert.strictEqual(element('#cmpMapFreeeId').val(), '', '名前を書き換えても古いIDが残る');
+
+  // 法人を変えたら科目名とhidden IDの両方を空にする
+  suggestOptions.onSelect({ id: 999, value: '未対応科目' });
+  element('#cmpMapFreeeName').val('未対応科目');
+  entityChangeCallback(2);
+  await settle();
+  assert.strictEqual(element('#cmpMapFreeeName').val(), '', '法人切替で科目名が残る');
+  assert.strictEqual(element('#cmpMapFreeeId').val(), '', '法人切替でhidden IDが残る');
 
   // 15: 選択すれば保存できる
   element('#cmpMapAccount').val('22');

@@ -340,16 +340,18 @@
                         <span th:text="#{invoice.bulkReminder.failed}">失敗</span>: <span id="bulkFailedCount" class="text-danger fw-bold"></span>
                     </div>
                     <p class="small text-muted" th:text="#{invoice.bulkReminder.acceptedHint}">送信受付の行は送信処理中です。</p>
-                    <table class="table table-sm table-bordered" id="bulkReminderResultTable">
-                        <thead>
-                            <tr>
-                                <th th:text="#{invoice.table.invoiceNumber}">請求書番号</th>
-                                <th th:text="#{invoice.table.status}">ステータス</th>
-                                <th th:text="#{invoice.bulkReminder.reason}">理由</th>
-                            </tr>
-                        </thead>
-                        <tbody></tbody>
-                    </table>
+                    <div class="table-responsive">
+                        <table class="table table-sm table-bordered" id="bulkReminderResultTable">
+                            <thead>
+                                <tr>
+                                    <th th:text="#{invoice.table.invoiceNumber}">請求書番号</th>
+                                    <th th:text="#{invoice.table.status}">ステータス</th>
+                                    <th th:text="#{invoice.bulkReminder.reason}">理由</th>
+                                </tr>
+                            </thead>
+                            <tbody></tbody>
+                        </table>
+                    </div>
                 </div>
                 <div class="modal-footer">
                     <button type="button" class="btn btn-outline-secondary" data-bs-dismiss="modal" th:text="#{common.btn.cancel}">閉じる</button>

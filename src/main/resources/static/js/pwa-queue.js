@@ -1633,13 +1633,40 @@
         await render();
     }
 
+    /**
+     * 競合データの上書き再送の確認（#1745）。通常画面では SweetAlert2 でテーマ・ボタン文言をそろえ、
+     * SweetAlert2 の無い offline.html では window.confirm に落とす（確認自体は省略しない）。
+     */
+    async function confirmReapply() {
+        const message = uiText('pwa.queue.reapplyConfirm', '端末の内容でサーバーの内容を上書きして送り直しますか？');
+        if (!window.Swal || typeof window.Swal.fire !== 'function') {
+            return window.confirm(message);
+        }
+        const ses = window.SES;
+        const theme = ses && ses.swal && typeof ses.swal.themeConfig === 'function'
+            ? ses.swal.themeConfig() : {};
+        try {
+            const result = await window.Swal.fire(Object.assign({}, theme, {
+                text: message,
+                icon: 'warning',
+                showCancelButton: true,
+                reverseButtons: true,
+                confirmButtonText: uiText('common.btn.confirm', '確定する'),
+                cancelButtonText: uiText('common.cancel', 'キャンセル')
+            }));
+            return !!(result && result.isConfirmed);
+        } catch (_) {
+            return window.confirm(message);
+        }
+    }
+
     async function reapplyConflict(clientRequestId) {
         const ticket = scopeTicket();
         const record = (await readAllowedRecords()).find(candidate => candidate.clientRequestId === clientRequestId);
         if (!ticketIsCurrent(ticket) || !record || record.userScope !== state.scope || record.status !== 'CONFLICT') return;
         const serverVersion = Number(record.conflict && record.conflict.serverVersion);
         if (!Number.isInteger(serverVersion) || serverVersion < 0) return;
-        if (!window.confirm(uiText('pwa.queue.reapplyConfirm', '端末の内容でサーバーの内容を上書きして送り直しますか？'))) return;
+        if (!await confirmReapply()) return;
         record.baseVersion = serverVersion;
         record.payloadHash = await commandHash(record);
         if (!ticketIsCurrent(ticket)) return;
