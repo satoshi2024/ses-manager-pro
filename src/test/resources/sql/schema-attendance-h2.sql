@@ -236,3 +236,12 @@ INSERT IGNORE INTO m_system_config (config_key, config_value, description) VALUE
   ('leave.sales-notification.types', '有給,特別休暇', '客先報告が必要な休暇種別（承認時に担当営業へ通知）');
 
 SET REFERENTIAL_INTEGRITY TRUE;
+
+-- V318（#1757）: 代行申請の代行者列
+ALTER TABLE t_attendance_month ADD COLUMN IF NOT EXISTS proxy_submitted_by BIGINT;
+
+-- V318（#1757）: 代行申請の代行者列
+ALTER TABLE t_leave_request ADD COLUMN IF NOT EXISTS proxy_user_id BIGINT;
+
+-- V318（#1757）: 代行申請の代行者列
+ALTER TABLE t_employee_attendance ADD COLUMN IF NOT EXISTS proxy_input_by BIGINT;

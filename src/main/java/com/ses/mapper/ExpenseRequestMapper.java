@@ -15,6 +15,51 @@ import java.util.List;
 public interface ExpenseRequestMapper extends BaseMapper<ExpenseRequest> {
 
     /**
+     * 自分が代行した経費下書き（#1757中1）。tenantは要員行で解決し、
+     * 代行者本人・下書き状態の行だけを新しい順に返す。
+     */
+    @Select("""
+        SELECT er.*
+        FROM t_expense_request er
+        INNER JOIN t_engineer e ON e.id = er.engineer_id
+                                AND e.tenant_id = #{tenantId}
+                                AND e.deleted_flag = 0
+        WHERE er.proxy_user_id = #{proxyUserId}
+          AND er.status = '下書き'
+          AND er.deleted_flag = 0
+        ORDER BY er.id DESC
+        LIMIT 100
+        """)
+    java.util.List<ExpenseRequest> selectMyProxyDrafts(@Param("proxyUserId") Long proxyUserId,
+                                                       @Param("tenantId") String tenantId);
+
+    /**
+     * 自分が代行した経費のうち、直して再申請できるもの（PR #1785 再レビュー中2）。
+     * 下書きに加え、申請中で承認が差戻し・却下・取下げの行を返す。代行者本人・
+     * tenant内の要員の行だけに限る。
+     */
+    @Select("""
+        SELECT er.*
+        FROM t_expense_request er
+        INNER JOIN t_engineer e ON e.id = er.engineer_id
+                                AND e.tenant_id = #{tenantId}
+                                AND e.deleted_flag = 0
+        WHERE er.proxy_user_id = #{proxyUserId}
+          AND er.deleted_flag = 0
+          AND (er.status = '下書き'
+               OR (er.status = '申請中' AND EXISTS (
+                     SELECT 1 FROM t_approval_request ar
+                      WHERE ar.id = er.approval_request_id
+                        AND ar.tenant_id = #{tenantId}
+                        AND ar.deleted_flag = 0
+                        AND ar.status IN ('returned', 'rejected', 'withdrawn'))))
+        ORDER BY er.id DESC
+        LIMIT 100
+        """)
+    java.util.List<ExpenseRequest> selectMyProxyApplications(@Param("proxyUserId") Long proxyUserId,
+                                                             @Param("tenantId") String tenantId);
+
+    /**
      * 本人の経費一覧。tenant所有権は要員行（t_engineer.tenant_id）で解決し、
      * account linkは任意（退社で紐付けが履歴へ移っても経費自体は消えない。#765）。
      */

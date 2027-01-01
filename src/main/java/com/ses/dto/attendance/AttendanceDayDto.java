@@ -30,5 +30,9 @@ public class AttendanceDayDto {
     private String workplaceType;
     private String status;
     private String remarks;
+    /** 代行入力の代行者（#1757中4）。本人入力・取込はnull。日次明細で代行入力と分かるよう出す。 */
+    private Long proxyInputBy;
+    /** 代行入力者の氏名（#1757中4）。解決できないときはnull。 */
+    private String proxyInputByName;
     private Integer version;
 }

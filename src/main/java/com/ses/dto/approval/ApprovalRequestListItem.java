@@ -18,5 +18,19 @@ public record ApprovalRequestListItem(Long id, String requestNo, String requestT
                                       LocalDateTime requestedAt, LocalDateTime finalizedAt,
                                       String targetUrl, String requestTypeLabel, String targetLabel, String applicantName,
                                       java.util.List<String> currentApproverNames, boolean myTurn,
-                                      boolean myTurnAsDelegate) {
+                                      boolean myTurnAsDelegate,
+                                      Long proxyApplicantId, String proxyApplicantName) {
+    /** 代行者欄追加前の組み立て互換（#1757）。 */
+    public ApprovalRequestListItem(Long id, String requestNo, String requestType,
+                                   String targetType, Long targetId, Long applicantId,
+                                   java.math.BigDecimal amountSnapshot, String status,
+                                   Integer currentStep, java.time.LocalDateTime requestedAt,
+                                   java.time.LocalDateTime finalizedAt, String targetUrl,
+                                   String requestTypeLabel, String targetLabel, String applicantName,
+                                   java.util.List<String> currentApproverNames, boolean myTurn,
+                                   boolean myTurnAsDelegate) {
+        this(id, requestNo, requestType, targetType, targetId, applicantId, amountSnapshot, status,
+                currentStep, requestedAt, finalizedAt, targetUrl, requestTypeLabel, targetLabel,
+                applicantName, currentApproverNames, myTurn, myTurnAsDelegate, null, null);
+    }
 }

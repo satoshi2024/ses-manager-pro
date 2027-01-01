@@ -82,7 +82,11 @@ public interface ExpenseRequestService {
             /** 支払元銀行口座ID（#1572）。 */
             Long paidBankAccountId,
             /** 今の申請に対する最新の承認・却下・差戻し（#1593）。まだ無ければnull。 */
-            ApprovalDecision approvalDecision) {
+            ApprovalDecision approvalDecision,
+            /** 代行申請の代行者（#1757）。本人申請はnull。 */
+            Long proxyUserId,
+            /** 代行者の氏名（#1757）。 */
+            String proxyUserName) {
 
         /** 会計情報追加前の組み立て互換（#1572）。 */
         public ExpenseRequestDto(Long id, String expenseNo, LocalDate expenseDate, String category,
@@ -97,7 +101,7 @@ public interface ExpenseRequestService {
                     receiptDocumentId, receiptVersionNo, version, status, approvalRequestId, approvalStatus,
                     paidAt, createdAt, engineerId, engineerName, customerName, projectName,
                     approvalComment, learningPlanManaged, receiptDuplicateCount, approvalViewable,
-                    null, null, null, null, null, null, null, null, null, null);
+                    null, null, null, null, null, null, null, null, null, null, null, null);
         }
 
         /** 関連顧客・案件名を持たない従来の組み立て（#395 で名前を追加する前の呼び出し互換）。 */
@@ -110,7 +114,7 @@ public interface ExpenseRequestService {
             this(id, expenseNo, expenseDate, category, amount, customerId, projectId, description,
                     receiptDocumentId, receiptVersionNo, version, status, approvalRequestId, approvalStatus,
                     paidAt, createdAt, engineerId, engineerName, null, null, null, false, 0, false,
-                    null, null, null, null, null, null, null, null, null, null);
+                    null, null, null, null, null, null, null, null, null, null, null, null);
         }
 
         /** 却下・差戻し理由を持たない従来の組み立て（#734で追加する前の呼び出し互換）。 */
@@ -123,7 +127,7 @@ public interface ExpenseRequestService {
             this(id, expenseNo, expenseDate, category, amount, customerId, projectId, description,
                     receiptDocumentId, receiptVersionNo, version, status, approvalRequestId, approvalStatus,
                     paidAt, createdAt, engineerId, engineerName, customerName, projectName, null, false, 0, false,
-                    null, null, null, null, null, null, null, null, null, null);
+                    null, null, null, null, null, null, null, null, null, null, null, null);
         }
     }
 
@@ -195,6 +199,49 @@ public interface ExpenseRequestService {
 
     /** training serviceが実費statusを確認するための正本取得。金額を別管理しない。 */
     com.ses.entity.ExpenseRequest getEntity(Long id);
+
+    // ----------------------------------------------------------------
+    // 代行申請（#1757。管理者・HRが対象要員を指定する。申請者は対象者本人）
+    // ----------------------------------------------------------------
+
+    /** 代行下書き作成。HRは担当法人内の要員だけを対象にできる。 */
+    ExpenseRequestDto createDraftOnBehalf(Long engineerId, ExpenseDraftCommand command);
+
+    /** 代行下書きの提出。代行者本人だけが提出でき、代行者は自己承認できない。 */
+    ExpenseRequestDto submitOnBehalf(Long id);
+
+    /**
+     * 自分が代行した下書きの一覧（#1757中1）。再読み込み後も下書きへ戻れるよう、
+     * 代行者本人の下書きだけを返す。他人の代行下書きは含めない。
+     */
+    default java.util.List<ExpenseRequestDto> listMyProxyDrafts() {
+        return java.util.List.of();
+    }
+
+    /**
+     * 自分が代行した下書き・差戻し・却下・取下げの一覧（PR #1785 再レビュー中2）。
+     * 代行者本人が画面から直して再申請できるものだけを返す。他人の代行申請は含めない。
+     */
+    default java.util.List<ExpenseRequestDto> listMyProxyApplications() {
+        return java.util.List.of();
+    }
+
+    /** 代行下書きへの領収書添付。代行者本人だけが行える。 */
+    ExpenseRequestDto attachReceiptOnBehalf(Long id, String originalName, String contentType,
+                                            InputStream content);
+
+    /**
+     * 代行した経費の修正（下書き・差戻し等）。代行者本人だけが行える（PR #1785 review 高3）。
+     * engineerId は画面が対象として送った要員で、下書きの要員と違えば400で拒否する
+     * （別の要員の内容を最初の要員の名義で提出させない。再レビュー高3）。
+     */
+    ExpenseRequestDto updateDraftOnBehalf(Long id, Long engineerId, ExpenseDraftCommand command);
+
+    /** 代行した経費の取下げ。代行者本人だけが行える（PR #1785 review 高3）。 */
+    ExpenseRequestDto withdrawOnBehalf(Long id, String comment);
+
+    /** 代行した経費の差戻し再申請。代行者本人だけが行える（PR #1785 review 高3）。 */
+    ExpenseRequestDto resubmitOnBehalf(Long id);
 
     /** 会計連携済→支払済（状態CAS）。支払い通知EXPENSE_PAIDを本人へ発行する。 */
     ExpenseRequestDto markPaid(Long id);

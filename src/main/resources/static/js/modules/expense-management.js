@@ -2,7 +2,9 @@
 document.addEventListener('DOMContentLoaded', () => {
     const form = document.getElementById('searchForm');
     if (form) form.addEventListener('submit', (e) => { e.preventDefault(); loadExpenses(1); });
-    loadExpenses(1);
+    // HRは代行申請だけ（一覧APIは従来どおり管理者・マネージャーだけ。#1757）
+    if (form) loadExpenses(1);
+    initExpenseProxy();
     // 承認詳細からの遷移（#746）: openId の経費申請の詳細を開く。
     const openId = new URLSearchParams(window.location.search).get('openId');
     if (openId && /^\d+$/.test(openId)) openExpenseDetail(openId);
@@ -61,7 +63,7 @@ function renderExpenses(rows) {
         const statusText = displayStatus(row);
         tr.innerHTML = `
             <td class="ps-4 text-nowrap">${SES.escapeHtml(row.expenseNo || ('EX-' + row.id))}</td>
-            <td class="text-nowrap">${SES.escapeHtml(row.engineerName || '-')}</td>
+            <td class="text-nowrap">${SES.escapeHtml(row.engineerName || '-')}${row.proxyUserId ? ' <span class="status-badge status-warning text-nowrap">' + SES.escapeHtml(SES.i18n.t('proxy.badge', '代行')) + '</span> <span class="text-muted small">' + SES.escapeHtml(row.proxyUserName || row.proxyUserId) + '</span>' : ''}</td>
             <td class="text-nowrap">${SES.escapeHtml(row.expenseDate || '-')}</td>
             <td class="text-nowrap">${SES.escapeHtml(expenseCategoryLabel(row.category))}</td>
             <td class="text-truncate" style="max-width: 320px;" title="${SES.escapeHtml(row.description || '')}">${SES.escapeHtml(row.description || '-')}</td>
@@ -279,5 +281,303 @@ function markPaid(id) {
                 SES.toast.success(SES.i18n.t('expense.markedPaid', '支払済にしました'));
                 loadExpenses(expensePage.current);
             }).catch(() => { /* SES.apiが共通トーストを表示 */ });
+    });
+}
+
+// 代行申請（#1757）: 下書き作成→領収書添付→提出をこのカード内で完結させる。
+// 中1: 添付・提出の失敗は理由をtoastで出し、下書きがある間は新規作成せず同じ下書きを
+// 再利用する（重複作成防止）。再読み込み後は自分の代行申請一覧から再開できる。
+// 再レビュー高3: 開いている申請の要員は固定し、選び直した別の要員の内容を
+// 最初の要員の名義で提出させない。要員を変えるには「新しく作る」で離れる。
+// 再レビュー中2: 一覧には差戻し・却下・取下げも出し、直して再申請できる。
+let expenseProxyDraftId = null;
+let expenseProxyEngineerId = null;
+let expenseProxyApprovalStatus = null;
+function initExpenseProxy() {
+    const createBtn = document.getElementById('expenseProxyCreate');
+    if (!createBtn) return;
+    const select = document.getElementById('expenseProxyEngineer');
+    const submitDraftBtn = document.getElementById('expenseProxySubmitDraft');
+    const newDraftBtn = document.getElementById('expenseProxyNewDraft');
+    // 再レビュー3回目低1: 修正保存（PUT）の待機中に別の申請を開くと、保存後に
+    // 読み直したidでそちらが再申請されてしまう。処理中は再開・再申請・
+    // 「新しく作る」等の関連ボタンを無効にし、完了・失敗で戻す。
+    let expenseProxyBusy = false;
+    let expenseProxyResumeButtons = [];
+    function setProxyBusy(busy) {
+        expenseProxyBusy = busy;
+        [createBtn, submitDraftBtn, newDraftBtn].concat(expenseProxyResumeButtons)
+            .forEach(btn => { if (btn) btn.disabled = busy; });
+    }
+    // 中2: 休職中の要員も代行対象に選べるよう含める。
+    SES.api.get('/api/engineers/options?includeOnLeave=true').then(rows => {
+        (rows || []).forEach(e => {
+            const opt = document.createElement('option');
+            opt.value = e.id;
+            opt.textContent = e.name || '';
+            select.appendChild(opt);
+        });
+        // 候補の読み込み前に再開していた場合は、固定した要員を選び直して固定し直す。
+        if (expenseProxyDraftId && expenseProxyEngineerId != null) {
+            select.value = String(expenseProxyEngineerId);
+            select.disabled = true;
+        }
+    }).catch(() => { /* SES.apiが共通トーストを表示 */ });
+
+    function showDraftActions() {
+        if (submitDraftBtn) {
+            submitDraftBtn.classList.toggle('d-none', !expenseProxyDraftId);
+            submitDraftBtn.textContent = expenseProxyApprovalStatus === 'returned'
+                ? SES.i18n.t('my.expense.resubmit', '再申請')
+                : SES.i18n.t('expense.proxy.submitDraft', '代行提出');
+        }
+        if (newDraftBtn) newDraftBtn.classList.toggle('d-none', !expenseProxyDraftId);
+        // 開いている間は要員選択を固定する（高3）。
+        select.disabled = Boolean(expenseProxyDraftId);
+    }
+    function setProxyEditing(id, engineerId, approvalStatus) {
+        expenseProxyDraftId = id;
+        expenseProxyEngineerId = engineerId != null ? Number(engineerId) : null;
+        expenseProxyApprovalStatus = approvalStatus || null;
+        showDraftActions();
+    }
+    // 中1: 「自動（科目の既定）」はnullを送り、交通費の公共交通機関特例など
+    // サーバーの科目既定を効かせる。明示選択（NONE含む）はそのまま送る。
+    function ledgerOnlyReasonValue() {
+        const reasonEl = document.getElementById('expenseProxyLedgerOnlyReason');
+        return reasonEl && reasonEl.value ? reasonEl.value : null;
+    }
+    function clearProxyInputs() {
+        ['expenseProxyEngineer', 'expenseProxyDate', 'expenseProxyAmount',
+            'expenseProxyDescription', 'expenseProxyCounterparty', 'expenseProxyInvoiceRegNo',
+            'expenseProxyReceipt'].forEach(id => {
+            const el = document.getElementById(id);
+            if (el) el.value = '';
+        });
+        const reason = document.getElementById('expenseProxyLedgerOnlyReason');
+        if (reason) reason.value = '';
+    }
+    function startNewProxyDraft() {
+        if (expenseProxyBusy) return;
+        setProxyEditing(null, null, null);
+        clearProxyInputs();
+        loadMyProxyDrafts();
+    }
+    function attachReceipt(draftId) {
+        const fileInput = document.getElementById('expenseProxyReceipt');
+        const file = fileInput.files && fileInput.files[0];
+        if (!file) return Promise.resolve(false);
+        const formData = new FormData();
+        formData.append('file', file);
+        return fetch('/api/expense-requests/' + encodeURIComponent(draftId) + '/proxy-receipt', {
+            method: 'POST',
+            headers: SES.csrf.header(),
+            body: formData
+        }).then(r => r.json().catch(() => { throw new Error(SES.i18n.t('expense.proxy.receiptFailed', '領収書の添付に失敗しました')); }))
+            .then(data => {
+                if (data.code !== 200) {
+                    throw new Error(data.message || SES.i18n.t('expense.proxy.receiptFailed', '領収書の添付に失敗しました'));
+                }
+                return true;
+            }).catch(error => {
+                // 生fetchの失敗は共通トーストが無いため、画面側で理由を出す印を付ける。
+                error.proxyReceipt = true;
+                throw error;
+            });
+    }
+    // 再開した下書きは、提出前に現在の入力で更新する（編集した金額等が旧値のまま
+    // 提出されないようにする。代行修正APIは代行者本人だけが使える）。
+    function updateDraftFromInputs(draftId, engineerId) {
+        // 高3: 固定した要員と選択が食い違う状態（disabledを外す等の操作含む）では
+        // 更新も提出もしない。別の要員で始めるには「新しく作る」を使う。
+        // 低1: id・要員は呼び出し側で最初に変数へ取った値を使う（後で読み直さない）。
+        if (engineerId != null && String(select.value) !== String(engineerId)) {
+            SES.toast.error(SES.i18n.t('error.proxy.engineerMismatch',
+                '対象要員が申請の要員と一致しません。要員を変える場合は「新しく作る」から始めてください'));
+            return null;
+        }
+        const expenseDate = document.getElementById('expenseProxyDate').value;
+        const amount = document.getElementById('expenseProxyAmount').value;
+        if (!expenseDate) {
+            SES.toast.error(SES.i18n.t('error.expense.dateRequired', '経費日を入力してください'));
+            return null;
+        }
+        if (!amount) {
+            SES.toast.error(SES.i18n.t('error.expense.amountRequired', '金額を入力してください'));
+            return null;
+        }
+        const regNoEl = document.getElementById('expenseProxyInvoiceRegNo');
+        const regNo = regNoEl ? regNoEl.value.trim() : '';
+        const counterpartyEl = document.getElementById('expenseProxyCounterparty');
+        return SES.api.put('/api/expense-requests/' + encodeURIComponent(draftId) + '/proxy', {
+            engineerId: engineerId,
+            expenseDate: expenseDate,
+            category: document.getElementById('expenseProxyCategory').value,
+            amount: Number(amount),
+            description: document.getElementById('expenseProxyDescription').value || null,
+            counterpartyName: counterpartyEl && counterpartyEl.value.trim() ? counterpartyEl.value.trim() : null,
+            invoiceRegNo: regNo || null,
+            hasInvoiceReg: regNo ? 1 : null,
+            ledgerOnlyReason: ledgerOnlyReasonValue()
+        });
+    }
+    function submitDraft(draftId, approvalStatus) {
+        // 差戻しは修正済み内容で再申請（proxy-resubmit）。下書き・却下・取下げは
+        // 修正で下書きへ戻っているため通常の代行提出（proxy-submit）。
+        // 低1: 状態は最初に変数へ取った値で判定し、保存後に読み直さない。
+        const endpoint = approvalStatus === 'returned' ? '/proxy-resubmit' : '/proxy-submit';
+        return attachReceipt(draftId)
+            .then(() => SES.api.post('/api/expense-requests/' + encodeURIComponent(draftId) + endpoint, {}))
+            .then(() => {
+                SES.toast.success(SES.i18n.t('proxy.success', '代行申請を受け付けました'));
+                // 別の申請が開かれていたら、その入力・編集状態は消さない。
+                if (expenseProxyDraftId === draftId) {
+                    setProxyEditing(null, null, null);
+                    clearProxyInputs();
+                }
+                loadMyProxyDrafts();
+                if (document.getElementById('searchForm')) loadExpenses(1);
+            });
+    }
+    function reportProxyError(error) {
+        // SES.api経由の失敗は共通トースト済みのことがあるため、領収書fetch等の
+        // 生の失敗だけ理由を出す（二重表示を避ける）。
+        if (error && error.proxyReceipt) {
+            SES.toast.error(SES.errorText(error, SES.i18n.t('expense.proxy.receiptFailed', '領収書の添付に失敗しました')));
+        }
+        showDraftActions();
+    }
+    function loadMyProxyDrafts() {
+        const box = document.getElementById('expenseProxyDrafts');
+        if (!box) return;
+        SES.api.get('/api/expense-requests/proxy/applications').then(rows => {
+            box.innerHTML = '';
+            expenseProxyResumeButtons = [];
+            (rows || []).forEach(row => {
+                const item = document.createElement('div');
+                item.className = 'd-flex flex-wrap align-items-center gap-2 small mt-2';
+                const label = document.createElement('span');
+                label.textContent = (row.engineerName || row.engineerId || '-')
+                    + ' / ' + displayStatus(row)
+                    + ' / ' + (row.expenseDate || '-')
+                    + ' / ' + SES.util.formatCurrency(row.amount)
+                    + (row.description ? ' / ' + row.description : '')
+                    + (row.approvalComment ? ' / ' + row.approvalComment : '');
+                const resume = document.createElement('button');
+                resume.type = 'button';
+                resume.className = 'btn btn-sm btn-outline-success text-nowrap';
+                resume.textContent = row.status === '下書き'
+                    ? SES.i18n.t('expense.proxy.resumeDraft', 'この下書きを再開')
+                    : SES.i18n.t('expense.proxy.editAndResubmit', '直して再申請');
+                // 低1: 処理中に作り直された一覧のボタンも無効のまま出す。
+                resume.disabled = expenseProxyBusy;
+                expenseProxyResumeButtons.push(resume);
+                resume.addEventListener('click', () => {
+                    if (expenseProxyBusy) return;
+                    // 3回目中1: 前の申請で選んだ領収書を残さない。添付に失敗して
+                    // 入力欄に残った別要員のファイルが、再開した申請へ添付される。
+                    const receipt = document.getElementById('expenseProxyReceipt');
+                    if (receipt) receipt.value = '';
+                    setProxyEditing(row.id, row.engineerId, row.approvalStatus);
+                    if (row.engineerId != null) select.value = String(row.engineerId);
+                    document.getElementById('expenseProxyDate').value = row.expenseDate || '';
+                    document.getElementById('expenseProxyCategory').value = row.category || '交通費';
+                    document.getElementById('expenseProxyAmount').value = row.amount != null ? row.amount : '';
+                    document.getElementById('expenseProxyDescription').value = row.description || '';
+                    const counterparty = document.getElementById('expenseProxyCounterparty');
+                    if (counterparty) counterparty.value = row.counterpartyName || '';
+                    const regNo = document.getElementById('expenseProxyInvoiceRegNo');
+                    if (regNo) regNo.value = row.invoiceRegNo || '';
+                    const reason = document.getElementById('expenseProxyLedgerOnlyReason');
+                    if (reason) reason.value = row.ledgerOnlyReason || '';
+                    showDraftActions();
+                    SES.toast.success(row.status === '下書き'
+                        ? SES.i18n.t('expense.proxy.draftResumed', '代行下書きを再開しました。領収書を添付して提出してください。')
+                        : SES.i18n.t('expense.proxy.applicationResumed', '代行申請を再開しました。内容を直して再申請してください。'));
+                });
+                item.appendChild(label);
+                item.appendChild(resume);
+                box.appendChild(item);
+            });
+        }).catch(() => { /* SES.apiが共通トーストを表示 */ });
+    }
+    loadMyProxyDrafts();
+
+    createBtn.addEventListener('click', () => {
+        if (expenseProxyBusy) return;
+        // 下書きがある間は新しく作らず、同じ下書きへ添付・提出する（重複作成防止）。
+        if (expenseProxyDraftId) {
+            // 低1: id・要員・状態を最初に変数へ取り、保存後に読み直さない。
+            const draftId = expenseProxyDraftId;
+            const engineerId = expenseProxyEngineerId;
+            const approvalStatus = expenseProxyApprovalStatus;
+            const update = updateDraftFromInputs(draftId, engineerId);
+            if (!update) return;
+            setProxyBusy(true);
+            update.then(() => submitDraft(draftId, approvalStatus))
+                .catch(reportProxyError)
+                .finally(() => { setProxyBusy(false); });
+            return;
+        }
+        const engineerId = select.value;
+        const expenseDate = document.getElementById('expenseProxyDate').value;
+        const amount = document.getElementById('expenseProxyAmount').value;
+        // 低1: 足りない項目ごとに文言を分ける。
+        if (!engineerId) {
+            SES.toast.error(SES.i18n.t('error.proxy.engineerRequired', '代行申請の対象要員を指定してください'));
+            return;
+        }
+        if (!expenseDate) {
+            SES.toast.error(SES.i18n.t('error.expense.dateRequired', '経費日を入力してください'));
+            return;
+        }
+        if (!amount) {
+            SES.toast.error(SES.i18n.t('error.expense.amountRequired', '金額を入力してください'));
+            return;
+        }
+        const regNoEl = document.getElementById('expenseProxyInvoiceRegNo');
+        const regNo = regNoEl ? regNoEl.value.trim() : '';
+        const counterpartyEl = document.getElementById('expenseProxyCounterparty');
+        setProxyBusy(true);
+        SES.api.post('/api/expense-requests/proxy', {
+            engineerId: Number(engineerId),
+            expenseDate: expenseDate,
+            category: document.getElementById('expenseProxyCategory').value,
+            amount: Number(amount),
+            description: document.getElementById('expenseProxyDescription').value || null,
+            // 低5: 会計用の取引先名・登録番号・帳簿のみ理由も画面から送る。
+            counterpartyName: counterpartyEl && counterpartyEl.value.trim() ? counterpartyEl.value.trim() : null,
+            invoiceRegNo: regNo || null,
+            hasInvoiceReg: regNo ? 1 : null,
+            ledgerOnlyReason: ledgerOnlyReasonValue()
+        }).then(draft => {
+            setProxyEditing(draft.id, engineerId, draft.approvalStatus);
+            const fileInput = document.getElementById('expenseProxyReceipt');
+            const file = fileInput.files && fileInput.files[0];
+            if (!file) {
+                SES.toast.success(SES.i18n.t('expense.proxy.draftSuccess', '代行下書きを作成しました。領収書を添付して提出してください。'));
+                loadMyProxyDrafts();
+                return null;
+            }
+            return submitDraft(draft.id, draft.approvalStatus);
+        }).catch(error => {
+            // 下書きだけ残った場合は同じ下書きで続けられるようボタンを出し、理由も伝える。
+            reportProxyError(error);
+            loadMyProxyDrafts();
+        }).finally(() => { setProxyBusy(false); });
+    });
+    if (newDraftBtn) newDraftBtn.addEventListener('click', startNewProxyDraft);
+    if (submitDraftBtn) submitDraftBtn.addEventListener('click', () => {
+        if (expenseProxyBusy || !expenseProxyDraftId) return;
+        // 低1: id・要員・状態を最初に変数へ取り、保存後に読み直さない。
+        const draftId = expenseProxyDraftId;
+        const engineerId = expenseProxyEngineerId;
+        const approvalStatus = expenseProxyApprovalStatus;
+        const update = updateDraftFromInputs(draftId, engineerId);
+        if (!update) return;
+        setProxyBusy(true);
+        update.then(() => submitDraft(draftId, approvalStatus))
+            .catch(reportProxyError)
+            .finally(() => { setProxyBusy(false); });
     });
 }

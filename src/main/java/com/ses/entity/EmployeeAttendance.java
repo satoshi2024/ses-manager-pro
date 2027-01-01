@@ -1,5 +1,7 @@
 package com.ses.entity;
 
+import com.baomidou.mybatisplus.annotation.FieldStrategy;
+import com.baomidou.mybatisplus.annotation.TableField;
 import com.baomidou.mybatisplus.annotation.TableName;
 import com.baomidou.mybatisplus.annotation.Version;
 import com.ses.common.base.BaseEntity;
@@ -38,6 +40,13 @@ public class EmployeeAttendance extends BaseEntity {
     private String sourceExternalId;
     private String status;
     private String remarks;
+    /**
+     * 代行入力の代行者（#1757）。本人入力・取込はNULL。
+     * 本人が保存し直したら消すため、nullも書く（既定のnot_nullでは残ってしまう）。
+     * updateByIdは全項目を持つentityでだけ呼ぶこと（saveDayのvaluesと再計算時の読込行）。
+     */
+    @TableField(updateStrategy = FieldStrategy.ALWAYS)
+    private Long proxyInputBy;
 
     @Version
     private Integer version;

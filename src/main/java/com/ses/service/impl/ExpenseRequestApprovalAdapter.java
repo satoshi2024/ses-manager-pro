@@ -84,6 +84,11 @@ public class ExpenseRequestApprovalAdapter implements ApprovalTargetAdapter {
         payload.put("projectId", expense.getProjectId());
         payload.put("description", expense.getDescription());
         payload.put("receiptDocumentId", expense.getReceiptDocumentId());
+        payload.put("engineerId", expense.getEngineerId());
+        if (expense.getProxyUserId() != null) {
+            // 代行申請（#1757）: 承認詳細でも代行者が分かるようsnapshotへ残す。
+            payload.put("proxyApplicantId", expense.getProxyUserId());
+        }
         // 平らな beforeStatus/afterStatus は内部キーのまま2行に出る（#618）。
         // 他adapterと同じ {項目: {label, before, after}} 形にし、承認の判断に要る
         // 金額・科目・内容も載せる（承認で変わらない項目は変更前後とも同じ値）。

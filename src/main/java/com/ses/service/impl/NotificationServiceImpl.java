@@ -366,7 +366,7 @@ public class NotificationServiceImpl implements NotificationService {
     private String menuKeyForType(String type) {
         if (type == null) return null;
         return switch (type) {
-            case "TIMESHEET_SUBMITTED" -> "work-record";
+            case "TIMESHEET_SUBMITTED", "ATTENDANCE_WITHDRAWN" -> "work-record";
             case "TIMESHEET_REJECTED" -> "my-timesheet";
             case "INVOICE_OVERDUE", "BP_AMOUNT_MISMATCH", "PORTAL_INVOICE_INQUIRY" -> "invoice";
             case "CONTRACT_END", "CONTRACT_DRAFT", "CONTRACT_RENEWAL_DRAFT", "CONTRACT_RENEWAL_DRAFT_ERROR",

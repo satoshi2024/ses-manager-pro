@@ -34,6 +34,8 @@ public class AttendanceMonth extends BaseEntity {
     private String status;
     private LocalDateTime submittedAt;
     private Long submittedBy;
+    /** 代行提出の代行者（#1757）。本人提出はNULL。submittedByは操作者。 */
+    private Long proxySubmittedBy;
     private LocalDateTime approvedAt;
     private Long approvedBy;
     private LocalDateTime closedAt;

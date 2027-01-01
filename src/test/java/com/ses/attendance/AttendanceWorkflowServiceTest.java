@@ -30,7 +30,10 @@ import java.time.LocalTime;
 import java.util.List;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertThrows;
+import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.Mockito.verify;
 
@@ -198,6 +201,239 @@ class AttendanceWorkflowServiceTest {
         jdbcTemplate.update("DELETE FROM t_employee_attendance WHERE engineer_id = ? AND work_date = ?",
                 engineerId, futureDate);
         attendanceService.submitMyMonth(month);
+    }
+
+    @Test
+    void 承認前の提出は本人が取り下げて再編集再提出でき承認者へ通知される() {
+        AttendanceDayRequest request = new AttendanceDayRequest();
+        request.setWorkDate(LocalDate.of(2026, 8, 3));
+        request.setClockIn(LocalTime.of(9, 0));
+        request.setClockOut(LocalTime.of(18, 0));
+        AttendanceBreakRequest breakRequest = new AttendanceBreakRequest();
+        breakRequest.setStartTime(LocalTime.of(12, 0));
+        breakRequest.setEndTime(LocalTime.of(13, 0));
+        request.setBreaks(List.of(breakRequest));
+        request.setWorkType("通常");
+        attendanceService.saveMyDay(request);
+        attendanceService.submitMyMonth("2026-08");
+        assertEquals("提出済", month().getStatus());
+        // 代行提出だった月を本人が取り下げた場合も想定し、代行提出者を残しておく。
+        jdbcTemplate.update("UPDATE t_attendance_month SET proxy_submitted_by = 93001 WHERE id = ?",
+                month().getId());
+
+        // 提出済の間は編集できないが、取下げで入力中へ戻れば編集・再提出できる（#1779）。
+        assertThrows(BusinessException.class, () -> attendanceService.saveMyDay(request));
+        attendanceService.withdrawMyMonth("2026-08", "退勤時刻を誤入力したため");
+        AttendanceMonth withdrawn = month();
+        assertEquals("入力中", withdrawn.getStatus());
+        org.junit.jupiter.api.Assertions.assertNull(withdrawn.getSubmittedAt());
+        org.junit.jupiter.api.Assertions.assertNull(withdrawn.getSubmittedBy());
+        // 取下げ後は「代行提出」表示が残らないよう代行提出者も消える。
+        org.junit.jupiter.api.Assertions.assertNull(withdrawn.getProxySubmittedBy());
+
+        // 理由付きの通知が対象組織（承認者側）へ1件だけ残る。
+        assertEquals(1, jdbcTemplate.queryForObject(
+                "SELECT COUNT(*) FROM t_notification WHERE type = 'ATTENDANCE_WITHDRAWN' "
+                        + "AND organization_id = ? AND message LIKE '%退勤時刻を誤入力したため%'",
+                Integer.class, organizationId));
+        // 通知リンクは対象要員の行まで指す（NotificationLinks.attendance）。
+        assertEquals(1, jdbcTemplate.queryForObject(
+                "SELECT COUNT(*) FROM t_notification WHERE type = 'ATTENDANCE_WITHDRAWN' AND link_url = ?",
+                Integer.class, "/work-record/attendance?month=2026-08&engineerId=" + engineerId));
+
+        // 繰り返し取下げは不正遷移で拒否され、状態も通知も増えない。
+        BusinessException repeated = assertThrows(BusinessException.class,
+                () -> attendanceService.withdrawMyMonth("2026-08", null));
+        assertEquals("error.attendance.invalidTransition", repeated.getMessageKey());
+        assertEquals("入力中", month().getStatus());
+        assertEquals(1, jdbcTemplate.queryForObject(
+                "SELECT COUNT(*) FROM t_notification WHERE type = 'ATTENDANCE_WITHDRAWN'",
+                Integer.class));
+
+        request.setClockOut(LocalTime.of(19, 0));
+        attendanceService.saveMyDay(request);
+        attendanceService.submitMyMonth("2026-08");
+        assertEquals("提出済", month().getStatus());
+    }
+
+    @Test
+    void 承認済と締め済は取り下げできず理由が長すぎても拒否される() {
+        AttendanceDayRequest request = new AttendanceDayRequest();
+        request.setWorkDate(LocalDate.of(2026, 8, 3));
+        request.setClockIn(LocalTime.of(9, 0));
+        request.setClockOut(LocalTime.of(18, 0));
+        request.setWorkType("通常");
+        attendanceService.saveMyDay(request);
+        attendanceService.submitMyMonth("2026-08");
+
+        BusinessException tooLong = assertThrows(BusinessException.class,
+                () -> attendanceService.withdrawMyMonth("2026-08", "あ".repeat(501)));
+        assertEquals("error.attendance.withdrawReasonTooLong", tooLong.getMessageKey());
+        assertEquals("提出済", month().getStatus());
+
+        authenticate(93001L, "管理者");
+        attendanceService.approve(engineerId, "2026-08");
+        authenticate(USER_ID, "要員");
+        BusinessException approved = assertThrows(BusinessException.class,
+                () -> attendanceService.withdrawMyMonth("2026-08", null));
+        assertEquals("error.attendance.invalidTransition", approved.getMessageKey());
+        assertEquals("承認済", month().getStatus());
+
+        authenticate(93001L, "管理者");
+        attendanceService.close(engineerId, "2026-08");
+        authenticate(USER_ID, "要員");
+        assertThrows(BusinessException.class,
+                () -> attendanceService.withdrawMyMonth("2026-08", null));
+        assertEquals("締め済", month().getStatus());
+        assertEquals(0, jdbcTemplate.queryForObject(
+                "SELECT COUNT(*) FROM t_notification WHERE type = 'ATTENDANCE_WITHDRAWN'",
+                Integer.class));
+    }
+
+    @Test
+    void 差戻し後は代行提出の表示が残らない() {
+        AttendanceDayRequest request = new AttendanceDayRequest();
+        request.setWorkDate(LocalDate.of(2026, 8, 3));
+        request.setClockIn(LocalTime.of(9, 0));
+        request.setClockOut(LocalTime.of(18, 0));
+        request.setWorkType("通常");
+        attendanceService.saveMyDay(request);
+        attendanceService.submitMyMonth("2026-08");
+        jdbcTemplate.update("UPDATE t_attendance_month SET proxy_submitted_by = 93001 WHERE id = ?",
+                month().getId());
+
+        authenticate(93001L, "管理者");
+        // 提出済の間は代行提出者が見える。
+        assertEquals(93001L, managementRow().getProxySubmittedBy());
+        attendanceService.reject(engineerId, "2026-08");
+        assertEquals("差戻し", month().getStatus());
+        // 差戻し後は一覧DTOに出さない（履歴として列自体は残る）。
+        org.junit.jupiter.api.Assertions.assertNull(managementRow().getProxySubmittedBy());
+        assertEquals(93001L, month().getProxySubmittedBy());
+    }
+
+    @Test
+    void 代行入力が無い月は本人画面と日次明細が開ける() {
+        // PR #1785 再レビュー高1: 代行入力行が1件も無いと氏名Mapが空のままで、
+        // 本人入力行（proxy_input_by=null）の氏名解決で落ちていた。
+        attendanceService.saveMyDay(dayRequest());
+
+        var mine = attendanceService.mine("2026-08");
+        assertEquals(1, mine.getMonths().size());
+        assertEquals(1, mine.getMonths().get(0).getDays().size());
+        assertNull(mine.getMonths().get(0).getDays().get(0).getProxyInputBy());
+        assertNull(mine.getMonths().get(0).getDays().get(0).getProxyInputByName());
+        assertFalse(mine.getMonths().get(0).isProxyInputByCurrentUser());
+
+        authenticate(93001L, "管理者");
+        var days = attendanceService.managementDays(engineerId, "2026-08");
+        assertEquals(1, days.size());
+        assertNull(days.get(0).getProxyInputBy());
+        assertNull(days.get(0).getProxyInputByName());
+        assertFalse(managementRow().isProxyInputByCurrentUser());
+    }
+
+    @Test
+    void 本人が保存し直すと代行入力が消えて代行者が承認できる() {
+        // PR #1785 再レビュー低1: proxy_input_by が残ると表示も自己承認禁止も残る。
+        attendanceService.saveMyDay(dayRequest());
+        jdbcTemplate.update("UPDATE t_employee_attendance SET proxy_input_by = 93001 "
+                + "WHERE engineer_id = ? AND work_date = '2026-08-03'", engineerId);
+        assertEquals(93001L, jdbcTemplate.queryForObject(
+                "SELECT proxy_input_by FROM t_employee_attendance "
+                        + "WHERE engineer_id = ? AND work_date = '2026-08-03'",
+                Long.class, engineerId));
+
+        AttendanceDayRequest corrected = dayRequest();
+        corrected.setClockOut(LocalTime.of(19, 0));
+        attendanceService.saveMyDay(corrected);
+
+        assertNull(jdbcTemplate.queryForObject(
+                "SELECT proxy_input_by FROM t_employee_attendance "
+                        + "WHERE engineer_id = ? AND work_date = '2026-08-03'",
+                Long.class, engineerId));
+        assertNull(attendanceService.mine("2026-08").getMonths().get(0)
+                .getDays().get(0).getProxyInputBy());
+
+        // 代行入力が消えたので、その代行者は月の承認もできる。
+        attendanceService.submitMyMonth("2026-08");
+        authenticate(93001L, "管理者");
+        assertFalse(managementRow().isProxyInputByCurrentUser());
+        attendanceService.approve(engineerId, "2026-08");
+        assertEquals("承認済", month().getStatus());
+    }
+
+    @Test
+    void 日次代行入力者には一覧で自己承認不可が伝わる() {
+        // PR #1785 再レビュー低2: 承認ボタン非表示の判定材料を一覧DTOで渡す。
+        attendanceService.saveMyDay(dayRequest());
+        jdbcTemplate.update("UPDATE t_employee_attendance SET proxy_input_by = 93001 "
+                + "WHERE engineer_id = ? AND work_date = '2026-08-03'", engineerId);
+        attendanceService.submitMyMonth("2026-08");
+
+        authenticate(93001L, "管理者");
+        assertTrue(managementRow().isProxyInputByCurrentUser());
+        // サーバー側の自己承認禁止は従来どおり。
+        BusinessException denied = assertThrows(BusinessException.class,
+                () -> attendanceService.approve(engineerId, "2026-08"));
+        assertEquals(403, denied.getCode());
+
+        authenticate(93002L, "管理者");
+        assertFalse(managementRow().isProxyInputByCurrentUser());
+    }
+
+    private AttendanceDayRequest dayRequest() {
+        AttendanceDayRequest request = new AttendanceDayRequest();
+        request.setWorkDate(LocalDate.of(2026, 8, 3));
+        request.setClockIn(LocalTime.of(9, 0));
+        request.setClockOut(LocalTime.of(18, 0));
+        AttendanceBreakRequest breakRequest = new AttendanceBreakRequest();
+        breakRequest.setStartTime(LocalTime.of(12, 0));
+        breakRequest.setEndTime(LocalTime.of(13, 0));
+        request.setBreaks(List.of(breakRequest));
+        request.setWorkType("通常");
+        return request;
+    }
+
+    private com.ses.dto.attendance.AttendanceMonthDto managementRow() {
+        return attendanceService.management("2026-08", 1L, 100L).getMonths().stream()
+                .filter(row -> row.getEngineerId() == engineerId)
+                .findFirst().orElseThrow();
+    }
+
+    @Test
+    void 他人の提出は取り下げられない() {
+        AttendanceDayRequest request = new AttendanceDayRequest();
+        request.setWorkDate(LocalDate.of(2026, 8, 3));
+        request.setClockIn(LocalTime.of(9, 0));
+        request.setClockOut(LocalTime.of(18, 0));
+        request.setWorkType("通常");
+        attendanceService.saveMyDay(request);
+        attendanceService.submitMyMonth("2026-08");
+
+        // 別の要員としてログインしても、対象は自分の月次だけなので他人の提出には触れない。
+        long otherUserId = 92002L;
+        String otherName = "T070-other-" + System.nanoTime();
+        insertScopedUser(otherUserId, "attendance-other", organizationId);
+        jdbcTemplate.update("INSERT INTO t_engineer (tenant_id, legal_entity_id, full_name, employment_type, status, organization_id) "
+                        + "VALUES ('default', 1, ?, '正社員', 'Bench', ?)", otherName, organizationId);
+        long otherEngineerId = jdbcTemplate.queryForObject(
+                "SELECT id FROM t_engineer WHERE full_name = ?", Long.class, otherName);
+        engineerAccountLinkMapper.delete(new LambdaQueryWrapper<EngineerAccountLink>()
+                .eq(EngineerAccountLink::getSysUserId, otherUserId)
+                .or()
+                .eq(EngineerAccountLink::getEngineerId, otherEngineerId));
+        EngineerAccountLink otherLink = new EngineerAccountLink();
+        otherLink.setTenantId("default");
+        otherLink.setEngineerId(otherEngineerId);
+        otherLink.setSysUserId(otherUserId);
+        engineerAccountLinkMapper.insert(otherLink);
+
+        authenticate(otherUserId, "要員");
+        BusinessException denied = assertThrows(BusinessException.class,
+                () -> attendanceService.withdrawMyMonth("2026-08", null));
+        assertEquals(404, denied.getCode());
+        assertEquals("提出済", month().getStatus());
     }
 
     private AttendanceMonth month() {

@@ -96,8 +96,8 @@
             }
         }
         const isConnected = status && (status.connected === true || status.status === 'CONNECTED');
-        $('#linkForm button[type="submit"], #unlinkBtn, #statementFetchBtn').prop('disabled', !isConnected);
-        $('#linkEngineerId, #linkEmployeeId').prop('disabled', !isConnected);
+        $('#linkForm button[type="submit"], #unlinkBtn, #statementFetchBtn, #dryRunBtn').prop('disabled', !isConnected);
+        $('#linkEngineerId, #linkEmployeeId, #dryRunEngineerIds').prop('disabled', !isConnected);
         if (!isConnected) {
             $('#statementMessage').removeClass('text-danger').addClass('text-muted')
                 .text(t('payroll.connection.requiredHint', 'freee接続完了後に対応付けおよび明細取得を実行できます。'));
@@ -182,6 +182,8 @@
         const options = (candidates || []).map(c =>
             '<option value="' + esc(c.id) + '">' + esc(c.fullName) + '</option>').join('');
         sel.html('<option value="">' + esc(t('common.select', '選択してください')) + '</option>' + options);
+        // ドライラン対象（#1762）も同じ候補から複数選択する
+        $('#dryRunEngineerIds').html(options);
     }
 
     function fillEmployeeSelect(employees) {
@@ -241,9 +243,9 @@
         bootstrap.Modal.getOrCreateInstance(document.getElementById('statementDetailModal')).show();
     }
 
-    function renderStatements(list, year, month, type) {
-        const message = $('#statementMessage');
-        const container = $('#payrollStatements');
+    function renderStatements(list, year, month, type, containerSel, messageSel) {
+        const message = $(messageSel || '#statementMessage');
+        const container = $(containerSel || '#payrollStatements');
         if (!list || list.length === 0) {
             message.removeClass('text-danger').addClass('text-muted').text(t('payroll.statement.empty', '該当する明細がありません'));
             container.html('');
@@ -373,6 +375,49 @@
             } catch (err) {
                 message.addClass('text-danger')
                     .text(t('payroll.statement.loadFailed', '明細の取得に失敗しました。接続状態・権限・プランをご確認のうえ、時間を置いて再実行してください'));
+            } finally {
+                btn.prop('disabled', false);
+            }
+        });
+
+        $('#dryRunForm').on('submit', async e => {
+            e.preventDefault();
+            const engineerIds = ($('#dryRunEngineerIds').val() || []).map(Number);
+            if (engineerIds.length === 0) {
+                SES.toast.warning(t('payroll.dryRun.selectTarget', '対象要員を1名以上選択してください'));
+                return;
+            }
+            const year = Number($('#statementYear').val());
+            const month = Number($('#statementMonth').val());
+            const type = $('#statementType').val();
+            const btn = $('#dryRunBtn');
+            const message = $('#dryRunMessage');
+            btn.prop('disabled', true);
+            message.removeClass('text-danger text-muted').text(t('common.loading', '読み込み中...'));
+            try {
+                const result = await SES.api.post('/api/payroll/statements/dry-run',
+                    { engineerIds: engineerIds, year: year, month: month, type: type });
+                const statements = (result && result.statements) || [];
+                if (statements.length === 0) {
+                    message.removeClass('text-danger').addClass('text-muted')
+                        .text(t('payroll.dryRun.empty', '対象要員の明細がありませんでした'));
+                    $('#dryRunResults').html('');
+                } else {
+                    renderStatements(statements, year, month, type, '#dryRunResults', '#dryRunMessage');
+                }
+                const missing = (result && result.missingEngineerIds) || [];
+                if (missing.length > 0) {
+                    const nameOf = id => {
+                        const opt = $('#dryRunEngineerIds option[value="' + id + '"]');
+                        return opt.length ? opt.text() : '#' + id;
+                    };
+                    message.removeClass('text-danger').addClass('text-muted').text(
+                        t('payroll.dryRun.missing', '明細が返らなかった対象要員（未対応付け・当該月の明細なし等）:')
+                        + ' ' + missing.map(nameOf).join(', '));
+                }
+            } catch (err) {
+                message.addClass('text-danger')
+                    .text(t('payroll.dryRun.loadFailed', 'ドライランに失敗しました。接続状態・権限・対象者をご確認のうえ、時間を置いて再実行してください'));
             } finally {
                 btn.prop('disabled', false);
             }

@@ -39,4 +39,6 @@ public class LeaveRequest extends BaseEntity {
     private Integer version;
 
     private Long createdBy;
+    /** 代行申請の代行者（sys_user.id、#1757）。本人申請はNULL。申請者はengineerIdの本人。 */
+    private Long proxyUserId;
 }

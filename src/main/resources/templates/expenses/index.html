@@ -1,5 +1,6 @@
 <!DOCTYPE html>
 <html xmlns:th="http://www.thymeleaf.org"
+      xmlns:sec="http://www.thymeleaf.org/extras/spring-security"
       xmlns:layout="http://www.ultraq.net.nz/thymeleaf/layout"
       layout:decorate="~{layout/base}">
 <head>
@@ -19,8 +20,77 @@
         <a class="btn btn-sm btn-outline-primary text-nowrap" th:if="${allowedMenus != null and allowedMenus.contains('approval')}" th:href="@{/approval/inbox}" th:text="#{management.applyGuide.openApprovals}">承認の一覧を開く</a>
     </div>
 
-    <!-- 検索フィルター -->
-    <div class="card bg-card border-dark shadow-sm mb-4">
+    <!-- 代行申請（#1757。管理者・HRが対象者を指定して下書きを作り、領収書を添付して提出する） -->
+    <div class="card bg-card border-dark shadow-sm mb-4" sec:authorize="hasAnyRole('管理者','HR')">
+        <div class="card-body">
+            <h3 class="h5 mb-3"><i class="bi bi-person-check me-2 text-primary"></i><span th:text="#{proxy.title}">代行申請</span></h3>
+            <p class="text-muted small" th:text="#{proxy.note}">対象者を指定して代わりに申請します。</p>
+            <div class="row g-3 align-items-end">
+                <div class="col-md-3">
+                    <label for="expenseProxyEngineer" class="form-label" th:text="#{proxy.targetEngineer}">対象要員</label>
+                    <select id="expenseProxyEngineer" class="form-select bg-dark border-secondary text-light">
+                        <option value="" th:text="#{leave.selectEngineer}">要員を選択...</option>
+                    </select>
+                </div>
+                <div class="col-md-2">
+                    <label for="expenseProxyDate" class="form-label" th:text="#{expense.date}">経費日</label>
+                    <input id="expenseProxyDate" type="date" class="form-control bg-dark border-secondary text-light">
+                </div>
+                <div class="col-md-2">
+                    <label for="expenseProxyCategory" class="form-label" th:text="#{expense.category}">種別</label>
+                    <select id="expenseProxyCategory" class="form-select bg-dark border-secondary text-light">
+                        <option value="交通費" th:text="#{my.expense.category.transport}">交通費</option>
+                        <option value="立替経費" th:text="#{my.expense.category.reimbursement}">立替経費</option>
+                        <option value="研修費" th:text="#{my.expense.category.training}">研修費</option>
+                    </select>
+                </div>
+                <div class="col-md-2">
+                    <label for="expenseProxyAmount" class="form-label" th:text="#{expense.amount}">金額（円）</label>
+                    <input id="expenseProxyAmount" type="number" min="1" step="1" class="form-control bg-dark border-secondary text-light">
+                </div>
+                <div class="col-md-3">
+                    <label for="expenseProxyDescription" class="form-label" th:text="#{expense.description}">理由・内容</label>
+                    <input id="expenseProxyDescription" type="text" maxlength="1000" class="form-control bg-dark border-secondary text-light">
+                </div>
+                <div class="col-md-3">
+                    <label for="expenseProxyReceipt" class="form-label" th:text="#{my.expense.receipt}">領収書</label>
+                    <input id="expenseProxyReceipt" type="file" accept=".pdf,.png,.jpg,.jpeg" class="form-control bg-dark border-secondary text-light">
+                </div>
+                <div class="col-md-3">
+                    <label for="expenseProxyCounterparty" class="form-label" th:text="#{expense.field.counterparty}">支払先</label>
+                    <input id="expenseProxyCounterparty" type="text" maxlength="255" class="form-control bg-dark border-secondary text-light">
+                </div>
+                <div class="col-md-2">
+                    <label for="expenseProxyInvoiceRegNo" class="form-label" th:text="#{expense.field.invoiceRegNo}">T番号</label>
+                    <input id="expenseProxyInvoiceRegNo" type="text" maxlength="14" class="form-control bg-dark border-secondary text-light">
+                </div>
+                <div class="col-md-3">
+                    <label for="expenseProxyLedgerOnlyReason" class="form-label" th:text="#{expense.field.ledgerOnlyReason}">帳簿のみ特例</label>
+                    <select id="expenseProxyLedgerOnlyReason" class="form-select bg-dark border-secondary text-light">
+                        <option value="" th:text="#{expense.ledgerOnly.auto}">自動（科目の既定）</option>
+                        <option value="NONE" th:text="#{expense.ledgerOnly.none}">適用なし</option>
+                        <option value="PUBLIC_TRANSIT" th:text="#{expense.ledgerOnly.publicTransit}">公共交通機関（3万円未満）</option>
+                        <option value="SMALL_AMOUNT" th:text="#{expense.ledgerOnly.smallAmount}">少額特例（1万円未満）</option>
+                        <option value="BUSINESS_TRIP" th:text="#{expense.ledgerOnly.businessTrip}">出張旅費等特例</option>
+                        <option value="COMMUTE" th:text="#{expense.ledgerOnly.commute}">通勤手当特例</option>
+                        <option value="VENDING" th:text="#{expense.ledgerOnly.vending}">自動販売機等（3万円未満）</option>
+                    </select>
+                </div>
+                <div class="col-md-3 d-flex gap-2">
+                    <button id="expenseProxyCreate" type="button" class="btn btn-primary text-nowrap" th:text="#{proxy.submit}">代行申請する</button>
+                    <button id="expenseProxySubmitDraft" type="button" class="btn btn-outline-success text-nowrap d-none" th:text="#{expense.proxy.submitDraft}">代行提出</button>
+                    <button id="expenseProxyNewDraft" type="button" class="btn btn-outline-secondary text-nowrap d-none" th:text="#{expense.proxy.newDraft}">新しく作る</button>
+                </div>
+            </div>
+            <div class="mt-3">
+                <div class="small text-muted" th:text="#{expense.proxy.myApplications}">自分が代行した申請（下書き・差戻し等）</div>
+                <div id="expenseProxyDrafts"></div>
+            </div>
+        </div>
+    </div>
+
+    <!-- 検索フィルター（一覧の可視範囲は従来どおり管理者・マネージャーだけ。HRは代行申請のみ） -->
+    <div class="card bg-card border-dark shadow-sm mb-4" sec:authorize="hasAnyRole('管理者','マネージャー')">
         <div class="card-body">
             <form id="searchForm" class="row g-3 align-items-end">
                 <div class="col-md-4 col-xl-3">
@@ -52,7 +122,7 @@
     </div>
 
     <!-- 一覧 -->
-    <div class="card bg-card border-dark shadow-sm">
+    <div class="card bg-card border-dark shadow-sm" sec:authorize="hasAnyRole('管理者','マネージャー')">
         <div class="card-body p-0">
             <div class="table-responsive">
                 <table class="table table-dark table-hover table-striped mb-0 align-middle">

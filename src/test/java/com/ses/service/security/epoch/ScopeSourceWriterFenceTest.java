@@ -627,15 +627,39 @@ class ScopeSourceWriterFenceTest {
     void 要員行をX_lockする業務writerは外部キー参照先の利用者行と組織行を先に共有lockする() {
         // W3-16a後半 review P3-1: 要員行（rank 7）のX lockの後にinsert・更新の外部キー検査が組織行（rank 6）へS lockを付けると、
         // 組織統合・所属writer（6 X → 7 X）と循環し得る。参照先の組織行を要員行より先に共有lockする。
-        // W3-16b review P3-1: 休暇申請の created_by・applicant_id は申請者本人の利用者行（rank 3）を参照する。後から付く
-        // S lockは退社完了（3 X{連携ユーザー} → 7 X）と循環し得るため、本人の利用者行を最初に共有lockする（3 → 6 → 7）。
+        // W3-16b review P3-1: 休暇申請の created_by・applicant_id は利用者行（rank 3）を参照する。後から付く
+        // S lockは退社完了（3 X{連携ユーザー} → 7 X）と循環し得るため、利用者行を最初に共有lockする（3 → 6 → 7）。
+        // PR #1785 review 高1-3: 代行申請では操作者（created_by）と対象者（applicant_id）が別人になる。
+        // 本人申請・代行申請の共通経路 applyInternal で、両方の利用者行を id 順（distinct().sorted()）に
+        // 先に共有lockすることを固定する。操作者だけのlockへ戻すとこの検査が落ちる。
+        // PR #1785 再レビュー低3: 差戻し修正 updateReturned も organization_id を更新するため、
+        // applyInternal と同じ順序（利用者 → 組織 → 要員）で先行lockすることを固定する。
+        // 組織行のlockを外す・要員行の後へ戻すとこの検査が落ちる。
         List<String> violations = new ArrayList<>();
         String relative = "com/ses/service/impl/LeaveServiceImpl.java";
         String leave = WriterGuardSources.mainSource(relative);
         violations.addAll(order(relative, "apply", leave, "public LeaveApplicationResult apply(",
-                "actorShareLock.lockActive(applicantUserId, null)",
+                "applyInternal(currentEngineerId(), null, request)"));
+        violations.addAll(order(relative, "applyOnBehalf", leave,
+                "public LeaveApplicationResult applyOnBehalf(",
+                "applyInternal(request.getEngineerId(), proxyUserId, request)"));
+        violations.addAll(order(relative, "applyInternal", leave,
+                "private LeaveApplicationResult applyInternal(",
+                "Long applicantUserId = proxyUserId == null ? operatorUserId",
+                "java.util.stream.Stream.of(operatorUserId, applicantUserId)",
+                ".filter(java.util.Objects::nonNull).distinct().sorted().toList()",
+                "actorShareLock.lockActive(userIdToLock, null)",
                 "organizationShareLock.lockReferenced(leave.getOrganizationId())", "assertNoOverlap(engineerId, leave)",
                 "leaveRequestMapper.insert(leave)", "approvalEngineService.request("));
+        violations.addAll(order(relative, "updateReturned", leave,
+                "public void updateReturned(",
+                "Long applicantUserId = leave.getProxyUserId() == null ? operatorUserId",
+                "java.util.stream.Stream.of(operatorUserId, applicantUserId)",
+                ".filter(java.util.Objects::nonNull).distinct().sorted().toList()",
+                "actorShareLock.lockActive(userIdToLock, null)",
+                "organizationShareLock.lockReferenced(updated.getOrganizationId())",
+                "assertNoOverlap(leave.getEngineerId(), updated)",
+                "leaveRequestMapper.update(null,"));
         violations.addAll(order(relative, "assertNoOverlap", leave, "private void assertNoOverlap(",
                 "engineerMapper.selectByIdForUpdate(engineerId)"));
         String shareLock = WriterGuardSources.mainSource("com/ses/service/security/epoch/OrganizationShareLock.java");

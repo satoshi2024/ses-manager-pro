@@ -111,8 +111,26 @@ public class ApprovalEngineServiceImpl implements ApprovalEngineService {
     public ApprovalRequest request(ApprovalRequestCommand command) {
         String tenantId = requireTenant();
         SysUser applicant = sysUserMapper.selectByIdAndTenant(command.applicantId(), tenantId);
-        if (applicant == null || !Objects.equals(applicant.getStatus(), 1)) {
+        if (applicant == null) {
             throw BusinessException.of(403, "error.tenant.contextRequired");
+        }
+        if (!Objects.equals(applicant.getStatus(), 1)) {
+            // 対象者のアカウント停止中（PR #1785 review 中3）: 安全側に倒し、代行者を申請者へ
+            // 差し替えて停止を迂回させない。申請者欄が別人になると承認者にも履歴にも対象者が
+            // 残らず、アカウント停止という管理判断を代行で無効化できてしまうため、理由を
+            // 明示して拒否する（連携アカウントが無い場合の代行者申請者化とは分ける）。
+            if (command.proxyApplicantId() != null
+                    && !Objects.equals(command.proxyApplicantId(), command.applicantId())) {
+                throw BusinessException.of(403, "error.proxy.applicantSuspended");
+            }
+            throw BusinessException.of(403, "error.tenant.contextRequired");
+        }
+        // 代行申請（#1757）: 代行者も同一tenantの有効な利用者でなければならない（履歴の正本）。
+        if (command.proxyApplicantId() != null) {
+            SysUser proxy = sysUserMapper.selectByIdAndTenant(command.proxyApplicantId(), tenantId);
+            if (proxy == null || !Objects.equals(proxy.getStatus(), 1)) {
+                throw BusinessException.of(403, "error.tenant.contextRequired");
+            }
         }
         if (command.idempotencyKey() != null) {
             ApprovalRequest existing = approvalRequestMapper.selectByIdempotencyKey(command.idempotencyKey(), tenantId);
@@ -148,6 +166,9 @@ public class ApprovalEngineServiceImpl implements ApprovalEngineService {
             throw e;
         }
 
+        // 代行者は承認候補から外す（#1757 自己承認禁止）。外した結果、誰も承認できない
+        // stepが残る場合は申請時点で止め、承認不能な申請を残さない。
+        route = excludeProxyFromRoute(route, command.proxyApplicantId());
         RouteSnapshot snapshot = new RouteSnapshot(route.routeId(), route.versionNo(),
                 route.organizationId(), route.steps(), command.organizationId());
         RouteStepGroup firstStep = route.steps().stream()
@@ -170,6 +191,7 @@ public class ApprovalEngineServiceImpl implements ApprovalEngineService {
                 .targetId(command.targetId())
                 .targetVersion(command.targetVersion())
                 .applicantId(command.applicantId())
+                .proxyApplicantId(command.proxyApplicantId())
                 .organizationId(route.organizationId())
                 .amountSnapshot(command.amountSnapshot())
                 .payloadJson(writeJson(command.payload() == null ? Map.of() : command.payload()))
@@ -357,14 +379,16 @@ public class ApprovalEngineServiceImpl implements ApprovalEngineService {
 
     @Override
     @Transactional(rollbackFor = Exception.class)
-    public ApprovalRequest resubmit(Long requestId, Long applicantId, Map<String, Object> updatedPayload,
+    public ApprovalRequest resubmit(Long requestId, Long actingUserId, Map<String, Object> updatedPayload,
                                      Map<String, Object> updatedDiff, BigDecimal updatedAmountSnapshot,
                                      String comment) {
         ApprovalRequest request = lockRequest(requestId);
         if (!STATUS_RETURNED.equals(request.getStatus()) && !STATUS_CONFLICT.equals(request.getStatus())) {
             throw BusinessException.of("error.approval.invalidState");
         }
-        if (!Objects.equals(request.getApplicantId(), applicantId)) {
+        // 代行申請（#1757、PR #1785 review 高3）: 申請者本人に加え、この申請の代行者も
+        // 再申請できる。第三者は従来どおり403。履歴には操作者（代行者）を残す。
+        if (!isApplicantOrProxy(request, actingUserId)) {
             throw BusinessException.of(403, "error.approval.notApprover");
         }
 
@@ -428,9 +452,12 @@ public class ApprovalEngineServiceImpl implements ApprovalEngineService {
         // 金額変更で帯を跨いだ場合に旧routeの承認者で高額を承認させない。
         // 再申請roundでは金額帯に合わせてrouteを再解決し、snapshotを書き換える。
         BigDecimal amountForRoute = amount != null ? amount : request.getAmountSnapshot();
-        ResolvedRoute resolved = routeResolverService.resolve(
+        // 再申請でも代行者は承認候補へ戻さない（#1757）。route解決の申請者は操作者（代行者）
+        // ではなく申請行の申請者（対象者）で固定する。代行者で解決すると
+        // APPLICANT_MANAGER等が代行者の所属で引かれてしまう（PR #1785 review 高3）。
+        ResolvedRoute resolved = excludeProxyFromRoute(routeResolverService.resolve(
                 request.getRequestType(), organizationId,
-                amountForRoute, applicantId, LocalDate.now());
+                amountForRoute, request.getApplicantId(), LocalDate.now()), request.getProxyApplicantId());
         RouteSnapshot snapshot = new RouteSnapshot(resolved.routeId(), resolved.versionNo(),
                 resolved.organizationId(), resolved.steps(), organizationId);
         RouteStepGroup firstStep = snapshot.steps().stream()
@@ -441,8 +468,9 @@ public class ApprovalEngineServiceImpl implements ApprovalEngineService {
         // 現在roundに付ける（新roundの先頭stepへ申請者本人のactionを置くと、同一roundの
         // 取下げ履歴と一意制約で衝突して取下げ行が落ちるため）。CAS失敗時は同一
         // transactionのrollbackでこの行も消える。空白だけのコメントは未入力として扱う。
-        insertActionIdempotent(request, firstStep.stepNo(), applicantId,
-                new ApproverResolution(applicantId, false, 0), "RESUBMIT",
+        // 履歴の操作者は実際に再申請した人（代行時は代行者）にする（PR #1785 review 高3）。
+        insertActionIdempotent(request, firstStep.stepNo(), actingUserId,
+                new ApproverResolution(actingUserId, false, 0), "RESUBMIT",
                 comment == null || comment.isBlank() ? null : comment);
 
         int nextRound = roundNo(request) + 1;
@@ -509,18 +537,21 @@ public class ApprovalEngineServiceImpl implements ApprovalEngineService {
 
     @Override
     @Transactional(rollbackFor = Exception.class)
-    public void withdraw(Long requestId, Long applicantId, String comment) {
+    public void withdraw(Long requestId, Long actingUserId, String comment) {
         ApprovalRequest request = lockRequest(requestId);
-        if (!request.getApplicantId().equals(applicantId)) {
+        // 代行申請（#1757、PR #1785 review 高3）: 申請者本人に加え、この申請の代行者も
+        // 取り下げられる。第三者は従来どおり403。
+        if (!isApplicantOrProxy(request, actingUserId)) {
             throw BusinessException.of(403, "error.approval.notApprover");
         }
         if (isTerminal(request.getStatus())) {
             throw BusinessException.of("error.approval.invalidState");
         }
-        // 承認/却下/差戻しと同様に履歴へ記録する（#326）。slotは申請者本人で、
-        // 自己承認禁止のため同一round/stepに申請者のactionが既にあることはない。
-        insertActionIdempotent(request, request.getCurrentStep(), applicantId,
-                new ApproverResolution(applicantId, false, 0), "WITHDRAW", comment);
+        // 承認/却下/差戻しと同様に履歴へ記録する（#326）。操作者は実際に取り下げた人
+        // （代行時は代行者）。自己承認禁止のため同一round/stepに申請者・代行者の
+        // actionが既にあることはない。
+        insertActionIdempotent(request, request.getCurrentStep(), actingUserId,
+                new ApproverResolution(actingUserId, false, 0), "WITHDRAW", comment);
         boolean updated = casUpdate(request, w -> w
                 .set("status", STATUS_WITHDRAWN)
                 .set("finalized_at", LocalDateTime.now())
@@ -553,6 +584,34 @@ public class ApprovalEngineServiceImpl implements ApprovalEngineService {
     // ------------------------------------------------------------
     // internal helpers
     // ------------------------------------------------------------
+
+    /** 取下げ・再申請の操作者が申請者本人か、この申請の代行者本人か（#1757）。 */
+    private boolean isApplicantOrProxy(ApprovalRequest request, Long actingUserId) {
+        return actingUserId != null
+                && (Objects.equals(request.getApplicantId(), actingUserId)
+                || Objects.equals(request.getProxyApplicantId(), actingUserId));
+    }
+
+    /** 代行申請の代行者をrouteの承認候補から外す（#1757）。候補が空になるstepは申請時点で拒否する。 */
+    private ResolvedRoute excludeProxyFromRoute(ResolvedRoute route, Long proxyApplicantId) {
+        if (route == null || proxyApplicantId == null) {
+            return route;
+        }
+        List<RouteStepGroup> steps = route.steps().stream().map(step -> {
+            List<RouteSlot> slots = step.slots().stream().map(slot -> new RouteSlot(
+                    slot.slotIndex(), slot.approverType(),
+                    slot.candidateUserIds().stream()
+                            .filter(candidate -> !Objects.equals(candidate, proxyApplicantId)).toList(),
+                    slot.requiredCount())).toList();
+            if (slots.stream().anyMatch(slot -> slot.candidateUserIds().isEmpty())) {
+                throw BusinessException.of("error.approval.approverUnresolved");
+            }
+            List<Long> approverIds = slots.stream()
+                    .flatMap(slot -> slot.candidateUserIds().stream()).distinct().toList();
+            return new RouteStepGroup(step.stepNo(), step.slaHours(), approverIds, slots);
+        }).toList();
+        return new ResolvedRoute(route.routeId(), route.versionNo(), route.organizationId(), steps);
+    }
 
     private ApprovalRequest lockRequest(Long id) {
         ApprovalRequest request = approvalRequestMapper.selectByIdForUpdate(id);
@@ -602,7 +661,9 @@ public class ApprovalEngineServiceImpl implements ApprovalEngineService {
                                               Long actingUserId, String requestType) {
         // 職務分離(R1.4): 申請者本人の承認は、slot所有者一致・代理経由を含め常に禁止する。
         // 代理作成時の from==to チェックだけでは to=申請者 の経路を止められない。
-        if (Objects.equals(actingUserId, request.getApplicantId())) {
+        if (Objects.equals(actingUserId, request.getApplicantId())
+                || Objects.equals(actingUserId, request.getProxyApplicantId())) {
+            // 代行申請（#1757）では代行者も申請者と同列に扱い、代理経由・管理者回退を含め禁止する。
             throw BusinessException.of(403, "error.approval.selfApproveForbidden");
         }
 
@@ -841,6 +902,14 @@ public class ApprovalEngineServiceImpl implements ApprovalEngineService {
                 .tenantId(request.getTenantId())
                 .requestId(request.getId()).userId(request.getApplicantId())
                 .participantRole("applicant").roundNo(round).build());
+        // 代行者も参加者として残し、一覧・詳細で自分の代行申請を見られるようにする（#1757）。
+        if (request.getProxyApplicantId() != null
+                && !Objects.equals(request.getProxyApplicantId(), request.getApplicantId())) {
+            approvalParticipantMapper.insert(ApprovalParticipant.builder()
+                    .tenantId(request.getTenantId())
+                    .requestId(request.getId()).userId(request.getProxyApplicantId())
+                    .participantRole("proxy").roundNo(round).build());
+        }
         snapshot.steps().stream()
                 .flatMap(step -> step.slots().stream())
                 .flatMap(slot -> slot.candidateUserIds().stream())

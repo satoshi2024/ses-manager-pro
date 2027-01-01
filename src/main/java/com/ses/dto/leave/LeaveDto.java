@@ -32,5 +32,8 @@ public class LeaveDto {
     /** 出勤記録・勤怠承認済の月と競合しているか（#1134。申請中・差戻しのみ判定）。 */
     private boolean attendanceConflict;
     private Long approvalRequestId;
+    /** 代行申請の代行者（#1757）。本人申請はnull。 */
+    private Long proxyUserId;
+    private String proxyUserName;
     private Integer version;
 }

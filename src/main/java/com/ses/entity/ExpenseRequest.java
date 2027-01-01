@@ -93,6 +93,9 @@ public class ExpenseRequest extends BaseEntity {
     /** 支払口座（t_issuer_bank_account.id、#1572） */
     private Long paidBankAccountId;
 
+    /** 代行申請の代行者（sys_user.id、#1757）。本人申請はNULL。申請者はengineerIdの本人。 */
+    private Long proxyUserId;
+
     @Version
     private Integer version;
 }

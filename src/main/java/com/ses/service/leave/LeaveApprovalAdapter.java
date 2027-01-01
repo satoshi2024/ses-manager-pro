@@ -92,8 +92,26 @@ public class LeaveApprovalAdapter implements ApprovalTargetAdapter {
         } else if (!APPLIED.equals(leave.getStatus()) && !RETURNED.equals(leave.getStatus())) {
             throw BusinessException.of(400, "error.leave.invalidTransition", leave.getStatus(), APPROVED);
         }
+        // 差戻し修正後の再提出では、保存済みpayload（旧期間）を回送せず現在値から作り直す
+        // （PR #1785 review 高3）。取消は理由がcommandにしか無いため従来どおり回送する。
+        Map<String, Object> payload;
+        if (CANCEL_REQUEST_TYPE.equals(requestType)) {
+            payload = command == null ? Map.of() : Map.copyOf(command);
+        } else {
+            java.util.Map<String, Object> current = new java.util.LinkedHashMap<>();
+            current.put("leaveType", leave.getLeaveType());
+            current.put("startDate", leave.getStartDate().toString());
+            current.put("endDate", leave.getEndDate().toString());
+            current.put("requestedMinutes", leave.getRequestedMinutes());
+            current.put("reason", leave.getReason() == null ? "" : leave.getReason());
+            current.put("engineerId", leave.getEngineerId());
+            if (leave.getProxyUserId() != null) {
+                current.put("proxyApplicantId", leave.getProxyUserId());
+            }
+            payload = current;
+        }
         return new ApprovalSnapshot(version(leave), null, leave.getOrganizationId(),
-                command == null ? Map.of() : Map.copyOf(command),
+                payload,
                 Map.of("leaveType", leave.getLeaveType(), "requestedMinutes", leave.getRequestedMinutes()));
     }
 
