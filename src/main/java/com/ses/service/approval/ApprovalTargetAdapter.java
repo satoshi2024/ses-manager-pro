@@ -19,6 +19,11 @@ public interface ApprovalTargetAdapter {
         return Set.of(requestType());
     }
 
+    /** 受け付けるが画面の選択肢には出さない旧い別名。同じ申請が二重に並ぶのを防ぐ（#1760）。 */
+    default Set<String> aliasRequestTypes() {
+        return Set.of();
+    }
+
     /** 対象entityの現在値からsnapshotを作る。呼出元(F2の申請API)が{@link ApprovalRequestCommand}を組み立てる際に使う。 */
     ApprovalSnapshot snapshot(Long targetId, Map<String, Object> command);
 

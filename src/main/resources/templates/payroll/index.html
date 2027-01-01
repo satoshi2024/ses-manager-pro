@@ -12,7 +12,9 @@
   <!-- 接続状態 -->
   <section class="card mb-3" role="region" th:aria-label="#{payroll.connection.region}">
     <div class="card-body">
-      <h2 class="h6" th:text="#{payroll.connection.heading}">freee接続</h2>
+      <h2 class="h6" th:text="#{payroll.connection.heading}">給与（freee人事労務）の接続</h2>
+      <p class="text-muted small mb-2"><span th:text="#{payroll.connection.separate}">会計（freee会計）の接続とは別です。</span>
+        <a href="/accounting/integration" th:if="${allowedMenus != null and allowedMenus.contains('accounting')}" th:text="#{menu.accounting}">会計・支払連携</a></p>
       <div id="payrollStatus" class="d-flex flex-wrap align-items-center gap-2"
            aria-live="polite" aria-atomic="true">
         <span class="badge bg-secondary" id="statusBadge" th:text="#{payroll.connection.checking}">確認中...</span>

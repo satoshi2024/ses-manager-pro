@@ -177,6 +177,11 @@
                                 <label class="form-label text-light required" for="createAnchorDate"><th:block th:text="#{lifecycle.anchorDate}">基準日</th:block> <span class="text-danger">*</span></label>
                                 <input type="date" class="form-control bg-dark border-secondary text-light" id="createAnchorDate" required>
                             </div>
+                            <div class="col-12">
+                                <label class="form-label text-light" for="createTemplateId" th:text="#{lifecycle.create.template}">使うテンプレート</label>
+                                <select class="form-select bg-dark border-secondary text-light" id="createTemplateId" aria-describedby="createTemplateTasks"></select>
+                                <div class="form-text" id="createTemplateTasks" aria-live="polite"></div>
+                            </div>
                             <div class="col-md-6">
                                 <label class="form-label text-light" th:text="#{lifecycle.create.caseTitle}" for="createTitle">案件タイトル</label>
                                 <input type="text" class="form-control bg-dark border-secondary text-light" id="createTitle" maxlength="150" th:placeholder="#{lifecycle.create.titlePlaceholder}" placeholder="未入力時は自動生成">

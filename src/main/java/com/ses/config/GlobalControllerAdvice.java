@@ -269,6 +269,33 @@ public class GlobalControllerAdvice {
     }
 
     /**
+     * 契約画面で押せる書き込み操作（create / update / delete）。権限の無い人に、押すと必ず
+     * 403 になるボタンを出さないために使う（#1782）。契約の画面以外では判定しない。
+     */
+    @ModelAttribute("contractWriteActions")
+    public List<String> contractWriteActions(Authentication authentication, HttpServletRequest request) {
+        String uri = com.ses.common.util.RequestPaths.pathWithinApplication(request);
+        if (!(uri.equals("/contract") || uri.startsWith("/contract/"))) {
+            return List.of();
+        }
+        com.ses.service.security.AuthorizationService authorizationService =
+                authorizationServiceProvider == null ? null : authorizationServiceProvider.getIfAvailable();
+        if (authentication == null || isBootstrapSession(request) || authorizationService == null) {
+            return List.of();
+        }
+        try {
+            return java.util.stream.Stream.of("create", "update", "delete")
+                    .filter(operation -> authorizationService.isAllowed(authentication, "contract." + operation)
+                            && allowsInBreakGlassIfBound(request, authentication, "contract." + operation))
+                    .toList();
+        } catch (RuntimeException e) {
+            log.warn("契約の書き込み権限の判定に失敗したためボタンを出しません: exceptionClass={}",
+                    e.getClass().getSimpleName());
+            return List.of();
+        }
+    }
+
+    /**
      * ログイン中ユーザーのロールがアクセス可能なメニューキー一覧
      * サイドバーのメニュー表示可否の判定に使用する。
      * 機能スイッチOFFの機能のメニューは、管理者を含む全ロールで除外する（権限ではなく公開可否）。

@@ -109,6 +109,10 @@ function openDetail(id) {
                 <textarea class="form-control form-control-sm bg-dark border-secondary text-light" id="done-note" rows="2">${SES.escapeHtml(r.employeeVisibleNote || '')}</textarea></div>
                 <button class="btn btn-sm btn-outline-success mb-2" id="btn-complete">${SES.escapeHtml(SES.i18n.t('oneOnOne.complete','実施済にする'))}</button>`;
         }
+        if (isScheduled && !canComplete) {
+            // ボタンが無い理由を伝える（#1764）。
+            html += `<p class="text-muted small mb-2" id="complete-hint">${SES.escapeHtml(SES.i18n.t('oneOnOne.completeLater', [String(r.scheduledAt).substring(0, 10)]))}</p>`;
+        }
         if (canCancel) {
             html += `<button class="btn btn-sm btn-outline-danger mb-2" id="btn-cancel">${SES.escapeHtml(SES.i18n.t('oneOnOne.cancel','取消'))}</button>`;
         }

@@ -530,6 +530,14 @@ class ApprovalViewServiceImplTest {
         assertThat(all.total()).isEqualTo(2L);
         assertThat(all.records().get(0).myTurn()).isTrue();
         assertThat(all.records().get(1).myTurn()).isFalse();
+        assertThat(all.records()).noneMatch(r -> r.myTurnAsDelegate());
+
+        // #1769: 代理として処理できる行は、本人の番と区別して返す。
+        addDelegation(20L, 40L);
+        var delegated = service.list("inbox-all", null, 1, 20, 40L, "管理者", authentication);
+        assertThat(delegated.records().get(0).myTurnAsDelegate()).isFalse();
+        assertThat(delegated.records().get(1).myTurn()).isTrue();
+        assertThat(delegated.records().get(1).myTurnAsDelegate()).isTrue();
         assertThat(all.records().get(1).currentApproverNames()).containsExactly("#20");
     }
 

@@ -1025,7 +1025,8 @@ public class GlAutoPostingServiceImpl implements GlAutoPostingService {
             case EVT_INVOICE_UNSENT -> {
                 // 低2: 既に再送付済みの請求書に対して古い取消依頼が再実行されても有効な売上を取り消さない
                 Invoice currentInv = invoiceMapper.selectById(req.getSourceId());
-                if (currentInv != null && Set.of("送付済", "一部入金", "入金済", "一部返還", "返還済").contains(nz(currentInv.getStatus()))) {
+                // #1781: 送付の事実は sent_at にある。入金済などの状態は、未送付に戻した後の入金でも付くため、再送付の証拠にしない
+                if (currentInv != null && (currentInv.getSentAt() != null || "送付済".equals(currentInv.getStatus()))) {
                     yield PostOutcome.skipped("INVOICE_RESENT", "請求書が再送付済みのため古い取消依頼をスキップ");
                 }
                 if (SRC_INVOICE_RETURN.equals(req.getSourceType())) {

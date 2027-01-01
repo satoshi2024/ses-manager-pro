@@ -590,7 +590,10 @@ public class GlYearEndServiceImpl implements GlYearEndService, GlCarryForwardReo
         String tenantId = scopeService.requireTenantId();
         Long entityId = scopeService.requireLegalEntityAccess(legalEntityId);
         GlPeriod period = requirePeriod(tenantId, entityId, periodId);
-        return buildBundleInternal(tenantId, entityId, period, null, "PREVIEW", null, null);
+        StatementsBundleView preview = buildBundleInternal(tenantId, entityId, period, null, "PREVIEW", null, null);
+        // 編集の元になる版は、今の内容を見る時だけ付ける（スナップショットの内容を変えない。#1780）
+        preview.getNotes().setVersion(currentNotesVersion(tenantId, entityId, period.getId()));
+        return preview;
     }
 
     @Override
@@ -598,7 +601,21 @@ public class GlYearEndServiceImpl implements GlYearEndService, GlCarryForwardReo
         String tenantId = scopeService.requireTenantId();
         Long entityId = scopeService.requireLegalEntityAccess(legalEntityId);
         GlPeriod period = requirePeriod(tenantId, entityId, periodId);
-        return loadOrDefaultNotes(tenantId, entityId, period);
+        StatementNotesView notes = loadOrDefaultNotes(tenantId, entityId, period);
+        notes.setVersion(currentNotesVersion(tenantId, entityId, period.getId()));
+        return notes;
+    }
+
+    private GlStatementNote findNotes(String tenantId, Long entityId, Long periodId) {
+        return noteMapper.selectOne(new LambdaQueryWrapper<GlStatementNote>()
+                .eq(GlStatementNote::getTenantId, tenantId)
+                .eq(GlStatementNote::getLegalEntityId, entityId)
+                .eq(GlStatementNote::getPeriodId, periodId));
+    }
+
+    private Integer currentNotesVersion(String tenantId, Long entityId, Long periodId) {
+        GlStatementNote existing = findNotes(tenantId, entityId, periodId);
+        return existing == null ? null : existing.getVersion();
     }
 
     @Override
@@ -609,11 +626,13 @@ public class GlYearEndServiceImpl implements GlYearEndService, GlCarryForwardReo
         // 期の行で直列にし、最初の保存が重なっても一意キーの重複（500）にしない（GL-R18）
         GlPeriod period = lockPeriod(tenantId, entityId, periodId);
         assertNotFinalized(period);
+        GlStatementNote existing = findNotes(tenantId, entityId, periodId);
+        // 画面を開いた後にほかの人が保存していたら、黙って上書きしない（#1780）
+        if (!java.util.Objects.equals(existing == null ? null : existing.getVersion(), notes.getVersion())) {
+            throw BusinessException.of(409, "error.common.optimisticLock");
+        }
+        notes.setVersion(null);
         String json = toJson(notes);
-        GlStatementNote existing = noteMapper.selectOne(new LambdaQueryWrapper<GlStatementNote>()
-                .eq(GlStatementNote::getTenantId, tenantId)
-                .eq(GlStatementNote::getLegalEntityId, entityId)
-                .eq(GlStatementNote::getPeriodId, periodId));
         if (existing == null) {
             GlStatementNote n = new GlStatementNote();
             n.setTenantId(tenantId);
@@ -623,12 +642,14 @@ public class GlYearEndServiceImpl implements GlYearEndService, GlCarryForwardReo
             n.setUpdatedBy(scopeService.currentUserId());
             n.setVersion(0);
             noteMapper.insert(n);
+            notes.setVersion(n.getVersion());
         } else {
             existing.setNotesJson(json);
             existing.setUpdatedBy(scopeService.currentUserId());
             if (noteMapper.updateById(existing) != 1) {
                 throw BusinessException.of(409, "error.common.optimisticLock");
             }
+            notes.setVersion(existing.getVersion());
         }
         return notes;
     }

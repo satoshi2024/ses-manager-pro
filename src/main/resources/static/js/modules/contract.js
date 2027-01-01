@@ -3,6 +3,12 @@ let contractCurrentPage = 1;
 let contractPageSize = 20;
 let contractLastPage = 1;
 
+// 権限の無い操作のボタンは出さない（#1782）。サーバー側の403は変えない。
+function canWriteContract(operation) {
+    const actions = $('#contract-write-permission').attr('data-actions');
+    return actions === undefined || actions.split(',').includes(operation);
+}
+
 $(document).ready(function() {
     $('#searchForm').on('submit', function(event) {
         event.preventDefault();
@@ -47,13 +53,13 @@ $(document).ready(function() {
 
         loadContracts(SES.listState.page());
         // #320: ヘッダー「契約を作成」から来たら作成モーダルを開く（選択肢読込後）
-        if (SES.util.consumeNewActionParam()) {
+        if (SES.util.consumeNewActionParam() && canWriteContract('create')) {
             openNewContract();
         }
     }).catch(err => {
         console.error("Failed to load options", err);
         loadContracts(SES.listState.page());
-        if (SES.util.consumeNewActionParam()) {
+        if (SES.util.consumeNewActionParam() && canWriteContract('create')) {
             openNewContract();
         }
     });
@@ -302,7 +308,7 @@ function renderContracts(list) {
 
         // 遷移可能なステータスがあれば状態変更ボタンを表示
         const transitions = STATUS_TRANSITIONS[c.status] || [];
-        const statusBtn = transitions.length > 0
+        const statusBtn = transitions.length > 0 && canWriteContract('update')
             ? `<button type="button" class="btn btn-outline-info btn-sm px-2" title="${SES.i18n.t('contract.action.requestStatusChange', '状態変更を申請')}" aria-label="${SES.i18n.t('contract.action.requestStatusChange', '状態変更を申請')}" onclick="changeContractStatus(${c.id}, '${c.status}', '${c.endDate || ''}')"><i class="bi bi-arrow-left-right" aria-hidden="true"></i></button>`
             : '';
 
@@ -333,9 +339,9 @@ function renderContracts(list) {
                 </td>
                 <td class="px-2 py-3 text-end"><div class="d-flex flex-wrap justify-content-end align-items-center gap-1">
                     <a class="btn btn-outline-info btn-sm px-2" title="${SES.i18n.t('contract.action.detail')}" aria-label="${SES.i18n.t('contract.action.detail')}" href="/contract/detail/${encodeURIComponent(c.id)}"><i class="bi bi-eye" aria-hidden="true"></i></a>
-                    <button type="button" class="btn btn-outline-secondary btn-sm px-2" title="${SES.i18n.t('contract.action.edit')}" aria-label="${SES.i18n.t('contract.action.edit')}" onclick="openEditContract(${c.id})"><i class="bi bi-pencil" aria-hidden="true"></i></button>
+                    ${canWriteContract('update') ? `<button type="button" class="btn btn-outline-secondary btn-sm px-2" title="${SES.i18n.t('contract.action.edit')}" aria-label="${SES.i18n.t('contract.action.edit')}" onclick="openEditContract(${c.id})"><i class="bi bi-pencil" aria-hidden="true"></i></button>` : ''}
                     ${statusBtn}
-                    <button type="button" class="btn btn-outline-danger btn-sm px-2 text-danger border-danger" title="${SES.i18n.t('common.delete', '削除')}" aria-label="${SES.i18n.t('common.delete', '削除')}" onclick="deleteContract(${c.id})"><i class="bi bi-trash" aria-hidden="true"></i></button>
+                    ${canWriteContract('delete') ? `<button type="button" class="btn btn-outline-danger btn-sm px-2 text-danger border-danger" title="${SES.i18n.t('common.delete', '削除')}" aria-label="${SES.i18n.t('common.delete', '削除')}" onclick="deleteContract(${c.id})"><i class="bi bi-trash" aria-hidden="true"></i></button>` : ''}
                 </div></td>
             </tr>
         `;
