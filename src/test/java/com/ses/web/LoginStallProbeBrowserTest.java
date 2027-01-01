@@ -50,6 +50,9 @@ class LoginStallProbeBrowserTest {
 
     private String USERNAME;
     private static volatile int MODE;
+    private static boolean ACTIVATION;
+    /** 修正前の応答（静的ファイルでも token を発行する）を再現するか。 */
+    private static volatile boolean OLD;
     private static final String PASSWORD = "Local-Mode-First-2026";
     private static final String DB_NAME = "login_stall_" + UUID.randomUUID().toString().replace("-", "");
     private static final AdvancingClock CLOCK = new AdvancingClock();
@@ -63,6 +66,11 @@ class LoginStallProbeBrowserTest {
         jakarta.servlet.Filter probeDelay() {
             return (request, response, chain) -> {
                 int mode = MODE;
+                var http = (jakarta.servlet.http.HttpServletRequest) request;
+                if (OLD && com.ses.common.util.SecurityInfrastructureUtils.isBackgroundAsset(http)
+                        && (http.getCookies() == null || java.util.Arrays.stream(http.getCookies()).noneMatch(c -> "XSRF-TOKEN".equals(c.getName())))) {
+                    ((jakarta.servlet.http.HttpServletResponse) response).addHeader("Set-Cookie", "XSRF-TOKEN=" + UUID.randomUUID() + "; Path=/; SameSite=Lax");
+                }
                 boolean asset = ((jakarta.servlet.http.HttpServletRequest) request).getRequestURI().matches("/(css|js|lib)/.*");
                 int max = mode == 1 && asset ? 150 : mode == 2 && asset ? 600 : mode == 3 ? 250 : 0;
                 if (max > 0) {
@@ -131,6 +139,8 @@ class LoginStallProbeBrowserTest {
         for (int i = 0; i < 120; i++) {
             USERNAME = "stall_user_" + i;
             MODE = i % 6;
+            OLD = i < 54;
+            ACTIVATION = i / 6 % 3 != 0;
             java.util.List<Thread> load = new java.util.ArrayList<>();
             if (MODE >= 4) {
                 for (int t = 0; t < (MODE == 4 ? 4 : 12); t++) {
@@ -138,7 +148,7 @@ class LoginStallProbeBrowserTest {
                     thread.setDaemon(true); thread.start(); load.add(thread);
                 }
             }
-            try { once(); } catch (AssertionError | Exception e) { failed++; System.err.println("[PROBE] " + i + " mode=" + MODE + " " + e.getMessage()); }
+            try { once(); } catch (AssertionError | Exception e) { failed++; System.err.println("[PROBE] " + i + " old=" + OLD + " activation=" + ACTIVATION + " mode=" + MODE + " " + e.getMessage()); }
             load.forEach(Thread::interrupt);
         }
         System.err.println("[PROBE] failed " + failed + "/120");
@@ -211,8 +221,17 @@ class LoginStallProbeBrowserTest {
                     + "document.getElementById('mfa-verify-button').click();return true;})()");
             assertTrue(browser.waitFor("window.location.pathname !== '/mfa/challenge' && window.location.pathname !== '/login'",
                     Duration.ofSeconds(30)), "業務の画面へ進む");
-            Files.write(evidence.resolve("03-signed-in.png"), browser.screenshot());
+            if (!ACTIVATION) Files.write(evidence.resolve("03-signed-in.png"), browser.screenshot());
 
+            if (ACTIVATION) {
+                jdbc.update("UPDATE t_user_session SET revoked_at = CURRENT_TIMESTAMP, revoke_reason = 'TEST' WHERE user_id = ?", userId);
+                String second = activationService.issue(userId, "admin", userId, UserActivationPurpose.PASSWORD_RESET, false).code();
+                browser.navigate(baseUrl + "/activate#" + second);
+                assertTrue(browser.waitForStrict("document.readyState === 'complete' && window.location.pathname === '/activate'"
+                        + " && !document.getElementById('activation-form').classList.contains('d-none')", Duration.ofSeconds(30)),
+                        "失効した session の browser でも設定の form が出る");
+                return;
+            }
             // #1527: ログアウトしても端末は覚えたままで、次はパスワードだけで業務の画面へ進む（実 browser が cookie を保存して送る）
             assertTrue(browser.waitForStrict("document.readyState === 'complete' && (document.getElementById('logoutButton') !== null"
                     + " || document.querySelector('form[action$=\"/logout\"]') !== null)", Duration.ofSeconds(30)), "ログアウトの操作");
