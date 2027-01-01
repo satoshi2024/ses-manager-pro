@@ -179,9 +179,23 @@ const DispatchLedger = (function () {
         });
     }
 
+    /* 応答を blob で受ける要求は、失敗したときの理由も blob に入る。読み出してから出す（#1739）。 */
+    function blobErrorMessage(nativeXhr) {
+        const fallback = t('js.common.error_network', '通信エラー');
+        const body = nativeXhr && nativeXhr.response;
+        if (!body || typeof body.text !== 'function') return Promise.resolve(fallback);
+        return body.text().then(function (text) {
+            return JSON.parse(text).message || fallback;
+        }).catch(function () { return fallback; });
+    }
+
     /** 今の内容を表示・印刷する（保存しない）。 */
     function current(contractId) {
+        // jQuery は失敗時に blob の中身を渡さないため、元の応答を持っておく
+        const nativeXhr = $.ajaxSettings.xhr();
         $.ajax({
+            xhr: function () { return nativeXhr; },
+            sesErrorHandledByScreen: true,
             url: '/api/contracts/' + contractId + '/compliance-documents/preview',
             method: 'POST',
             contentType: 'application/json',
@@ -192,8 +206,8 @@ const DispatchLedger = (function () {
                 window.open(url, '_blank');
                 setTimeout(function () { URL.revokeObjectURL(url); }, 60000);
             },
-            error: function (err) {
-                Toast.error(errorMessage(err));
+            error: function () {
+                blobErrorMessage(nativeXhr).then(function (message) { Toast.error(message); });
             }
         });
     }

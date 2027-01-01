@@ -1128,6 +1128,16 @@ function downloadDelivery(deliveryId) {
 window.open('/api/contracts/' + contractId + '/compliance-documents/' + deliveryId + '/download', '_blank');
 }
 
+/* 応答を blob で受ける要求は、失敗したときの理由も blob に入る。読み出してから出す（#1739）。 */
+function blobErrorMessage(nativeXhr) {
+    const fallback = SES.i18n.t('js.common.error_network', '通信エラー');
+    const body = nativeXhr && nativeXhr.response;
+    if (!body || typeof body.text !== 'function') return Promise.resolve(fallback);
+    return body.text().then(function (text) {
+        return JSON.parse(text).message || fallback;
+    }).catch(function () { return fallback; });
+}
+
 // P1-6: watermark preview（archive 0・delivery 0・新規タブでinline表示）
 function previewDocument() {
 const documentType = $('#cd-doc-type').val();
@@ -1135,21 +1145,25 @@ if (!documentType) {
 Toast.warning(SES.i18n.t('cpp.document.selectType', '帳票種別を選択してください'));
 return;
 }
+// jQuery は失敗時に blob の中身を渡さないため、元の応答を持っておく
+const nativeXhr = $.ajaxSettings.xhr();
 $.ajax({
 url: '/api/contracts/' + contractId + '/compliance-documents/preview',
+xhr: function () { return nativeXhr; },
 method: 'POST',
 contentType: 'application/json',
 data: JSON.stringify({ documentType: documentType, deliveryMethod: 'NONE' }),
 xhrFields: { responseType: 'blob' },
+// 理由は下の error で読み出して出すため、共通の失敗表示を重ねない
+sesErrorHandledByScreen: true,
 success: function (blob, status, xhr) {
 refreshProfileVersion();
 const url = URL.createObjectURL(blob);
 window.open(url, '_blank');
 setTimeout(function () { URL.revokeObjectURL(url); }, 60000);
 },
-error: function (err) {
-Toast.error((err.responseJSON && err.responseJSON.message)
-|| SES.i18n.t('js.common.error_network', '通信エラー'));
+error: function () {
+blobErrorMessage(nativeXhr).then(function (message) { Toast.error(message); });
 }
 });
 }
@@ -1533,6 +1547,13 @@ Toast.error((err.responseJSON && err.responseJSON.message)
         const scheme = $('#cd-cti-scheme').val();
         const receivedDate = $('#cd-cti-received-date').val();
         const summary = $('#cd-cti-summary').val();
+        // 空のまま送ると理由の分からない400になるため、送る前に足りない項目を知らせる（#1739）
+        if (!scheme || !receivedDate) {
+            Toast.warning(!scheme ? SES.i18n.t('clientTreatmentInfo.error.invalidScheme', '待遇方式を選択してください')
+                : SES.i18n.t('clientTreatmentInfo.error.receivedDateRequired', '受け取った日を入力してください'));
+            $(!scheme ? '#cd-cti-scheme' : '#cd-cti-received-date').trigger('focus');
+            return;
+        }
         if (scheme) { formData.append('treatmentScheme', scheme); }
         if (receivedDate) { formData.append('receivedDate', receivedDate); }
         if (summary) { formData.append('summary', summary); }

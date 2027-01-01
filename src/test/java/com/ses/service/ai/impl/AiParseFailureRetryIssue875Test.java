@@ -69,6 +69,22 @@ class AiParseFailureRetryIssue875Test {
         verify(gateway, times(2)).execute(any(AiGatewayRequest.class));
     }
 
+    /** #1738: 許容値を伝えないと、AIが true を返してリモート可否が毎回未選択になる。 */
+    @Test
+    void 案件取込の指示は勤務形態の選べる値を伝える() {
+        AiExecutionGateway gateway = mock(AiExecutionGateway.class);
+        when(gateway.execute(any(AiGatewayRequest.class)))
+                .thenReturn(result("{\"project\":{\"name\":\"案件A\",\"remoteAllowed\":\"ハイブリッド\"},\"skills\":[],\"warnings\":[]}"));
+
+        var parsed = new GeminiProjectParseServiceImpl(gateway, new ObjectMapper()).parse("勤務形態: 一部リモート");
+
+        org.mockito.ArgumentCaptor<AiGatewayRequest> request = org.mockito.ArgumentCaptor.forClass(AiGatewayRequest.class);
+        verify(gateway).execute(request.capture());
+        assertThat(request.getValue().getTrustedInstruction())
+                .contains("\"フル出社\"", "\"フルリモート\"", "\"ハイブリッド\"", "true や false は使わない");
+        assertThat(parsed.getProject().getRemoteAllowed()).isEqualTo("ハイブリッド");
+    }
+
     @Test
     void 案件取込は再試行後も解析失敗ならaiFailedで認証失敗は再試行しない() {
         AiExecutionGateway gateway = mock(AiExecutionGateway.class);
