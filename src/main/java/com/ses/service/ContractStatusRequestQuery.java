@@ -57,7 +57,7 @@ public class ContractStatusRequestQuery {
         Map<Long, ContractStatusRequestDto> result = new HashMap<>();
         latest.forEach((contractId, request) -> result.put(contractId, new ContractStatusRequestDto(
                 requestedStatus(request), request.getStatus(), comments.get(request.getId()),
-                request.getRequestedAt())));
+                request.getRequestedAt(), request.getId(), request.getRequestNo())));
         return result;
     }
 

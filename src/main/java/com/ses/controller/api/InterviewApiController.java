@@ -6,6 +6,7 @@ import com.ses.service.interview.InterviewService;
 import lombok.RequiredArgsConstructor;
 import org.springframework.format.annotation.DateTimeFormat;
 import org.springframework.security.access.prepost.PreAuthorize;
+import org.springframework.web.bind.annotation.DeleteMapping;
 import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.PathVariable;
 import org.springframework.web.bind.annotation.PostMapping;
@@ -88,6 +89,13 @@ public class InterviewApiController {
     public ApiResult<InterviewService.InterviewDto> cancel(@PathVariable Long id,
                                                            @RequestBody(required = false) VersionRequest request) {
         return ApiResult.success(interviewService.cancel(id, version(request)));
+    }
+
+    /** 取消済みの面談を一覧から削除する（#1753）。 */
+    @DeleteMapping("/{id}")
+    public ApiResult<Boolean> delete(@PathVariable Long id, @RequestParam(required = false) Integer version) {
+        interviewService.delete(id, version);
+        return ApiResult.success(true);
     }
 
     @PostMapping("/{id}/no-show")

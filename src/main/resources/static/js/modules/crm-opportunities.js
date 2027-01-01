@@ -168,7 +168,26 @@ function initOpportunityDragDrop() {
     $(document).on('dragstart', '.crm-opportunity-card', function (event) { this.classList.add('crm-dragging'); event.originalEvent.dataTransfer.setData('text/plain', this.dataset.id); this.dataset.originStage = this.dataset.stage; this.dataset.originIndex = $(this).index(); });
     $(document).on('dragend', '.crm-opportunity-card', function () { this.classList.remove('crm-dragging'); });
     $(document).on('dragover', '.crm-kanban-list', function (event) { event.preventDefault(); });
+    // 画面の外にある列（失注など）へも落とせるように、盤面の左右の端へ近づけたら横へ送る（#1752）。
+    $(document).on('dragover', '#opportunity-board', function (event) {
+        const board = document.getElementById('opportunity-board');
+        if (!board || !document.querySelector('.crm-opportunity-card.crm-dragging')) return;
+        const step = opportunityAutoScrollStep(board.getBoundingClientRect(), event.originalEvent.clientX);
+        if (step) board.scrollLeft += step;
+    });
     $(document).on('drop', '.crm-kanban-list', function (event) { event.preventDefault(); const card = document.querySelector('.crm-opportunity-card.crm-dragging'); if (!card) return; const from = card.dataset.originStage; const to = this.dataset.stage; if (from === to) return; this.appendChild(card); changeOpportunityStage(card, from, to); });
+}
+
+/** ドラッグ中の横送りの量。画面に見えている盤面の端から OPPORTUNITY_SCROLL_EDGE px 以内だけ動かす。 */
+const OPPORTUNITY_SCROLL_EDGE = 80;
+function opportunityAutoScrollStep(rect, clientX) {
+    const viewportWidth = window.innerWidth || rect.right;
+    const left = Math.max(rect.left, 0);
+    const right = Math.min(rect.right, viewportWidth);
+    if (right - left < OPPORTUNITY_SCROLL_EDGE * 2) return 0;
+    if (clientX >= right - OPPORTUNITY_SCROLL_EDGE) return 20;
+    if (clientX <= left + OPPORTUNITY_SCROLL_EDGE) return -20;
+    return 0;
 }
 
 function changeOpportunityStage(card, from, to) {
@@ -220,7 +239,7 @@ function saveOpportunity() { const form = document.getElementById('opportunity-f
 // サーバーの遷移表（OpportunityServiceImpl の ALLOWED_TRANSITIONS と ROLLBACK_STAGES）と一致させる。
 // 遷移できるかの最終判定はサーバーが行う。ここは編集の窓の選択肢を出すためだけに使う（#1594）。
 const OPPORTUNITY_NEXT_STAGES = {
-    '見込': ['要件確認'],
+    '見込': ['要件確認', '失注'],
     '要件確認': ['提案準備', '失注', '見込'],
     '提案準備': ['見積提出', '失注', '要件確認'],
     '見積提出': ['交渉', '失注', '提案準備'],

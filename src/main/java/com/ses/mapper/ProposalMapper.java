@@ -98,4 +98,14 @@ public interface ProposalMapper extends BaseMapper<Proposal> {
             "ORDER BY p.proposed_at DESC, p.id DESC" +
             "</script>")
     List<ProposalKanbanDto> selectProposalHistory(@org.apache.ibatis.annotations.Param("engineerId") Long engineerId);
+
+    /** 削除の可否を決める参照の件数（#1753）。 */
+    @Select("SELECT COUNT(*) FROM t_contract WHERE proposal_id = #{id} AND deleted_flag = 0")
+    long countContractsOfProposal(@org.apache.ibatis.annotations.Param("id") Long id);
+
+    @Select("SELECT COUNT(*) FROM t_quotation WHERE proposal_id = #{id} AND deleted_flag = 0")
+    long countQuotationsOfProposal(@org.apache.ibatis.annotations.Param("id") Long id);
+
+    @Select("SELECT COUNT(*) FROM t_interview_schedule WHERE subject_type = 'PROPOSAL' AND subject_id = #{id} AND deleted_flag = 0")
+    long countInterviewsOfProposal(@org.apache.ibatis.annotations.Param("id") Long id);
 }

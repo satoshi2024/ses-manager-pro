@@ -316,9 +316,32 @@
                 renderStatusOptions(bpa.status);
                 setSkills(bpa.skillsJson);
                 $('#frm-remarks').val(bpa.remarks || '');
+                setBpaModalMode(false);
                 new bootstrap.Modal(document.getElementById('bpaModal')).show();
             }
         });
+    }
+
+    /** 手動の新規登録（#1755）。編集と同じ窓を空で開く。状態は「提案可能」で始まるため選ばせない。 */
+    function newBpa() {
+        editRequestSeq++;
+        currentVersion = null;
+        $('#frm-id').val('');
+        $('#frm-initialName, #frm-unitPrice, #frm-experienceYears, #frm-availableFrom, #frm-remarks')
+            .val('').removeClass('is-invalid');
+        loadBpCompanyOptions({ bpCompanyId: null, bpCompany: null });
+        loadSkillSuggest();
+        renderStatusOptions('提案可能');
+        $('#frm-status').prop('disabled', true);
+        setSkills(null);
+        setBpaModalMode(true);
+        bootstrap.Modal.getOrCreateInstance(document.getElementById('bpaModal')).show();
+    }
+
+    function setBpaModalMode(isNew) {
+        $('#bpaModalTitle').text(isNew ? t('bpAvailability.modal.newTitle', '外部要員の新規登録')
+            : t('bpAvailability.modal.title', '外部要員詳細'));
+        $('#btn-delete').prop('hidden', isNew);
     }
 
     function saveBpa() {
@@ -360,8 +383,8 @@
         }
 
         $.ajax({
-            url: '/api/bp-availabilities/' + id,
-            method: 'PUT',
+            url: id ? '/api/bp-availabilities/' + id : '/api/bp-availabilities',
+            method: id ? 'PUT' : 'POST',
             contentType: 'application/json',
             data: JSON.stringify(data),
             headers: SES.csrf.header(),
@@ -533,6 +556,7 @@
             editBpa(Number(targetId));
         }
         $('#btn-save').on('click', saveBpa);
+        $('#btn-new').on('click', newBpa);
         $('#btn-delete').on('click', deleteBpa);
         $('#btn-skill-add').on('click', addSkill);
         // SES.autocomplete の keydown（候補の決定）より後に判定するため、親要素で受ける

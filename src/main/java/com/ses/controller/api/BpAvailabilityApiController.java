@@ -118,6 +118,12 @@ public class BpAvailabilityApiController {
         return ApiResult.success(bpAvailabilityService.getForCurrentTenant(id));
     }
 
+    /** 外部要員を手動で登録する（#1755。取込元のメールが無い場合の入口）。 */
+    @PostMapping
+    public ApiResult<BpAvailability> create(@RequestBody BpAvailability bpAvailability) {
+        return ApiResult.success(bpAvailabilityService.createForCurrentTenant(bpAvailability));
+    }
+
     /**
      * 在庫を更新する。
      */

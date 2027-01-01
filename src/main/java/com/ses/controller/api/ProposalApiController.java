@@ -175,6 +175,16 @@ public class ProposalApiController {
         return ApiResult.success(true);
     }
 
+    /** 見送りの提案を削除する（#1753）。契約・見積が参照しているものは理由を返して断る。 */
+    @DeleteMapping("/{id}")
+    public ApiResult<Boolean> delete(@PathVariable Long id) {
+        if (dataScopeService.isScoped() && !dataScopeService.allowedProposalIds().contains(id)) {
+            throw BusinessException.of(404, "error.scope.notFound");
+        }
+        proposalService.deleteClosed(id);
+        return ApiResult.success(true);
+    }
+
     /**
      * 提案詳細取得
      */

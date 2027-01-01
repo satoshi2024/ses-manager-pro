@@ -55,7 +55,8 @@ public class OpportunityServiceImpl extends ServiceImpl<OpportunityMapper, Oppor
             "交渉", "見積提出");
 
     private static final Map<String, Set<String>> ALLOWED_TRANSITIONS = Map.of(
-            "見込", Set.of("要件確認"),
+            // 要件を聞く前に話が無くなることもあるため、見込からも失注にできる（#1752）。理由は他の段階と同じく必須。
+            "見込", Set.of("要件確認", "失注"),
             "要件確認", Set.of("提案準備", "失注"),
             "提案準備", Set.of("見積提出", "失注"),
             "見積提出", Set.of("交渉", "失注"),

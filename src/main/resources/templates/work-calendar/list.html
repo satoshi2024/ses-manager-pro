@@ -18,8 +18,8 @@
          th:data-editable="${#authorization.expression('hasRole(''管理者'')')}"></div>
 
     <div class="alert alert-info small">
-        <div th:text="#{workCalendar.guide.company}">全社の表は、お問い合わせの期限の計算と、機能「お問い合わせ管理と顧客満足度」を開く条件に使います。お問い合わせの期限は、法人の表があれば法人の表を先に使います。</div>
-        <div th:text="#{workCalendar.guide.attendance}">勤怠・休暇の計算は、個人、組織、法人の順に最初に見つかった表を使い、全社の表は使いません。勤怠を使う時は、全社の表を複製して範囲を法人に変えた表も作ってください。</div>
+        <div th:text="#{workCalendar.guide.attendance}">勤怠・休暇には、個人、組織、法人の表のどれか1つがあれば足ります。</div>
+        <div th:text="#{workCalendar.guide.company}">全社の表は、お問い合わせの管理を使う時だけ必要です。</div>
     </div>
 
     <div class="card bg-card border-dark shadow-sm mb-3">
