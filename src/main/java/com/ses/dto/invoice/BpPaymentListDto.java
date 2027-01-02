@@ -8,6 +8,8 @@ import java.time.LocalDate;
 public class BpPaymentListDto {
     private Long id;
     private Long workRecordId;
+    /** 画面を開いた時の版。税の保存で、ほかの人の変更を上書きしないために送り返す（#1902）。 */
+    private Integer version;
     private String workMonth;
     private String engineerName;
     private String projectName;

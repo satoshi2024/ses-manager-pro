@@ -838,6 +838,13 @@ public class GlAutoPostingServiceImpl implements GlAutoPostingService {
         if ("支払済".equals(bp.getStatus())) {
             throw BusinessException.of(409, "error.gl.bp.alreadyPaid");
         }
+        // #1902: 画面を開いた後にほかの人が直していれば、上書きせず知らせる。同じ保存の 2 回目は、そのまま通す。
+        if (!Objects.equals(req.getVersion(), bp.getVersion())) {
+            if (isSameAsSaved(bp, req)) {
+                return bp;
+            }
+            throw BusinessException.of(409, "error.common.optimisticLock");
+        }
         // 低4: 振込元口座が指定された場合は法人の所属を検証し、未指定時は既存値を維持する
         Long nextBankAccountId = bp.getPaidBankAccountId();
         if (req.getPaidBankAccountId() != null) {
@@ -948,6 +955,15 @@ public class GlAutoPostingServiceImpl implements GlAutoPostingService {
                     serviceEndDate, null, scopeService.currentUserId());
         }
         return bpPaymentMapper.selectByIdForTenant(id, tenantId);
+    }
+
+    /** 手数料と振込元の口座も含めて、今回の入力が保存済みの値と全て同じか（#1902）。登録の見直しを求めた保存は含めない。 */
+    private static boolean isSameAsSaved(BpPayment bp, BpPaymentTaxUpdateRequest req) {
+        BigDecimal savedFee = bp.getBankTransferFee() == null ? BigDecimal.ZERO : bp.getBankTransferFee();
+        return !Boolean.TRUE.equals(req.getRecheckRegistration()) && isTaxInputUnchanged(bp, req)
+                && (req.getPaidBankAccountId() == null || req.getPaidBankAccountId().equals(bp.getPaidBankAccountId()))
+                && (req.getBankTransferFee() == null
+                || req.getBankTransferFee().setScale(0, RoundingMode.DOWN).compareTo(savedFee) == 0);
     }
 
     /**

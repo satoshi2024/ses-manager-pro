@@ -83,6 +83,8 @@ public final class GlAutoPostingDtos {
 
     @Data
     public static class BpPaymentTaxUpdateRequest {
+        /** 画面を開いた時の版（#1902）。今の版と違えば、ほかの人が先に直している。 */
+        private Integer version;
         private BigDecimal taxRate;
         @Digits(integer = 18, fraction = 100, message = "error.gl.validation.amountTooLarge")
         private BigDecimal taxAmount;

@@ -574,6 +574,7 @@ class GlAutoPostingH2IntegrationTest {
         fixReq.setServiceEndDate(LocalDate.of(2026, 10, 31));
         fixReq.setTaxAmount(new BigDecimal("52000"));
         fixReq.setCompanyBearsPayment(true);
+        fixReq.setVersion(bpVersion(9360L));
         autoPostingService.updateBpPaymentTax(9360L, fixReq);
         autoPostingService.processPendingForTenant("default", 20);
         assertThat(closingService.listPendingItems(ENTITY_ID, "2026-10"))
@@ -1051,6 +1052,7 @@ class GlAutoPostingH2IntegrationTest {
         zeroTax.setTaxRate(new BigDecimal("0.1000"));
         zeroTax.setTaxAmount(BigDecimal.ZERO);
         zeroTax.setCompanyBearsPayment(true);
+        zeroTax.setVersion(bpVersion(9302L));
         assertThatThrownBy(() -> autoPostingService.updateBpPaymentTax(9302L, zeroTax))
                 .isInstanceOf(BusinessException.class)
                 .hasMessageContaining("taxRateAmountMismatch");
@@ -1063,6 +1065,7 @@ class GlAutoPostingH2IntegrationTest {
         zeroRate.setTaxRate(BigDecimal.ZERO);
         zeroRate.setTaxAmount(new BigDecimal("50000"));
         zeroRate.setCompanyBearsPayment(true);
+        zeroRate.setVersion(bpVersion(9302L));
         assertThatThrownBy(() -> autoPostingService.updateBpPaymentTax(9302L, zeroRate))
                 .isInstanceOf(BusinessException.class)
                 .hasMessageContaining("taxRateAmountMismatch");
@@ -1073,6 +1076,7 @@ class GlAutoPostingH2IntegrationTest {
         nonTaxable.setTaxRate(BigDecimal.ZERO);
         nonTaxable.setTaxAmount(BigDecimal.ZERO);
         nonTaxable.setCompanyBearsPayment(true);
+        nonTaxable.setVersion(bpVersion(9302L));
         var savedNonTaxable = autoPostingService.updateBpPaymentTax(9302L, nonTaxable);
         assertThat(savedNonTaxable.getTaxAmount()).isEqualByComparingTo("0");
         assertThat(savedNonTaxable.getTaxConfirmedFlag()).isEqualTo(1);
@@ -1084,6 +1088,7 @@ class GlAutoPostingH2IntegrationTest {
         taxable.setTaxAmount(new BigDecimal("50000"));
         taxable.setTaxAmountFromInvoice(true);
         taxable.setCompanyBearsPayment(true);
+        taxable.setVersion(bpVersion(9302L));
         var savedTaxable = autoPostingService.updateBpPaymentTax(9302L, taxable);
         assertThat(savedTaxable.getTaxInclusiveAmount()).isEqualByComparingTo("550000");
     }
@@ -1106,6 +1111,7 @@ class GlAutoPostingH2IntegrationTest {
         req.setTaxAmountFromInvoice(false);
         req.setCompanyBearsPayment(true);
         req.setBankTransferFee(new BigDecimal("145"));
+        req.setVersion(bpVersion(9303L));
         var saved = autoPostingService.updateBpPaymentTax(9303L, req);
         assertThat(saved.getBankTransferFee()).isEqualByComparingTo("145");
         assertThat(saved.getInvoiceRegisteredFlag()).isEqualTo(1);
@@ -1116,15 +1122,60 @@ class GlAutoPostingH2IntegrationTest {
 
         // 税額を直しても、役務提供終了日が同じなら登録の判定は引き継ぐ
         req.setTaxAmount(new BigDecimal("49999"));
+        req.setVersion(bpVersion(9303L));
         saved = autoPostingService.updateBpPaymentTax(9303L, req);
         assertThat(saved.getTaxInclusiveAmount()).isEqualByComparingTo("549999");
         assertThat(saved.getInvoiceRegisteredFlag()).isEqualTo(1);
 
         // 判定し直すのは、人が明示した時だけ
         req.setRecheckRegistration(true);
+        req.setVersion(bpVersion(9303L));
         saved = autoPostingService.updateBpPaymentTax(9303L, req);
         assertThat(saved.getInvoiceRegisteredFlag()).isZero();
         assertThat(saved.getInvoiceRegNoSnapshot()).isEqualTo("T9999999999999");
+    }
+
+    private Integer bpVersion(long id) {
+        return jdbcTemplate.queryForObject("SELECT version FROM t_bp_payment WHERE id = ?", Integer.class, id);
+    }
+
+    /** #1902: 画面を開いた後にほかの人が直した支払は、税の保存で上書きせず知らせる。 */
+    @Test
+    void ほかの人が先に直した支払の税は古い画面から上書きできない_1902() {
+        jdbcTemplate.update("INSERT INTO t_bp_payment (id, work_record_id, payee_company_name, layer_order, amount, tax_rate, tax_amount, "
+                + "tax_inclusive_amount, tax_confirmed_flag, tax_amount_from_invoice, service_end_date, invoice_registered_flag, "
+                + "deductible_ratio, company_bears_payment_flag, status, deleted_flag) "
+                + "VALUES (9304, 9301, '架空BP4株式会社', 1, 500000, 0.1000, 50000, 550000, 1, 0, '2026-10-31', 1, 1.0000, 1, '未払', 0)");
+        Integer opened = bpVersion(9304L);
+        BpPaymentTaxUpdateRequest first = taxRequest(opened, "49999", "0");
+        autoPostingService.updateBpPaymentTax(9304L, first);
+
+        for (Integer stale : new Integer[] {opened, null}) {
+            assertThatThrownBy(() -> autoPostingService.updateBpPaymentTax(9304L, taxRequest(stale, "49998", "0")))
+                    .isInstanceOf(BusinessException.class).hasMessageContaining("optimisticLock");
+        }
+        // 手数料だけの違いも、古い画面からは保存しない
+        assertThatThrownBy(() -> autoPostingService.updateBpPaymentTax(9304L, taxRequest(opened, "49999", "145")))
+                .isInstanceOf(BusinessException.class).hasMessageContaining("optimisticLock");
+        // 同じ保存の 2 回目は通し、何も変えない
+        Integer saved = bpVersion(9304L);
+        assertThat(autoPostingService.updateBpPaymentTax(9304L, first).getTaxAmount()).isEqualByComparingTo("49999");
+        assertThat(bpVersion(9304L)).isEqualTo(saved);
+        // 読み直した画面からは保存できる
+        assertThat(autoPostingService.updateBpPaymentTax(9304L, taxRequest(saved, "49998", "0")).getTaxAmount())
+                .isEqualByComparingTo("49998");
+    }
+
+    private static BpPaymentTaxUpdateRequest taxRequest(Integer version, String taxAmount, String fee) {
+        BpPaymentTaxUpdateRequest req = new BpPaymentTaxUpdateRequest();
+        req.setVersion(version);
+        req.setServiceEndDate(LocalDate.of(2026, 10, 31));
+        req.setTaxRate(new BigDecimal("0.1"));
+        req.setTaxAmount(new BigDecimal(taxAmount));
+        req.setTaxAmountFromInvoice(false);
+        req.setCompanyBearsPayment(true);
+        req.setBankTransferFee(new BigDecimal(fee));
+        return req;
     }
 
     @Test
@@ -1142,11 +1193,13 @@ class GlAutoPostingH2IntegrationTest {
         req.setServiceEndDate(LocalDate.of(2026, 10, 31));
         req.setTaxAmount(new BigDecimal("50000"));
         req.setCompanyBearsPayment(true);
+        req.setVersion(bpVersion(9302L));
         var updated = autoPostingService.updateBpPaymentTax(9302L, req);
         assertThat(updated.getPaidBankAccountId()).isEqualTo(9301L);
 
         // 支払済は409で拒否（中4）
         jdbcTemplate.update("UPDATE t_bp_payment SET status = '支払済' WHERE id = 9302");
+        req.setVersion(bpVersion(9302L));
         assertThatThrownBy(() -> autoPostingService.updateBpPaymentTax(9302L, req))
                 .isInstanceOf(BusinessException.class)
                 .hasMessageContaining("alreadyPaid");
