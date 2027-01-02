@@ -106,6 +106,18 @@ class InvoiceDeliveryDispatcherIssue1125Test {
         verify(mailService, never()).send(any(), any(), any(), any());
     }
 
+    /** #1879: 手渡し・郵送はPDFを作らないため、送付した時に控えを残す。控えの失敗で送付は止めない。 */
+    @Test
+    void 手動の送付はメールを送らず送付した内容の控えを残す() {
+        customerService.getById(29L).setDeliveryPreference("PDF");
+        dispatcher.dispatch(480L, 29L);
+        verify(invoicePdfService).archiveSent(detail);
+        verify(mailService, never()).sendWithAttachment(any(), any(), any(), any(), any(), any());
+
+        org.mockito.Mockito.doThrow(new IllegalStateException("font")).when(invoicePdfService).archiveSent(detail);
+        org.junit.jupiter.api.Assertions.assertDoesNotThrow(() -> dispatcher.dispatch(480L, 29L));
+    }
+
     @Test
     void PDF生成が空ならメールを作らず失敗する() {
         when(invoicePdfService.generate(detail)).thenReturn(new byte[0]);

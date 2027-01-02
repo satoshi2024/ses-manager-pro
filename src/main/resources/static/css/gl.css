@@ -177,3 +177,27 @@
         text-align: center !important;
     }
 }
+
+/* 画面をそのまま印刷した時（A4 縦）に、絞り込みを出さず、表の右の列（貸方・残高）を切らない（#1882）。 */
+@media print {
+    .gl-print-hide,
+    .gl-book-actions {
+        display: none !important;
+    }
+    .table-responsive:has(> .gl-stack) {
+        overflow: visible !important;
+    }
+    .table-responsive > .gl-stack {
+        width: 100% !important;
+        font-size: 8pt;
+    }
+    .gl-stack > :not(caption) > tr > * {
+        white-space: normal !important;
+        overflow-wrap: anywhere;
+        padding: 2px 3px !important;
+    }
+    .gl-stack > :not(caption) > tr > .text-end {
+        overflow-wrap: normal;
+        white-space: nowrap !important;
+    }
+}

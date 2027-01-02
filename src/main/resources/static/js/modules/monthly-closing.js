@@ -1,5 +1,6 @@
 // 月次締めチェックリスト（monthly-closing-checklist / P3）
 let closingSummary = null;
+let closingRequest = 0; // 遅れて届いた前の月の応答で上書きしない
 
 // 実績・検収の状態はDBに日本語値で保存されるため、表示時に既存の表示名キーで翻訳する（#597）。
 // 未知の値はそのまま出し、状態を黙って消さない。
@@ -28,15 +29,35 @@ document.addEventListener('DOMContentLoaded', () => {
 function loadClosing() {
     const month = document.getElementById('closingMonth').value;
     if (!month) return;
+    const requested = ++closingRequest;
     fetch('/api/monthly-closing/summary?month=' + encodeURIComponent(month))
         .then(res => res.json()).then(data => {
+            if (requested !== closingRequest) return;
             if (data.code !== 200) {
                 (window.Toast || SES.toast).error(data.message);
+                showClosingLoadError(data.message);
                 return;
             }
             closingSummary = data.data;
             renderCards();
+        }).catch(error => {
+            if (requested !== closingRequest) return;
+            console.error(error);
+            showClosingLoadError();
         });
+}
+
+/** 確認項目を読めなかった時は、失敗と「もう一度」を出し、確かめないまま締めを申請させない（#1881）。 */
+function showClosingLoadError(reason) {
+    closingSummary = null;
+    ['closedBanner', 'diffWarning', 'accountingConnectionWarning', 'btnReopenClosing'].forEach(id => {
+        const el = document.getElementById(id);
+        if (el) el.classList.add('d-none');
+    });
+    const confirmBtn = document.getElementById('btnConfirmClosing');
+    if (confirmBtn) confirmBtn.disabled = true;
+    document.getElementById('closingDetail').innerHTML = '';
+    SES.listLoadError.show('#closingCards', 1, loadClosing, reason);
 }
 
 function card(titleKey, count, items, linkFn, severity) {

@@ -227,12 +227,13 @@ public class EngineerChangeRequestApprovalAdapter implements ApprovalTargetAdapt
         if (sysUserId == null) {
             return;
         }
-        String prefix = switch (change.getRequestType()) {
-            case TYPE_SKILL -> "スキル";
-            case TYPE_CAREER -> "職務経歴";
-            default -> "プロフィール";
+        // 対象の名前はコードで保存し、読む人の言語で表示する（NotificationMessageText。#1880）。
+        String target = switch (change.getRequestType()) {
+            case TYPE_SKILL -> "skill";
+            case TYPE_CAREER -> "career";
+            default -> "profile";
         };
-        String message = "[\"notification.msg.CHANGE_REQUEST_APPLIED\", \"" + prefix + "\"]";
+        String message = "[\"notification.msg.CHANGE_REQUEST_APPLIED\", \"" + target + "\"]";
         notificationService.publishToUser(sysUserId, "CHANGE_REQUEST_APPLIED", "変更申請が反映されました",
                 message, com.ses.common.constant.NotificationLinks.MY_PROFILE, "change-request-applied:" + change.getId(), "myProfile");
     }

@@ -240,6 +240,10 @@ class GlYearEndClosingH2IntegrationTest {
         // PDF / CSV 出力確認
         byte[] pdf = yearEndService.buildStatementsPdf(ENTITY_EXC, p1.getId(), null);
         assertThat(pdf.length).isGreaterThan(1000);
+        // #1884: ページ番号と、状態の日本語の名前
+        com.lowagie.text.pdf.PdfReader reader = new com.lowagie.text.pdf.PdfReader(pdf);
+        String pdfText = new com.lowagie.text.pdf.parser.PdfTextExtractor(reader).getTextFromPage(1);
+        assertThat(pdfText).contains("Page 1").contains("未確定").doesNotContain("PREVIEW");
         assertThat(new String(pdf, 0, 5, StandardCharsets.US_ASCII)).isEqualTo("%PDF-");
         ByteArrayOutputStream csv = new ByteArrayOutputStream();
         yearEndService.writeStatementsCsv(ENTITY_EXC, p1.getId(), null, "utf8", csv);

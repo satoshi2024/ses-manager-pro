@@ -1048,6 +1048,16 @@ public class GlYearEndServiceImpl implements GlYearEndService, GlCarryForwardReo
         }
     }
 
+    /** 決算書の状態の日本語の名前（帳票は日本語で固定。#1884）。 */
+    private String statementStatusLabel(String status) {
+        return switch (status == null ? "" : status) {
+            case "PREVIEW" -> "未確定（今の帳簿から作成）";
+            case "SNAPSHOT" -> messageSource.getMessage("gl.etax.snapshotVersion", null, status, java.util.Locale.JAPANESE);
+            case "FINALIZED" -> messageSource.getMessage("gl.etax.finalizedVersion", null, status, java.util.Locale.JAPANESE);
+            default -> status;
+        };
+    }
+
     @Override
     public byte[] buildStatementsPdf(Long legalEntityId, Long periodId, Long statementId) {
         StatementsBundleView b = statementId != null
@@ -1064,14 +1074,15 @@ public class GlYearEndServiceImpl implements GlYearEndService, GlCarryForwardReo
             Font cellFont = new Font(bf, 8, Font.NORMAL);
 
             Document doc = new Document(PageSize.A4, 28, 28, 30, 30);
-            PdfWriter.getInstance(doc, baos);
+            PdfWriter.getInstance(doc, baos).setPageEvent(new com.ses.service.gl.GlPdfPageNumber(bf,
+                    entityName + " / 決算報告書 " + b.getPeriodName()));
             doc.open();
 
             Paragraph title = new Paragraph("決算報告書（" + entityName + " / " + b.getPeriodName() + "）", titleFont);
             title.setAlignment(Element.ALIGN_CENTER);
             doc.add(title);
             Paragraph meta = new Paragraph("期間: " + b.getStartDate() + " 〜 " + b.getEndDate()
-                    + "   状態: " + b.getStatementStatus()
+                    + "   状態: " + statementStatusLabel(b.getStatementStatus())
                     + (b.getVersionNo() != null ? " (v" + b.getVersionNo() + ")" : ""), cellFont);
             meta.setAlignment(Element.ALIGN_CENTER);
             meta.setSpacingAfter(10f);

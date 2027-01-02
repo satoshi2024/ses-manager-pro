@@ -62,6 +62,12 @@ public class DocumentRegisterRequest {
     /** 版識別子（同一business_keyでの複数版区別） */
     private String versionDiscriminator;
 
+    /**
+     * 固定の識別子（{@link #versionDiscriminator}）で登録していた頃の版を、今の内容と同じとみなせる時刻。
+     * 内容の指紋で版を分ける登録だけが使い、これより前に作られた旧い版には新しい版を足す（#1879）。
+     */
+    private java.time.LocalDateTime legacyVersionValidSince;
+
     /** 外部文書ID（CloudSign document_id等、任意） */
     private String externalId;
 

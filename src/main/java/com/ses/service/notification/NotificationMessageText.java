@@ -57,7 +57,13 @@ public final class NotificationMessageText {
                     "notification.msg.APPROVAL_STEP_APPROVED.withType", Map.of(2, "approval.requestType."),
                     "notification.msg.APPROVAL_SLA_ESCALATED.withType", Map.of(3, "approval.requestType."),
                     // #1230: 承認ルート設定不足も申請種別コードで保存し、表示時に言語ごとの表示名へ写す。
-                    "notification.msg.APPROVAL_CONFIG_GAP", Map.of(0, "approval.requestType."));
+                    "notification.msg.APPROVAL_CONFIG_GAP", Map.of(0, "approval.requestType."),
+                    // #1880: 変更申請の反映は対象（プロフィール・スキル・職務経歴）をコードで保存する。
+                    "notification.msg.CHANGE_REQUEST_APPLIED", Map.of(0, "changeRequest.type."));
+
+    /** #1880 以前に日本語の名前で保存された変更申請の対象を、表示時にコードへ読み替える。 */
+    private static final Map<String, String> LEGACY_CHANGE_REQUEST_TARGETS =
+            Map.of("プロフィール", "profile", "スキル", "skill", "職務経歴", "career");
 
     private NotificationMessageText() {
     }
@@ -391,7 +397,9 @@ public final class NotificationMessageText {
             return;
         }
         prefixes.forEach((index, prefix) -> {
-            if (index < args.length && args[index] instanceof String code && !code.isBlank()) {
+            if (index < args.length && args[index] instanceof String saved && !saved.isBlank()) {
+                String code = "changeRequest.type.".equals(prefix)
+                        ? LEGACY_CHANGE_REQUEST_TARGETS.getOrDefault(saved, saved) : saved;
                 // 未定義のコードは設定の確認に必要なため、コードのまま残す。
                 String label = messageSource.getMessage(prefix + code, null, code, locale);
                 args[index] = (prefix + code).equals(label) ? code : label;

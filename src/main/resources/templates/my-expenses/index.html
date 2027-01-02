@@ -247,6 +247,14 @@
                 <div class="modal-body p-4">
                     <p class="text-muted small mb-3" th:text="#{my.expense.receipt.help}">領収書はウイルススキャン後に登録されます。安全確認ができないファイルは登録できません。</p>
                     <input type="file" id="receipt-file" class="form-control form-control-dark bg-secondary text-white border-dark" accept=".pdf,.png,.jpg,.jpeg" th:aria-label="#{my.expense.receipt.attach}">
+                    <!--/* #1878: 指で操作する端末だけに出す（my-expenses.js）。ファイルを選ぶ上の欄はそのまま使える。 */-->
+                    <div id="receipt-camera-area" class="d-none mt-3">
+                        <button type="button" class="btn btn-outline-primary w-100" id="receipt-camera-btn" onclick="openReceiptCamera()">
+                            <i class="bi bi-camera me-1"></i><th:block th:text="#{my.expense.receipt.takePhoto}">写真を撮る</th:block>
+                        </button>
+                        <input type="file" id="receipt-camera" class="d-none" accept="image/*" capture="environment" tabindex="-1" th:aria-label="#{my.expense.receipt.takePhoto}">
+                        <p id="receipt-photo-ready" class="d-none small mt-2 mb-0" role="status" th:text="#{my.expense.receipt.photoReady}">写真を撮りました。「アップロード」を押すと添付します。</p>
+                    </div>
                     <div id="receipt-progress" class="d-none mt-3">
                         <div class="spinner-border spinner-border-sm text-primary me-2" role="status"></div>
                         <span class="text-muted small" th:text="#{my.expense.receipt.uploading}">アップロード中...</span>

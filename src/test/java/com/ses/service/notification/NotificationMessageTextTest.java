@@ -313,4 +313,23 @@ class NotificationMessageTextTest {
         assertFalse(NotificationMessageText.resolve(oneOnOne, source, Locale.ENGLISH, oneOnOne)
                 .contains("状態"), "1on1本文も英語で出る");
     }
+
+    /** #1880: 変更申請の反映は、対象の名前も読む人の言語で出す。以前に日本語で保存した分も同じ。 */
+    @Test
+    void 変更申請の反映は対象の名前も読む人の言語になる() {
+        MessageSource source = messageSource();
+        for (String[] target : new String[][]{{"profile", "プロフィール"}, {"skill", "スキル"}, {"career", "職務経歴"}}) {
+            for (Locale locale : LOCALES) {
+                String name = source.getMessage("changeRequest.type." + target[0], null, locale);
+                for (String saved : target) {
+                    String stored = "[\"notification.msg.CHANGE_REQUEST_APPLIED\", \"" + saved + "\"]";
+                    String text = NotificationMessageText.resolve(stored, source, locale, stored);
+                    assertTrue(text.contains(name), locale + ": " + text);
+                    if (!Locale.JAPANESE.equals(locale)) {
+                        assertFalse(text.contains(target[1]), locale + ": " + text);
+                    }
+                }
+            }
+        }
+    }
 }

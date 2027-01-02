@@ -43,7 +43,7 @@ class GlEltaxLocalTaxPdf {
             Font head = new Font(base, 9, Font.BOLD);
             Font body = new Font(base, 9, Font.NORMAL);
             Document doc = new Document(PageSize.A4, 36, 36, 36, 36);
-            PdfWriter.getInstance(doc, out);
+            PdfWriter.getInstance(doc, out).setPageEvent(new com.ses.service.gl.GlPdfPageNumber(base, label("title")));
             doc.open();
             doc.add(PdfFontUtils.paragraph(label("title"), title));
             doc.add(PdfFontUtils.paragraph(label("subtitle"), body));

@@ -145,6 +145,12 @@ public class InvoicePdfServiceImpl implements InvoicePdfService {
                         issuer == null ? null : issuer.withStaffName(state.staffName()), state));
     }
 
+    @Override
+    public void archiveSent(InvoiceDetailDto detail) {
+        // render が文書台帳への登録まで行う。控えは日本語で残す。
+        render(detail, Locale.JAPANESE, resolveIssuer(detail), null);
+    }
+
     private byte[] render(InvoiceDetailDto detail, Locale locale, IssuerSnapshot issuer,
                           FormIssueHistoryService.IssueState issueState) {
         Labels labels = labels(locale);
@@ -624,6 +630,11 @@ public class InvoicePdfServiceImpl implements InvoicePdfService {
         if (docService == null || detail == null || pdfBytes == null || pdfBytes.length == 0) {
             return;
         }
+        // 未送付のPDFは送付前の確認で、発行ではない。台帳へ入れると確定・10年保存になり、
+        // 後で明細を直しても確認時の金額が控えとして残る（#1879。見積書の下書きと同じ扱い）。
+        if ("未送付".equals(detail.getStatus())) {
+            return;
+        }
         try {
             LocalDate transactionDate = detail.getIssuedDate() != null
                     ? detail.getIssuedDate() : billingMonthEnd(detail.getBillingMonth());
@@ -643,12 +654,14 @@ public class InvoicePdfServiceImpl implements InvoicePdfService {
                     .contentType("application/pdf")
                     .sourceType("GENERATED")
                     .businessKey("INVOICE:" + detail.getId())
-                    .versionDiscriminator(detail.getId() != null ? "inv-" + detail.getId() : "v1")
+                    // 以前の固定の識別子。送付の後に作られた版なら、内容が同じなのでそのまま使う。
+                    .versionDiscriminator("inv-" + detail.getId())
+                    .legacyVersionValidSince(detail.getSentAt())
                     .targetType("INVOICE")
                     .targetId(detail.getId())
                     .build();
             try (java.io.InputStream is = new java.io.ByteArrayInputStream(pdfBytes)) {
-                com.ses.entity.Document doc = docService.registerGenerated(req, is);
+                com.ses.entity.Document doc = docService.registerGeneratedRevision(req, contentFingerprint(detail), is);
                 // 発行済み請求書は下書きのまま残さず確定し、保存期限（取引日+10年）を付ける（#1470）。
                 if (doc != null && doc.getId() != null) {
                     docService.confirmIfDraft(doc.getId());
@@ -657,6 +670,31 @@ public class InvoicePdfServiceImpl implements InvoicePdfService {
         } catch (Exception e) {
             log.warn("[帳票連携] 請求書PDFの法定文書台帳登録失敗: invoiceId={} error={}", detail.getId(), e.getMessage());
         }
+    }
+
+    /**
+     * 請求書の内容の指紋。未送付へ戻して直し、送り直した時に、台帳へ新しい版を残すために使う（#1879）。
+     * 出力言語・再発行日・入金の状況は請求の内容の変更ではないため含めない。
+     */
+    static String contentFingerprint(InvoiceDetailDto detail) {
+        StringBuilder sb = new StringBuilder();
+        java.util.function.Consumer<Object> add = v -> sb.append(
+                v instanceof java.math.BigDecimal d ? d.stripTrailingZeros().toPlainString() : String.valueOf(v))
+                .append('\u001f');
+        java.util.stream.Stream.of(detail.getInvoiceNo(), detail.getInvoiceType(), detail.getCustomerId(),
+                detail.getBillingMonth(), detail.getSubject(), detail.getRemarks(), detail.getIssuedDate(),
+                detail.getDueDate(), detail.getSubtotal(), detail.getTax(), detail.getTotal(),
+                detail.getOriginalInvoiceNo()).forEach(add);
+        List<InvoiceItem> items = new ArrayList<>(detail.getItems() == null ? List.of() : detail.getItems());
+        items.sort(Comparator.comparing(InvoiceItem::getId, Comparator.nullsLast(Comparator.naturalOrder())));
+        for (InvoiceItem item : items) {
+            java.util.stream.Stream.of(item.getLineType(), item.getItemName(), item.getDescription(),
+                    item.getDetailText(), item.getEngineerDisplayName(), item.getQuantity(), item.getUnit(),
+                    item.getUnitPrice(), item.getAmount(), item.getTaxCategory(), item.getWorkPeriodFrom(),
+                    item.getWorkPeriodTo(), item.getActualHours(), item.getSettlementMin(),
+                    item.getSettlementMax()).forEach(add);
+        }
+        return "inv-" + DocumentServiceImpl.computeSha256(sb.toString().getBytes(java.nio.charset.StandardCharsets.UTF_8));
     }
 
     static LocalDate billingMonthEnd(String billingMonth) {
