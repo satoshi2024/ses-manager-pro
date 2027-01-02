@@ -311,6 +311,8 @@ public final class SafeErrorPolicy {
             Map.entry("error.gl.bank.amountMismatch", java.util.List.of(ARG_YEN, ARG_YEN, ARG_YEN)),
             Map.entry("error.gl.bank.openingBalanceMismatch", java.util.List.of(ARG_DATE_RANGE, ARG_YEN, ARG_YEN)),
             Map.entry("error.gl.bank.closingBalanceMismatch", java.util.List.of(ARG_DATE_RANGE, ARG_YEN, ARG_YEN)),
+            // 自動仕訳の規則で選べない科目（#1828）。DBに実在する科目コードだけ。
+            Map.entry("error.gl.postingRule.accountDisabled", java.util.List.of(ARG_CODE_LIST)),
             Map.entry("error.gl.bank.glAccountNotFound", java.util.List.of(ARG_CODE_LIST)),
             Map.entry("error.gl.bank.taxCodeNotFound", java.util.List.of(ARG_CODE_LIST)),
             Map.entry("error.gl.bank.taxDirectionMismatch", java.util.List.of(ARG_CODE_LIST)),

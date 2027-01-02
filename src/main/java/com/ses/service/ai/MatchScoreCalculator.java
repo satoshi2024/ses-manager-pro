@@ -116,6 +116,8 @@ public final class MatchScoreCalculator {
         }
         result.setDateScore(dateScore);
 
+        result.setMustScore(mustScore);
+        result.setNiceScore(niceScore);
         result.setTotalScore(mustScore + niceScore + priceScore + dateScore);
 
         return result;

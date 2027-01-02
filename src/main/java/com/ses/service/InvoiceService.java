@@ -23,6 +23,11 @@ public interface InvoiceService extends IService<Invoice> {
         changeBpPaymentStatus(id, status, paidDate);
     }
     void voidInvoice(Long id);
+    /**
+     * 送付・取消・状態変更の承認申請を受け付けてよいかを、適用時と同じ条件で確かめる（#1847）。
+     * 適用できない申請を作らせないための検査で、データは変更しない。
+     */
+    void validateApprovalRequest(Long id, String operation, String status);
     InvoiceDetailDto detail(Long id);
     /** 請求書が現在利用者の法人に属することを検証する（顧客法人との一致含む。#1537）。 */
     void assertAccessibleLegalEntity(Long invoiceId);

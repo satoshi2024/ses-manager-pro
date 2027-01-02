@@ -69,7 +69,11 @@ async function loadApprovalRequestTypes() {
             const placeholder = $(this).find('option[value=""]').first().prop('outerHTML') || '';
             $(this).html(placeholder + options);
         });
-        $('#approvalRequestTypeList').html(options);
+        // 複数を「,」で並べる欄のため、選ぶたびに末尾の1件だけを置き換える（#1827）
+        SES.autocomplete.attach(document.querySelector('#approvalDelegationForm [name="requestTypes"]'), {
+            minChars: 0, separator: ',', matchLabel: true, limit: 50,
+            items: (types || []).map(function (type) { return { value: type, label: approvalRequestTypeLabel(type) }; })
+        });
     } catch (e) { showApprovalRoutesApiError(e, SES.i18n.t('common.msg.fetchFail', '申請種別の取得に失敗しました')); }
 }
 

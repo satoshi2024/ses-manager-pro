@@ -170,7 +170,18 @@ function questionRow(q) {
         </div></div>`;
 }
 
+// 応答を待つ間の二度押しで、同じものが2件できないようにする（#1829）
+function surveyBusy(buttonId, busy) {
+    const button = document.getElementById(buttonId);
+    if (button) button.disabled = busy;
+}
+
+let surveyCreating = false;
+
 async function createCampaign() {
+    if (surveyCreating) return;
+    surveyCreating = true;
+    surveyBusy('campaign-save', true);
     try {
         await SES.api.post('/api/surveys', {
             templateId: Number(document.getElementById('campaign-template').value),
@@ -187,6 +198,9 @@ async function createCampaign() {
     } catch (e) {
         console.error(e);
         console.error(e.message || 'サーベイの作成に失敗しました');
+    } finally {
+        surveyCreating = false;
+        surveyBusy('campaign-save', false);
     }
 }
 
@@ -212,6 +226,9 @@ async function createTemplate() {
         if (emptyField && typeof emptyField.focus === 'function') emptyField.focus();
         return;
     }
+    if (surveyCreating) return;
+    surveyCreating = true;
+    surveyBusy('template-save', true);
     try {
         await SES.api.post('/api/surveys/templates', {
             templateKey: document.getElementById('template-key').value,
@@ -230,6 +247,9 @@ async function createTemplate() {
     } catch (e) {
         console.error(e);
         console.error(e.message || 'サーベイテンプレートの作成に失敗しました');
+    } finally {
+        surveyCreating = false;
+        surveyBusy('template-save', false);
     }
 }
 

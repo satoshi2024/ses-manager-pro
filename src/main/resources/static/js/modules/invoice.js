@@ -214,9 +214,14 @@ function loadInvoices(page = window.invoiceCurrentPage) {
     if (overdueEl && overdueEl.checked) url += '&overdue=true';
 
     let failureReason = null;
-    fetch(url).then(res => {
+    fetch(url).then(async res => {
         if (!res.ok) {
             failureReason = SES.listLoadError.reasonOfResponse(res);
+            if (!failureReason && res.status === 403) {
+                // 法人が2種類以上の時など、サーバーが返す理由と直し方をそのまま出す（#1851）
+                const body = await res.json().catch(() => null);
+                failureReason = (body && body.message) || null;
+            }
             throw new Error(failureReason || SES.i18n.t('invoice.msg.listFetchFailed'));
         }
         return res.json();

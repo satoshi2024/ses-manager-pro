@@ -11,7 +11,13 @@
        style="display:none"></div>
 
   <div class="d-flex justify-content-between align-items-center mb-4">
-    <h4 class="fw-bold"><i class="bi bi-file-earmark-check me-2 text-accent-blue"></i><span th:text="#{contractDocument.title}">契約書・電子署名</span></h4>
+    <h4 class="fw-bold"><i class="bi bi-file-earmark-check me-2 text-accent-blue"></i><span th:text="#{contractDocument.title}">契約書・電子署名</span>
+      <!-- 送れる状態か、本番と試験のどちらへつながるかを常に示す（#1849） -->
+      <span id="cloudsignState" class="status-badge ms-2 fs-6" th:classappend="${cloudSignEnabled} ? 'status-success' : 'status-secondary'"
+            th:text="${cloudSignEnabled} ? #{contractDocument.cloudsign.enabled} : #{contractDocument.cloudsign.disabled}">連携: 無効</span>
+      <span class="status-badge ms-1 fs-6" th:classappend="${cloudSignProduction} ? 'status-info' : 'status-warning'"
+            th:text="${cloudSignProduction} ? #{contractDocument.cloudsign.production} : #{contractDocument.cloudsign.sandbox}">環境: 試験（sandbox）</span>
+    </h4>
     <div>
         <button class="btn btn-outline-info me-2" onclick="openTemplateModal()"><i class="bi bi-list me-1"></i><span th:text="#{contractDocument.templates}">テンプレート一覧</span></button>
         <button sec:authorize="hasAnyRole('管理者','営業','マネージャー')" class="btn btn-primary bg-gradient-blue border-0 shadow-sm rounded-pill px-3" onclick="openCreateModal()"><i class="bi bi-plus-lg me-1"></i><span th:text="#{common.create}">新規作成</span></button>

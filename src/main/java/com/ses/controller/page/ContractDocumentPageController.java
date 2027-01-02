@@ -18,6 +18,9 @@ public class ContractDocumentPageController {
     public String list(Model model) {
         // 連携未設定の間は画面で案内し、送信・同期操作を抑止する（#416）。
         model.addAttribute("cloudSignEnabled", cloudSignProperties.isEnabled());
+        // 有効でもsandboxなら相手に法的に有効な書類は届かないため、接続先も画面に出す（#1849）。
+        model.addAttribute("cloudSignProduction",
+                "PRODUCTION".equalsIgnoreCase(String.valueOf(cloudSignProperties.getEnvironment()).trim()));
         return "contract-document/list";
     }
 }

@@ -146,9 +146,11 @@ const DispatchMargin = (function () {
         engineerOptionsLoaded = true;
         $.ajax({ url: '/api/autocomplete/engineer-options', method: 'GET' }).done(function (res) {
             if (!res || res.code !== 200) { engineerOptionsLoaded = false; return; }
-            $('#dm-wage-engineer-options').html((res.data || []).map(function (e) {
-                return '<option value="' + esc(e.id) + '" label="' + esc(e.name) + '">' + esc(e.name) + '</option>';
-            }).join(''));
+            // 番号でも氏名でも探せる。選ぶと番号が入る（#1827）
+            SES.autocomplete.attach(document.getElementById('dm-wage-engineer-id'), {
+                minChars: 0, matchLabel: true,
+                items: (res.data || []).map(function (e) { return { value: e.id, label: e.name }; })
+            });
         }).fail(function () { engineerOptionsLoaded = false; });
     }
 
@@ -156,7 +158,8 @@ const DispatchMargin = (function () {
         const seq = ++engineerLookupSeq;
         const id = $('#dm-wage-engineer-id').val();
         const box = $('#dm-wage-engineer-name');
-        if (!id) { box.text(''); return; }
+        // 氏名で探している途中は番号ではないので問い合わせない
+        if (!/^\d+$/.test(id)) { box.text(''); return; }
         const known = currentWages.find(function (w) { return String(w.engineerId) === String(id) && w.engineerName; });
         if (known) { box.text(known.engineerName); return; }
         $.ajax({

@@ -279,6 +279,16 @@ function findRow(id) {
     return expenseRowMap.get(String(id));
 }
 
+const EXPENSE_MAX_AMOUNT = 10000000;
+
+function expenseAmountError(value) {
+    const amount = Number(value);
+    if (!Number.isFinite(amount) || amount <= 0) return SES.i18n.t('error.expense.invalidAmount', '金額は1円以上で入力してください');
+    if (!Number.isInteger(amount)) return SES.i18n.t('error.expense.amountInteger', '金額は1円単位の整数で入力してください（小数は使えません）');
+    if (amount > EXPENSE_MAX_AMOUNT) return SES.i18n.t('error.expense.amountTooLarge', '金額が上限（10,000,000円）を超えています');
+    return null;
+}
+
 function saveExpense() {
     const id = document.getElementById('expense-id').value;
     const hasRegRaw = document.getElementById('expense-has-reg')?.value || '';
@@ -295,6 +305,13 @@ function saveExpense() {
         SES.toast.error(SES.i18n.t('my.expense.required', '必須項目を入力してください'));
         return;
     }
+    // 上限・小数は送る前に理由を示す（#1841・#1842）。サーバーでも同じ検証を行う
+    const amountError = expenseAmountError(body.amount);
+    if (amountError) {
+        SES.toast.error(amountError);
+        document.getElementById('expense-amount').focus?.();
+        return;
+    }
     const row = id ? findRow(id) : null;
     const payload = Object.assign({}, body, id ? { id: Number(id) } : {});
     const request = SES.pwaQueue.request({
@@ -308,6 +325,11 @@ function saveExpense() {
     request.then(result => {
         if (result && result.conflict) {
             SES.toast.error(SES.i18n.t('error.pwa.conflict', 'サーバー側で変更がありました。下部の競合内容を確認してください'));
+            return;
+        }
+        if (result && (result.skipped || result.paused || result.expired)) {
+            SES.toast.error(SES.i18n.t('pwa.notConfirmed', '保存できたか確認できませんでした。一覧を確認し、無ければもう一度操作してください'));
+            loadExpenses(expensePage.current);
             return;
         }
         bootstrap.Modal.getInstance(document.getElementById('expenseModal')).hide();

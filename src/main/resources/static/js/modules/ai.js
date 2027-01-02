@@ -202,6 +202,13 @@ function syncMatchingButton() {
         .attr('title', selected ? null : SES.i18n.t('ai.matching.required'));
 }
 
+/** 総合点の内訳（必須50・尚可20・単価20・稼働日10）。同点でも、どこで差が付いたか分かるようにする（#1849）。 */
+function matchBreakdownText(result) {
+    return (result.scoreBreakdown || []).map(function (item) {
+        return SES.i18n.t('ai.matching.breakdown.' + item.code) + ' ' + item.score + '/' + item.max;
+    }).join('・');
+}
+
 // #724 AI-09: /ai/matching のマッチング欄。既定 rule では規則スコアが返る。
 // 要員を選べば要員→案件、案件を選べば案件→要員（同時には選べない）。
 function runMatching() {
@@ -249,7 +256,8 @@ function runMatching() {
             // 要員名は1行に保つ（#927）。案件名は長いので折り返す（#960）。
             html += '<tr><td class="' + (r.projectName ? 'text-break' : 'text-nowrap') + '">' + SES.escapeHtml(name) + '</td>'
                 + '<td class="text-end fw-bold text-nowrap">' + SES.escapeHtml(String(r.score == null ? '' : r.score)) + '</td>'
-                + '<td class="small text-muted">' + SES.escapeHtml(r.reason || '') + '</td></tr>';
+                + '<td class="small text-muted">' + SES.escapeHtml(r.reason || '')
+                + '<div class="mt-1">' + SES.escapeHtml(matchBreakdownText(r)) + '</div></td></tr>';
         });
         box.html(html + '</tbody></table></div>');
     };

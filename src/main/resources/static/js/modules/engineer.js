@@ -211,6 +211,11 @@ $(document).ready(function() {
 
     // 最寄り駅を入力/選択したら、その駅の路線候補を絞り込む
     $('#eng-nearestStation').on('input change', function() {
+        // 候補の選択や欄を離れた時にも change が来る。駅名が変わっていなければ選んだ路線を残す（#1826）
+        if (this._sesLinesOf === $(this).val() && $('#eng-railwayLine').val()) {
+            applyRailwaySelection();
+            return;
+        }
         populateRailwayLines($(this).val(), null);
     });
     // 路線（鉄道会社）を選択したら、都道府県と鉄道会社を自動設定する
@@ -364,7 +369,11 @@ function splitPref(pref) {
 // selectedPref があればそれを初期選択にする（編集時の復元用、「都道府県 路線」形式）。
 function populateRailwayLines(stationName, selectedPref) {
     const select = $('#eng-railwayLine');
+    // 駅名を変えた時（null）も、新しい駅に同じ路線があれば選択を残す（#1826）
+    const previous = selectedPref === null ? select.val() : null;
     const entries = (window.stationIndex && window.stationIndex[stationName]) || [];
+    const stationInput = document.getElementById('eng-nearestStation');
+    if (stationInput) stationInput._sesLinesOf = stationName;
     select.empty();
 
     if (entries.length === 0) {
@@ -393,6 +402,8 @@ function populateRailwayLines(stationName, selectedPref) {
             select.append(`<option value="${SES.escapeHtml(selectedPref)}" selected>${SES.escapeHtml(splitPref(selectedPref).line || selectedPref)}</option>`);
             select.val(selectedPref);
         }
+    } else if (previous && entries.includes(previous)) {
+        select.val(previous);
     } else if (entries.length === 1) {
         // 候補が 1 つだけなら自動選択
         select.val(entries[0]);

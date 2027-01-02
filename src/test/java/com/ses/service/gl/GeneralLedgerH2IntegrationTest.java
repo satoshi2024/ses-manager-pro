@@ -207,6 +207,12 @@ class GeneralLedgerH2IntegrationTest {
         create.setCategory("EXPENSE");
         create.setDisplaySection("SGA");
         create.setNormalBalance("DEBIT");
+        // 科目区分に合わない表示区分は、決算書の別の場所へ載るため断る（#1852）
+        create.setDisplaySection("CURRENT_ASSET");
+        assertThatThrownBy(() -> foundationService.createAccount(create))
+                .isInstanceOfSatisfying(BusinessException.class,
+                        e -> assertThat(e.getMessageKey()).isEqualTo("error.gl.account.sectionCategoryMismatch"));
+        create.setDisplaySection("SGA");
         AccountView created = foundationService.createAccount(create);
         assertThat(created.getSortOrder()).isEqualTo(6290);
         assertThat(created.getEnabled()).isEqualTo(1);

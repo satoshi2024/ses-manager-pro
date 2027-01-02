@@ -655,6 +655,8 @@ public class InvoiceServiceImplTest {
         BusinessException ex = assertThrows(BusinessException.class,
                 () -> invoiceService.reminderBalances(java.util.List.of(11L)));
         assertEquals(403, ex.getCode());
+        // #1851: 理由と直し方が分かるkeyにする
+        assertEquals("error.invoice.legalEntityAmbiguous", ex.getMessageKey());
         verify(invoiceMapper, never()).selectBatchIds(any());
         verify(invoiceMapper, never()).selectReminderBalances(any(), any(), any(), any(), any());
     }
@@ -2624,5 +2626,25 @@ public class InvoiceServiceImplTest {
 
         assertEquals("入金済", invoice.getStatus());
         assertNotNull(invoice.getSentAt());
+    }
+
+    /** #1847: 適用できない申請は受付の時点で断る。 */
+    @Test
+    void validateApprovalRequest_状態に合わない申請を断る() {
+        Invoice sent = new Invoice();
+        sent.setId(61L);
+        sent.setCustomerId(1L);
+        sent.setLegalEntityId(1L);
+        sent.setBillingMonth("2026-07");
+        sent.setStatus("送付済");
+        when(invoiceMapper.selectById(61L)).thenReturn(sent);
+        assertEquals("error.invoice.voidNotAllowed", assertThrows(BusinessException.class,
+                () -> invoiceService.validateApprovalRequest(61L, "void", null)).getMessageKey());
+        assertEquals("error.invoice.statusTransitionInvalid", assertThrows(BusinessException.class,
+                () -> invoiceService.validateApprovalRequest(61L, "send", "送付済")).getMessageKey());
+
+        sent.setStatus("未送付");
+        invoiceService.validateApprovalRequest(61L, "void", null);
+        invoiceService.validateApprovalRequest(61L, "send", "送付済");
     }
 }

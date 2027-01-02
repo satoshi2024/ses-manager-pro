@@ -90,9 +90,10 @@
     /** 勘定科目コードの候補（コードと名称）。手で打っても、候補から選んでもよい（#1796）。 */
     function loadRuleAccountOptions(entityId) {
         return GL.api('/api/general-ledger/accounts?legalEntityId=' + entityId).then(function (list) {
-            $('#glBankRuleAccountOptions').html((list || []).map(function (a) {
-                return '<option value="' + GL.esc(a.code) + '">' + GL.esc(a.name) + '</option>';
-            }).join(''));
+            SES.autocomplete.attach(document.getElementById('glBankRuleAccount'), {
+                minChars: 0, matchLabel: true,
+                items: (list || []).map(function (a) { return { value: a.code, label: a.name }; })
+            });
         }, function () { /* 候補が無くても手で入力できる */ });
     }
 

@@ -1,5 +1,7 @@
 package com.ses.service.impl;
 
+import com.baomidou.mybatisplus.core.MybatisConfiguration;
+import com.baomidou.mybatisplus.core.metadata.TableInfoHelper;
 import com.ses.dto.analytics.BenchEngineerDto;
 import com.ses.dto.analytics.ContractDateRangeDto;
 import com.ses.dto.analytics.EngineerCreatedAtDto;
@@ -11,7 +13,9 @@ import com.ses.mapper.EngineerMapper;
 import com.ses.mapper.EngineerSkillMapper;
 import com.ses.mapper.EngineerSalesMapper;
 import com.ses.dto.engineersales.EngineerPrimarySalesDto;
+import org.apache.ibatis.builder.MapperBuilderAssistant;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.extension.ExtendWith;
@@ -35,6 +39,14 @@ import static org.mockito.Mockito.when;
 
 @ExtendWith(MockitoExtension.class)
 class AnalyticsServiceImplTest {
+
+    /** Springを起動しないため、LambdaQueryWrapper が使う列名を先に読み込む。他のテストの実行順に頼らない。 */
+    @BeforeAll
+    static void initTableInfo() {
+        for (Class<?> entity : List.of(Engineer.class, Contract.class)) {
+            TableInfoHelper.initTableInfo(new MapperBuilderAssistant(new MybatisConfiguration(), ""), entity);
+        }
+    }
 
     @BeforeEach
     void bindTenant() {

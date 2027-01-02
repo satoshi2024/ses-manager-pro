@@ -97,7 +97,7 @@ public interface NotificationMapper extends BaseMapper<Notification> {
 
     @Select("<script>SELECT * FROM (" + "SELECT n.*, (r.id IS NOT NULL) AS is_read FROM t_notification n LEFT JOIN sys_user u ON u.id = #{userId} LEFT JOIN t_notification_read r ON r.notification_id = n.id AND r.user_id = #{userId} WHERE n.recipient_user_id = #{userId} AND " + SELF_VISIBLE + TYPE_FILTER + "<if test='unreadOnly != null and unreadOnly == true'> AND r.id IS NULL</if>"
             + " UNION ALL " + "SELECT n.*, (r.id IS NOT NULL) AS is_read FROM t_notification n LEFT JOIN sys_user u ON u.id = #{userId} LEFT JOIN t_notification_read r ON r.notification_id = n.id AND r.user_id = #{userId} WHERE n.recipient_user_id IS NULL AND " + BROADCAST_VISIBLE + ORG_SCOPE_BROADCAST + TYPE_FILTER + "<if test='unreadOnly != null and unreadOnly == true'> AND r.id IS NULL</if>"
-            + ") visible ORDER BY is_read ASC, created_at DESC LIMIT #{limit} OFFSET #{offset}</script>")
+            + ") visible ORDER BY is_read ASC, created_at DESC, id DESC LIMIT #{limit} OFFSET #{offset}</script>")
     List<NotificationDto> selectPageForUserScoped(@Param("userId") Long userId, @Param("type") String type,
                                                    @Param("unreadOnly") Boolean unreadOnly, @Param("limit") int limit,
                                                    @Param("offset") int offset, @Param("fullAccess") boolean fullAccess,
@@ -130,7 +130,7 @@ public interface NotificationMapper extends BaseMapper<Notification> {
 
     @Select("<script>SELECT * FROM (" + "SELECT n.*, (r.id IS NOT NULL) AS is_read FROM t_notification n LEFT JOIN sys_user u ON u.id = #{userId} LEFT JOIN t_notification_read r ON r.notification_id = n.id AND r.user_id = #{userId} WHERE n.recipient_user_id = #{userId} AND " + SELF_VISIBLE + TYPE_FILTER + "<if test='unreadOnly != null and unreadOnly == true'> AND r.id IS NULL</if>"
             + " UNION ALL " + "SELECT n.*, (r.id IS NOT NULL) AS is_read FROM t_notification n LEFT JOIN sys_user u ON u.id = #{userId} LEFT JOIN t_notification_read r ON r.notification_id = n.id AND r.user_id = #{userId} WHERE n.recipient_user_id IS NULL AND " + BROADCAST_VISIBLE + TYPE_FILTER + "<if test='unreadOnly != null and unreadOnly == true'> AND r.id IS NULL</if>"
-            + ") visible ORDER BY is_read ASC, created_at DESC LIMIT #{limit} OFFSET #{offset}</script>")
+            + ") visible ORDER BY is_read ASC, created_at DESC, id DESC LIMIT #{limit} OFFSET #{offset}</script>")
     List<NotificationDto> selectPageForUser(@Param("userId") Long userId, @Param("type") String type, @Param("unreadOnly") Boolean unreadOnly, @Param("limit") int limit, @Param("offset") int offset);
 
     @Select("SELECT COUNT(*) FROM t_notification n LEFT JOIN sys_user u ON u.id=#{userId} WHERE n.id=#{notificationId} AND ((u.role IS NULL OR u.role='管理者' OR (n.recipient_user_id=u.id AND n.type IN (" + PERSONAL_TYPES + ")) OR (n.menu_key IS NOT NULL AND EXISTS (SELECT 1 FROM t_role_menu rm JOIN m_menu m ON m.id=rm.menu_id WHERE rm.role=u.role AND m.menu_key=n.menu_key))) AND (n.recipient_user_id IS NULL OR n.recipient_user_id = #{userId}))")
@@ -163,14 +163,14 @@ public interface NotificationMapper extends BaseMapper<Notification> {
 
     @Select("<script>SELECT * FROM (" + "SELECT n.*, (r.id IS NOT NULL) AS is_read FROM t_notification n LEFT JOIN sys_user u ON u.id = #{userId} LEFT JOIN t_notification_read r ON r.notification_id = n.id AND r.user_id = #{userId} WHERE n.tenant_id = #{tenantId} AND n.recipient_user_id = #{userId} AND " + SELF_VISIBLE + TYPE_FILTER + "<if test='unreadOnly != null and unreadOnly == true'> AND r.id IS NULL</if>"
             + " UNION ALL " + "SELECT n.*, (r.id IS NOT NULL) AS is_read FROM t_notification n LEFT JOIN sys_user u ON u.id = #{userId} LEFT JOIN t_notification_read r ON r.notification_id = n.id AND r.user_id = #{userId} WHERE n.tenant_id = #{tenantId} AND n.recipient_user_id IS NULL AND " + BROADCAST_VISIBLE + TYPE_FILTER + "<if test='unreadOnly != null and unreadOnly == true'> AND r.id IS NULL</if>"
-            + ") visible ORDER BY is_read ASC, created_at DESC LIMIT #{limit} OFFSET #{offset}</script>")
+            + ") visible ORDER BY is_read ASC, created_at DESC, id DESC LIMIT #{limit} OFFSET #{offset}</script>")
     List<NotificationDto> selectPageForUserByTenant(@Param("tenantId") String tenantId, @Param("userId") Long userId,
                                                     @Param("type") String type, @Param("unreadOnly") Boolean unreadOnly, @Param("limit") int limit,
                                                     @Param("offset") int offset);
 
     @Select("<script>SELECT * FROM (" + "SELECT n.*, (r.id IS NOT NULL) AS is_read FROM t_notification n LEFT JOIN sys_user u ON u.id = #{userId} LEFT JOIN t_notification_read r ON r.notification_id = n.id AND r.user_id = #{userId} WHERE n.tenant_id = #{tenantId} AND n.recipient_user_id = #{userId} AND " + SELF_VISIBLE + TYPE_FILTER + "<if test='unreadOnly != null and unreadOnly == true'> AND r.id IS NULL</if>"
             + " UNION ALL " + "SELECT n.*, (r.id IS NOT NULL) AS is_read FROM t_notification n LEFT JOIN sys_user u ON u.id = #{userId} LEFT JOIN t_notification_read r ON r.notification_id = n.id AND r.user_id = #{userId} WHERE n.tenant_id = #{tenantId} AND n.recipient_user_id IS NULL AND " + BROADCAST_VISIBLE + ORG_SCOPE_BROADCAST + TYPE_FILTER + "<if test='unreadOnly != null and unreadOnly == true'> AND r.id IS NULL</if>"
-            + ") visible ORDER BY is_read ASC, created_at DESC LIMIT #{limit} OFFSET #{offset}</script>")
+            + ") visible ORDER BY is_read ASC, created_at DESC, id DESC LIMIT #{limit} OFFSET #{offset}</script>")
     List<NotificationDto> selectPageForUserScopedByTenant(@Param("tenantId") String tenantId,
                                                            @Param("userId") Long userId,
                                                            @Param("type") String type,

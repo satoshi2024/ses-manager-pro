@@ -9,6 +9,15 @@ let customersPromise = null;
 
 $(document).ready(function() {
     loadProjects(SES.listState.page());
+    // 商流の候補（値は顧客マスタと同じ日本語の内部値、表示名は画面の言語）。一覧に無い値も手で入れられる（#1827）
+    SES.autocomplete.attach(document.getElementById('proj-commercialFlow'), {
+        minChars: 0,
+        items: [['エンド直', 'prime'], ['元請け', 'primary'], ['二次請け', 'secondary'], ['それ以降', 'other']].map(
+            ([value, key]) => {
+                const label = SES.i18n.t('customer.commercialFlow.' + key);
+                return label === value ? { value } : { value, label };
+            })
+    });
     Promise.all([loadCustomersForSelect(), loadAllSkillTags()]).catch(e => console.error(e));
     // #320: ヘッダー「案件を登録」から来たら登録モーダルを開く
     if (SES.util.consumeNewActionParam() && canWriteProject('create')) {

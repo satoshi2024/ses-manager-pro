@@ -101,7 +101,11 @@ function editTemplate(id) {
     templateModal.show();
 }
 
+let templateSaving = false;
+
 function saveTemplate() {
+    // 応答を待つ間の二度押しで、同じテンプレートが2件できないようにする（#1831）
+    if (templateSaving) return;
     if (!$('#template-form')[0].checkValidity()) {
         $('#template-form')[0].reportValidity();
         return;
@@ -122,6 +126,8 @@ function saveTemplate() {
         data.version = editingTemplateVersion;
     }
 
+    templateSaving = true;
+    const $save = $('#btn-save-template').prop('disabled', true);
     $.ajax({
         url: isNew ? '/api/email-templates' : `/api/email-templates/${id}`,
         method: isNew ? 'POST' : 'PUT',
@@ -141,6 +147,10 @@ function saveTemplate() {
             // 入力エラー（400）等はサーバーの項目別メッセージを表示し、通信エラーに丸めない（#323）
             const message = err && err.responseJSON && err.responseJSON.message;
             Toast.error(message || SES.i18n.t('common.msg.networkError'));
+        },
+        complete: function() {
+            templateSaving = false;
+            $save.prop('disabled', false);
         }
     });
 }

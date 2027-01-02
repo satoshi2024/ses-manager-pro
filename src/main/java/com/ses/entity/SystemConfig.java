@@ -59,6 +59,14 @@ public class SystemConfig {
     @com.fasterxml.jackson.annotation.JsonProperty(access = com.fasterxml.jackson.annotation.JsonProperty.Access.READ_ONLY)
     private String valueFingerprint;
 
+    /**
+     * 一覧で返す入力の規則（型・範囲・選択肢）。確認コードを求める前に画面で形式を確かめるために使う（#1844）。
+     * DB列ではない。保存時の検証はサーバー側が正。
+     */
+    @TableField(exist = false)
+    @com.fasterxml.jackson.annotation.JsonProperty(access = com.fasterxml.jackson.annotation.JsonProperty.Access.READ_ONLY)
+    private java.util.Map<String, Object> inputRule;
+
     /** 一括保存で画面を開いた時の伏せ字項目のfingerprint。DB列ではない。 */
     @TableField(exist = false)
     @com.fasterxml.jackson.annotation.JsonProperty(access = com.fasterxml.jackson.annotation.JsonProperty.Access.WRITE_ONLY)

@@ -15,10 +15,14 @@ function loadAssignees() {
 }
 
 let leadPage = 1;
+let leadLoadSeq = 0;
 
 function loadLeads(page = 1) {
     leadPage = page;
+    // 保存・削除の後の読み直しより遅れて届いた古い一覧で、消した行を戻さない（#1843）
+    const seq = ++leadLoadSeq;
     $.get('/api/crm/leads', { status: $('#lead-status-filter').val(), companyName: $('#lead-company-filter').val(), current: page, size: 20 }, function (res) {
+        if (seq !== leadLoadSeq) return;
         const payload = res.data || {}, rows = payload.records || payload;
         const html = (rows || []).map(lead => `<tr><td>${SES.escapeHtml(lead.companyName || '')}</td><td>${SES.escapeHtml(lead.contactName || '-')}</td><td class="d-none d-md-table-cell">${SES.escapeHtml(lead.source || '-')}</td><td><span class="badge bg-secondary">${SES.escapeHtml(leadStatusLabel(lead.status))}</span></td><td class="text-end"><div class="lead-actions d-flex flex-wrap justify-content-end align-items-center gap-1">${lead.status === '破棄' || (lead.status === '転換済' && lead.convertedCustomerId && lead.convertedOpportunityId) ? `<span class="text-muted">${SES.escapeHtml(leadStatusLabel(lead.status))}</span>` : lead.status === '転換済' ? `<button type="button" class="btn btn-sm btn-outline-primary" onclick="convertLead(${lead.id}, ${lead.version || 1})">${SES.escapeHtml(SES.i18n.t('crm.lead.convertMissing'))}</button>` : `<button type="button" class="btn btn-sm btn-outline-info" onclick="editLead(${lead.id})">${SES.escapeHtml(SES.i18n.t('common.edit'))}</button><button type="button" class="btn btn-sm btn-outline-primary" onclick="convertLead(${lead.id}, ${lead.version || 1})">${SES.escapeHtml(SES.i18n.t('crm.lead.convert'))}</button>`}<button type="button" class="btn btn-sm btn-outline-danger" onclick="deleteLead(${lead.id}, ${lead.version || 1})">${SES.escapeHtml(SES.i18n.t('common.delete'))}</button></div></td></tr>`).join('');
         $('#lead-table-body').html(html || `<tr><td colspan="5" class="text-center text-muted py-4">${SES.escapeHtml(SES.i18n.t('crm.lead.empty'))}</td></tr>`);
@@ -102,9 +106,14 @@ function convertLead(id, version) {
 }
 
 // 転換済・破棄も含めて削除できる（#1594）。作った顧客・商機は残り、CRM KPI のリード件数からは外れる。
+// 読み直しを待たずに、消した行をその場で一覧から外す（#1843）
+function removeLeadRow(id) {
+    $('#lead-table-body button[onclick^="deleteLead(' + id + ',"]').closest('tr').remove();
+}
+
 function deleteLead(id, version) {
     Swal.fire({ title: SES.i18n.t('common.deleteConfirmTitle'), text: SES.i18n.t('crm.lead.deleteText'), icon: 'warning', showCancelButton: true, confirmButtonColor: '#dc3545', confirmButtonText: SES.i18n.t('common.delete'), cancelButtonText: SES.i18n.t('common.cancel') }).then(result => {
         if (!result.isConfirmed) return;
-        $.ajax({ url: `/api/crm/leads/${id}?version=${version}`, method: 'DELETE' }).done(res => { if (res.code === 200) { Toast.success(SES.i18n.t('success.delete')); loadLeads(leadPage); } else Toast.error(res.message); }).fail(xhr => Toast.error((xhr.responseJSON || {}).message || SES.i18n.t('error.deleteFailed')));
+        $.ajax({ url: `/api/crm/leads/${id}?version=${version}`, method: 'DELETE' }).done(res => { if (res.code === 200) { Toast.success(SES.i18n.t('success.delete')); removeLeadRow(id); loadLeads(leadPage); } else Toast.error(res.message); }).fail(xhr => Toast.error((xhr.responseJSON || {}).message || SES.i18n.t('error.deleteFailed')));
     });
 }

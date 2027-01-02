@@ -92,7 +92,7 @@ class CsvExportDisplayNameIssue1009Test {
         reference.setConfirmationSource("MANUAL_API");
         Page<ExternalAccountReference> page = new Page<>(1, 10000, 1);
         page.setRecords(List.of(reference));
-        when(service.searchAccountsScoped(anyInt(), anyInt(), any(), any(), any(), any(), any()))
+        when(service.searchAccountsByKeyword(any(), anyInt(), anyInt(), any(), any(), any(), any(), any()))
                 .thenReturn(page);
         ExternalAccountApiController controller = new ExternalAccountApiController(service,
                 mock(com.ses.service.AssetScopeService.class), mock(com.ses.mapper.SysUserMapper.class),
@@ -100,13 +100,13 @@ class CsvExportDisplayNameIssue1009Test {
         inject(controller);
 
         LocaleContextHolder.setLocale(Locale.JAPANESE);
-        String ja = new String(controller.export(null, null, null, null).getBody(), StandardCharsets.UTF_8);
+        String ja = new String(controller.export(null, null, null, null, null).getBody(), StandardCharsets.UTF_8);
         assertThat(ja).contains("ID,システムID,アカウント識別子,ステータス,要求起票者,確認主体,確認チャネル",
                         "失効済", "担当者", "画面・API")
                 .doesNotContain("system_id", "REVOKED", "HUMAN", "MANUAL_API");
 
         LocaleContextHolder.setLocale(Locale.ENGLISH);
-        String en = new String(controller.export(null, null, null, null).getBody(), StandardCharsets.UTF_8);
+        String en = new String(controller.export(null, null, null, null, null).getBody(), StandardCharsets.UTF_8);
         assertThat(en).contains("Revoked", "Staff member", "Screen / API")
                 .doesNotContain("system_id", "REVOKED", "MANUAL_API");
     }

@@ -4,6 +4,9 @@
 $(function () {
     'use strict';
 
+    let accountSearchTimer = null;
+    let accountLoadSeq = 0;
+
     const canReRequestRevoke = document.getElementById('outbox-rerequest-permission') !== null;
     // 登録・割当・失効確認等の書込みは管理者・HRのみ（#1194）。押しても403になるボタンは出さない。
     const canWrite = document.getElementById('asset-accounts-write-permission') !== null;
@@ -400,17 +403,30 @@ $(function () {
         const systemId = $('#filterSystemSelect').val() || '';
         if (systemId) params.set('systemId', systemId);
         if (status) params.set('status', status);
+        if (accountKeyword()) params.set('keyword', accountKeyword());
         const query = params.toString();
         link.attr('href', '/api/external-accounts/export.csv' + (query ? '?' + query : ''));
     }
 
+    function accountKeyword() {
+        return String($('#filterAccountKeyword').val() || '').trim();
+    }
+
+    $('#filterAccountKeyword').on('input', function (e) {
+        if (e.originalEvent && e.originalEvent.isComposing) return;
+        clearTimeout(accountSearchTimer);
+        accountSearchTimer = setTimeout(function () { loadAccounts(1); }, 300);
+    });
+
     function loadAccounts(page = 1) {
+        const seq = ++accountLoadSeq;
         updateExternalAccountExportLink();
         const params = {
             page: page,
             size: 50,
             systemId: $('#filterSystemSelect').val() || null,
-            status: $('#filterStatusSelect').val() || null
+            status: $('#filterStatusSelect').val() || null,
+            keyword: accountKeyword() || null
         };
 
         $.ajax({
@@ -418,8 +434,15 @@ $(function () {
             method: 'GET',
             data: params.status === 'OUTBOX' ? {} : params,
             success: function (res) {
+                if (seq !== accountLoadSeq) return;
                 if (res.code === 200) {
-                    const records = (Array.isArray(res.data) ? res.data : res.data.records) || [];
+                    let records = (Array.isArray(res.data) ? res.data : res.data.records) || [];
+                    // 失効要求の未処理一覧は全件を返すAPIなので、キーワードは画面で絞る
+                    if (params.status === 'OUTBOX' && params.keyword) {
+                        const needle = params.keyword.toLowerCase();
+                        records = records.filter(a => [a.accountIdentifier, a.permissionLevel, a.assigneeName]
+                            .some(v => String(v || '').toLowerCase().includes(needle)));
+                    }
                     renderAccounts(records);
                     // 通知から開いた時（?accountId=）は対象の行を示す。後ろのページは順に送る（#991）。
                     if (!focusDone && new URLSearchParams(window.location.search).has('accountId')) {

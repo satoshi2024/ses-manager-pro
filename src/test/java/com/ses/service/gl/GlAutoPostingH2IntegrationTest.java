@@ -1262,4 +1262,28 @@ class GlAutoPostingH2IntegrationTest {
         SecurityContextHolder.getContext().setAuthentication(
                 new UsernamePasswordAuthenticationToken(loginUser, null, loginUser.getAuthorities()));
     }
+
+    /** #1828: 空欄・無効な科目は保存せず、設定済みの科目を残す。 */
+    @Test
+    void 仕訳ルールは空欄と無効な科目を受け付けない() {
+        com.ses.dto.gl.GlAutoPostingDtos.PostingRuleUpdateRequest request =
+                new com.ses.dto.gl.GlAutoPostingDtos.PostingRuleUpdateRequest();
+        request.setLegalEntityId(ENTITY_ID);
+        request.setDebitAccountCode("1130");
+        request.setCreditAccountCode("4110");
+        autoPostingService.updatePostingRule("AR_REVENUE_10", request);
+
+        request.setCreditAccountCode(" ");
+        assertThatThrownBy(() -> autoPostingService.updatePostingRule("AR_REVENUE_10", request))
+                .isInstanceOfSatisfying(com.ses.common.exception.BusinessException.class,
+                        e -> assertThat(e.getMessageKey()).isEqualTo("error.gl.postingRule.accountRequired"));
+        jdbcTemplate.update("UPDATE m_gl_account SET enabled = 0 WHERE legal_entity_id = ? AND code = '6180'", ENTITY_ID);
+        request.setCreditAccountCode("6180");
+        assertThatThrownBy(() -> autoPostingService.updatePostingRule("AR_REVENUE_10", request))
+                .isInstanceOfSatisfying(com.ses.common.exception.BusinessException.class,
+                        e -> assertThat(e.getMessageKey()).isEqualTo("error.gl.postingRule.accountDisabled"));
+        assertThat(autoPostingService.listPostingRules(ENTITY_ID))
+                .filteredOn(r -> "AR_REVENUE_10".equals(r.getRuleCode()))
+                .allSatisfy(r -> assertThat(r.getCreditAccountCode()).isEqualTo("4110"));
+    }
 }

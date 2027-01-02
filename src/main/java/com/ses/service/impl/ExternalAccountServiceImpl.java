@@ -478,6 +478,14 @@ public class ExternalAccountServiceImpl implements ExternalAccountService {
     public IPage<ExternalAccountReference> searchAccountsScoped(int page, int size, Long systemId,
                                                                 String assigneeType, Long assigneeId, String status,
                                                                 List<Long> accessibleEngineerIds) {
+        return searchAccountsByKeyword(null, page, size, systemId, assigneeType, assigneeId, status,
+                accessibleEngineerIds);
+    }
+
+    @Override
+    public IPage<ExternalAccountReference> searchAccountsByKeyword(String keyword, int page, int size, Long systemId,
+                                                                   String assigneeType, Long assigneeId, String status,
+                                                                   List<Long> accessibleEngineerIds) {
         Scope scope = requireCurrentScope();
         Page<ExternalAccountReference> pageable = new Page<>(page, size);
         LambdaQueryWrapper<ExternalAccountReference> query = new LambdaQueryWrapper<ExternalAccountReference>()
@@ -494,6 +502,16 @@ public class ExternalAccountServiceImpl implements ExternalAccountService {
         }
         if (StringUtils.hasText(status)) {
             query.eq(ExternalAccountReference::getStatus, status);
+        }
+        if (StringUtils.hasText(keyword)) {
+            String kw = com.ses.common.util.LikeEscape.escape(keyword.trim());
+            // 一覧に出ている割当先の氏名でも探せるようにする。行は法人で絞り込み済み。
+            query.and(w -> w.like(ExternalAccountReference::getAccountIdentifier, kw)
+                    .or().like(ExternalAccountReference::getPermissionLevel, kw)
+                    .or().apply("(assignee_type = 'ENGINEER' AND assignee_id IN "
+                            + "(SELECT e.id FROM t_engineer e WHERE e.full_name LIKE CONCAT('%', {0}, '%')))", kw)
+                    .or().apply("(assignee_type = 'USER' AND assignee_id IN "
+                            + "(SELECT u.id FROM sys_user u WHERE u.real_name LIKE CONCAT('%', {0}, '%')))", kw));
         }
         if (accessibleEngineerIds != null) {
             if (accessibleEngineerIds.isEmpty()) {

@@ -510,6 +510,10 @@ class ApprovalDiffAndLabelTest {
 
     @Test
     void 月次締めの対象月なしは実在するi18nキーで拒否する() {
+        // #1848: 申請は適用できる役割だけが出せる
+        org.springframework.security.core.context.SecurityContextHolder.getContext().setAuthentication(
+                new org.springframework.security.authentication.UsernamePasswordAuthenticationToken("manager", null,
+                        org.springframework.security.core.authority.AuthorityUtils.createAuthorityList("ROLE_マネージャー")));
         MonthlyClosingApprovalAdapter adapter = new MonthlyClosingApprovalAdapter(
                 mock(MonthlyClosingService.class), objectMapper, mock(com.ses.mapper.ApprovalActionMapper.class),
                 mock(com.ses.mapper.SysUserMapper.class));
@@ -626,5 +630,10 @@ class ApprovalDiffAndLabelTest {
         } finally {
             org.springframework.context.i18n.LocaleContextHolder.resetLocaleContext();
         }
+    }
+
+    @org.junit.jupiter.api.AfterEach
+    void clearSecurityContext() {
+        org.springframework.security.core.context.SecurityContextHolder.clearContext();
     }
 }

@@ -87,4 +87,23 @@ class InvoiceApprovalAdapterIssue1126Test {
                 () -> adapter.snapshot(15L, Map.of("operation", "send", "status", "送付済")));
         org.junit.jupiter.api.Assertions.assertEquals(403, ex.getCode());
     }
+
+    @Test
+    void 適用できない請求書は申請の時点で断る() {
+        // #1847: 送付済の取消などを受け付けると、承認の段階で必ず失敗する申請が残る。
+        InvoiceMapper mapper = mock(InvoiceMapper.class);
+        InvoiceService service = mock(InvoiceService.class);
+        Invoice invoice = new Invoice();
+        invoice.setId(16L);
+        when(mapper.selectById(16L)).thenReturn(invoice);
+        org.mockito.Mockito.doThrow(com.ses.common.exception.BusinessException.of(409, "error.invoice.voidNotAllowed"))
+                .when(service).validateApprovalRequest(16L, "void", null);
+        InvoiceApprovalAdapter adapter = new InvoiceApprovalAdapter(mapper, service, objectMapper,
+                mock(ApprovalOrganizationResolver.class));
+
+        com.ses.common.exception.BusinessException ex = org.junit.jupiter.api.Assertions.assertThrows(
+                com.ses.common.exception.BusinessException.class,
+                () -> adapter.snapshot(16L, Map.of("operation", "void")));
+        org.junit.jupiter.api.Assertions.assertEquals("error.invoice.voidNotAllowed", ex.getMessageKey());
+    }
 }

@@ -136,6 +136,11 @@ public interface ExternalAccountService {
     IPage<ExternalAccountReference> searchAccounts(int page, int size, Long systemId, String assigneeType, Long assigneeId, String status);
 
     /** 認可済み要員ID集合をSQL条件として適用した一覧検索。null=全件、空=0件。 */
+    /** アカウント識別子・権限・割当先の氏名でも絞り込む検索（#1835）。 */
+    IPage<ExternalAccountReference> searchAccountsByKeyword(String keyword, int page, int size, Long systemId,
+                                                            String assigneeType, Long assigneeId, String status,
+                                                            java.util.List<Long> accessibleEngineerIds);
+
     IPage<ExternalAccountReference> searchAccountsScoped(int page, int size, Long systemId,
                                                          String assigneeType, Long assigneeId, String status,
                                                          List<Long> accessibleEngineerIds);

@@ -150,7 +150,7 @@ function baseSandbox(dom, ajax) {
     return {
         console,
         URLSearchParams,
-        setTimeout,
+        setTimeout, clearTimeout,
         setInterval: () => 0,
         JOB_ID: 5,
         document: {

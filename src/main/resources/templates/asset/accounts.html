@@ -94,6 +94,7 @@
         <div class="card-header border-secondary d-flex justify-content-between align-items-center">
             <span class="fw-bold"><i class="bi bi-people me-1"></i><span th:text="#{asset.accounts.accountList}">外部アカウント参照一覧</span></span>
             <div class="d-flex flex-wrap gap-2">
+                <input type="search" maxlength="100" class="form-control form-control-sm bg-dark text-white border-secondary" id="filterAccountKeyword" style="width: 200px; max-width: 100%; min-width: 0;" th:placeholder="#{asset.accounts.searchPlaceholder}" th:aria-label="#{asset.accounts.searchPlaceholder}">
                 <select class="form-select form-select-sm bg-dark text-white border-secondary" id="filterSystemSelect" style="width: 200px; max-width: 100%; min-width: 0;" th:aria-label="#{asset.accounts.allSystems}">
                     <option value="" th:text="#{asset.accounts.allSystems}">全外部システム</option>
                 </select>

@@ -56,6 +56,11 @@ SES.lifecycle = {
         const fromDate = document.getElementById('filterFromDate') ? document.getElementById('filterFromDate').value : '';
         const toDate = document.getElementById('filterToDate') ? document.getElementById('filterToDate').value : '';
 
+        if (fromDate && toDate && toDate < fromDate) {
+            SES.toast.error(SES.i18n.t('validation.dateRange', '終了日は開始日以降を指定してください'));
+            return;
+        }
+
         const params = {};
         if (type) params.lifecycleType = type;
         if (status) params.status = status;

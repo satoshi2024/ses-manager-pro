@@ -138,6 +138,7 @@ public class RuleMatchingEngine {
             dto.setProposedPrice(engineer.getExpectedUnitPrice() != null
                     ? engineer.getExpectedUnitPrice().intValue() : null);
             dto.setScore(score.getTotalScore());
+            dto.setScoreBreakdown(breakdown(score));
             dto.setReason(buildReason(score, mustIds, tagNameMap));
             dto.setSellingPoints(buildSellingPoints(engSkills));
             dto.setAiExplanationAvailable(false);
@@ -220,6 +221,7 @@ public class RuleMatchingEngine {
             dto.setProposedPrice(e.getExpectedUnitPrice() != null
                     ? e.getExpectedUnitPrice().intValue() : null);
             dto.setScore(score.getTotalScore());
+            dto.setScoreBreakdown(breakdown(score));
             dto.setReason(buildReason(score, mustIds, tagNameMap));
             dto.setSellingPoints(buildSellingPointsDirect(
                     skillsByEngineer.getOrDefault(e.getId(), List.of()), tagNameMap));
@@ -266,6 +268,7 @@ public class RuleMatchingEngine {
             dto.setEngineerName("[BP] " + (bp.getInitialName() != null ? bp.getInitialName() : "不明"));
             dto.setProposedPrice(bp.getUnitPrice() != null ? bp.getUnitPrice().intValue() : null);
             dto.setScore(score.getTotalScore());
+            dto.setScoreBreakdown(breakdown(score));
             dto.setReason(buildReason(score, mustIds, tagNameMap));
             // #724 AI-10: BP の備考（自由文）をそのまま表示しない。保有スキルの規則要約にする。
             dto.setSellingPoints(buildBpSellingPoints(bpSkills, tagNameMap));
@@ -313,6 +316,15 @@ public class RuleMatchingEngine {
     }
 
     /** 規則スコア降順（同点は検索順を保つ安定ソート）で上位だけを返す。 */
+    /** 総合点の内訳（#1849）。配点は {@link MatchScoreCalculator} と同じ（必須50・尚可20・単価20・稼働日10）。 */
+    private static List<MatchResultDto.ScoreItem> breakdown(MatchScore score) {
+        return List.of(
+                new MatchResultDto.ScoreItem("must", score.getMustScore(), 50),
+                new MatchResultDto.ScoreItem("nice", score.getNiceScore(), 20),
+                new MatchResultDto.ScoreItem("price", score.getPriceScore(), 20),
+                new MatchResultDto.ScoreItem("date", score.getDateScore(), 10));
+    }
+
     private List<ScoredCandidate> topCandidates(List<ScoredCandidate> candidates) {
         candidates.sort((a, b) -> Integer.compare(b.ruleScore(), a.ruleScore()));
         if (candidates.size() > MAX_CANDIDATES) {

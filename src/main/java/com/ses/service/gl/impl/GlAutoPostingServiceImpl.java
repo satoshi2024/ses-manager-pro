@@ -531,12 +531,12 @@ public class GlAutoPostingServiceImpl implements GlAutoPostingService {
         }
         String debitCode = blankToNull(request.getDebitAccountCode());
         String creditCode = blankToNull(request.getCreditAccountCode());
-        if (debitCode != null) {
-            requireAccountExists(tenantId, entityId, debitCode);
+        // 空欄を「変更なし」と読み替えて成功にすると、消したつもりの科目が残ったまま保存済みに見える（#1828）。
+        if (debitCode == null || creditCode == null) {
+            throw BusinessException.of(400, "error.gl.postingRule.accountRequired");
         }
-        if (creditCode != null) {
-            requireAccountExists(tenantId, entityId, creditCode);
-        }
+        requireUsableAccount(tenantId, entityId, debitCode);
+        requireUsableAccount(tenantId, entityId, creditCode);
         Long actorId = scopeService.currentUserId();
         String actorName = scopeService.currentUserName();
         if (existing == null) {
@@ -546,8 +546,8 @@ public class GlAutoPostingServiceImpl implements GlAutoPostingService {
             created.setRuleCode(base.getRuleCode());
             created.setEventType(base.getEventType());
             created.setName(base.getName());
-            created.setDebitAccountCode(debitCode != null ? debitCode : base.getDebitAccountCode());
-            created.setCreditAccountCode(creditCode != null ? creditCode : base.getCreditAccountCode());
+            created.setDebitAccountCode(debitCode);
+            created.setCreditAccountCode(creditCode);
             created.setTaxCode(base.getTaxCode());
             created.setDateBasis(base.getDateBasis());
             created.setSortOrder(base.getSortOrder());
@@ -559,16 +559,14 @@ public class GlAutoPostingServiceImpl implements GlAutoPostingService {
                     null, created, actorId, actorName, request.getReason());
         } else {
             GlPostingRule before = copyRule(existing);
-            String newDebit = debitCode != null ? debitCode : existing.getDebitAccountCode();
-            String newCredit = creditCode != null ? creditCode : existing.getCreditAccountCode();
             ruleMapper.update(null, new UpdateWrapper<GlPostingRule>()
                     .eq("id", existing.getId())
-                    .set("debit_account_code", newDebit)
-                    .set("credit_account_code", newCredit)
+                    .set("debit_account_code", debitCode)
+                    .set("credit_account_code", creditCode)
                     .set("updated_by", actorId)
                     .setSql("version = version + 1"));
-            existing.setDebitAccountCode(newDebit);
-            existing.setCreditAccountCode(newCredit);
+            existing.setDebitAccountCode(debitCode);
+            existing.setCreditAccountCode(creditCode);
             historyService.record(tenantId, entityId, "SETTING", existing.getId(), "UPDATE",
                     before, existing, actorId, actorName, request.getReason());
         }
@@ -2274,13 +2272,17 @@ public class GlAutoPostingServiceImpl implements GlAutoPostingService {
         return acct;
     }
 
-    private void requireAccountExists(String tenantId, Long entityId, String code) {
+    /** 仕訳ルールに設定できる科目か。無効な科目を保存すると、以後の自動仕訳が止まる（#1828）。 */
+    private void requireUsableAccount(String tenantId, Long entityId, String code) {
         GlAccount acct = accountMapper.selectOne(new LambdaQueryWrapper<GlAccount>()
                 .eq(GlAccount::getTenantId, tenantId)
                 .eq(GlAccount::getLegalEntityId, entityId)
                 .eq(GlAccount::getCode, code));
         if (acct == null) {
             throw BusinessException.of(400, "error.gl.account.notFound");
+        }
+        if (!Integer.valueOf(1).equals(acct.getEnabled())) {
+            throw BusinessException.of(400, "error.gl.postingRule.accountDisabled", code);
         }
     }
 

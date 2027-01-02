@@ -483,6 +483,7 @@
             enabled.forEach(b => { b.disabled = false; if (b.dataset) delete b.dataset.busy; });
             // 開始前の実施済・不参加の無効化は、通信後の再有効化で戻さない（#1557）。
             applyNotStarted();
+            applyMailSendable(current);
         };
         let promise;
         try {
@@ -661,6 +662,14 @@
         }
         box.innerHTML = lines.map(line => `<div>${esc(line)}</div>`).join('');
         box.classList.toggle('d-none', !lines.length);
+        applyMailSendable(r);
+    }
+
+    // 宛先が1件も無い時は押しても送れないため、送信を止める（#1849）。通信後の再有効化でも戻さない。
+    function applyMailSendable(r) {
+        const button = byId('btn-mail-send');
+        if (!button || (button.dataset && button.dataset.busy)) return;
+        button.disabled = !!r && !(r.participants || []).some(p => p.email && p.email.includes('@'));
     }
 
     function mailBody(kind, participantIds) {

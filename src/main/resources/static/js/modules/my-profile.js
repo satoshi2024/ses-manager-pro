@@ -418,6 +418,11 @@ async function doCreate(type, payload, reason, attachmentDocumentId) {
                 SES.toast.error(SES.i18n.t('error.pwa.conflict', 'サーバー側で変更がありました。下部の競合内容を確認してください'));
                 return;
             }
+            if (result && (result.skipped || result.paused || result.expired)) {
+                SES.toast.error(SES.i18n.t('pwa.notConfirmed', '保存できたか確認できませんでした。一覧を確認し、無ければもう一度操作してください'));
+                loadRequests();
+                return;
+            }
             if (result && result.queued) {
                 hideModal();
                 SES.toast.info(SES.i18n.t('my.changeRequest.queuedNotSubmitted',

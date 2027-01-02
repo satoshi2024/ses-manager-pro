@@ -62,6 +62,14 @@ public class GlFoundationServiceImpl implements GlFoundationService {
     private static final Set<String> CATEGORIES = Set.of("ASSET", "LIABILITY", "EQUITY", "REVENUE", "EXPENSE");
     private static final Set<String> NORMAL_BALANCES = Set.of("DEBIT", "CREDIT");
     private static final Set<String> SUBLEDGER_TYPES = Set.of("NONE", "PARTNER", "BANK_ACCOUNT", "EMPLOYEE", "FIXED_ASSET");
+    /** 科目区分ごとに選べる表示区分。画面（gl-settings.js）の選択肢と同じ内容にする。 */
+    private static final Map<String, Set<String>> SECTIONS_BY_CATEGORY = Map.of(
+            "ASSET", Set.of("CURRENT_ASSET", "FIXED_ASSET", "DEFERRED_ASSET"),
+            "LIABILITY", Set.of("CURRENT_LIABILITY", "FIXED_LIABILITY"),
+            "EQUITY", Set.of("EQUITY"),
+            "REVENUE", Set.of("REVENUE", "NON_OPERATING_INCOME", "EXTRAORDINARY_INCOME"),
+            "EXPENSE", Set.of("COST_OF_SALES", "SGA", "NON_OPERATING_EXPENSE", "EXTRAORDINARY_EXPENSE",
+                    "INCOME_TAX"));
     private static final Set<String> DISPLAY_SECTIONS = Set.of(
             "CURRENT_ASSET", "FIXED_ASSET", "DEFERRED_ASSET",
             "CURRENT_LIABILITY", "FIXED_LIABILITY", "EQUITY",
@@ -592,6 +600,10 @@ public class GlFoundationServiceImpl implements GlFoundationService {
         }
         if (!DISPLAY_SECTIONS.contains(req.getDisplaySection())) {
             throw BusinessException.of(400, "error.gl.account.invalidDisplaySection");
+        }
+        // 区分と表示区分が食い違うと、貸借対照表・損益計算書の合計が合わなくなる（#1852）。
+        if (!SECTIONS_BY_CATEGORY.get(req.getCategory()).contains(req.getDisplaySection())) {
+            throw BusinessException.of(400, "error.gl.account.sectionCategoryMismatch");
         }
         if (!NORMAL_BALANCES.contains(req.getNormalBalance())) {
             throw BusinessException.of(400, "error.gl.account.invalidNormalBalance");

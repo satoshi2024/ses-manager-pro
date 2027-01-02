@@ -158,6 +158,11 @@
                 if (res.code === 200) {
                     bootstrap.Modal.getInstance(document.getElementById('uploadModal')).hide();
                     Toast.success(t('resumeIngestion.js.uploaded', 'アップロードしました。解析中...'));
+                    const duplicates = Number(res.data && res.data.duplicateCount) || 0;
+                    if (duplicates > 0) {
+                        Toast.warning(t('resumeIngestion.js.duplicateFile',
+                            '同じ内容のファイルが既に {0} 件取り込まれています。二重に登録していないか確認してください。', [duplicates]));
+                    }
                     loadList(1);
                 } else {
                     Toast.error(res.message || t('resumeIngestion.js.uploadFailed', 'アップロードに失敗しました。'));
@@ -507,6 +512,15 @@
         return Array.isArray(notes) && notes.length ? notes : null;
     }
 
+    function isEmptyParse(parsed) {
+        const eng = (parsed && parsed.engineer) || {};
+        const hasValue = Object.keys(eng).some(function (key) {
+            const v = eng[key];
+            return (typeof v === 'string' && v.trim() !== '') || typeof v === 'number';
+        });
+        return !hasValue && !((parsed && parsed.skills) || []).length && !((parsed && parsed.careers) || []).length;
+    }
+
     function populateForm(job) {
         let parsed = null;
         if (job.parsedJson) {
@@ -546,6 +560,11 @@
             warningTexts.unshift(t('mailIngestion.failedManualNotice',
                 '解析に失敗しました。原本を見ながら手入力して確定できます。再解析もできます。')
                 + (job.errorMessage ? '（' + job.errorMessage + '）' : ''));
+        }
+        // 失敗にならなくても1項目も読み取れていないことがある。確認済みの空欄と見分けられるように知らせる（#1833）
+        if (job.status !== '失敗' && isEmptyParse(parsed)) {
+            warningTexts.unshift(t('resumeIngestion.js.emptyParse',
+                '解析結果が空です（1項目も読み取れませんでした）。原本を見ながら入力するか、再解析してください。'));
         }
         if (warningTexts.length > 0) {
             const list = $('<ul class="mb-0 ps-3"></ul>');

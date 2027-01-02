@@ -608,6 +608,12 @@ class ComposedMessageKeyCoverageTest {
 
         // ---- 値域を台帳で持たない箇所（第2引数で値そのものへfallbackする。keyが欠けると訳されない値が出るが、key名は出ない）
         String statusFallback = "DBの状態名（日本語の値）へfallbackする。状態名の訳の網羅は本testの範囲外";
+        registry.put("ai.js|ai.matching.breakdown.", Entry.domain(Set.of("must", "nice", "price", "date"),
+                "RuleMatchingEngine.breakdown の code（#1849）"));
+        registry.put("ai-matching.js|ai.matching.breakdown.", Entry.domain(Set.of("must", "nice", "price", "date"),
+                "RuleMatchingEngine.breakdown の code（#1849）"));
+        registry.put("project.js|customer.commercialFlow.", Entry.domain(
+                Set.of("prime", "primary", "secondary", "other"), "project.js の商流の候補（#1827）"));
         registry.put("ai-evaluation.js|ai.evaluation.useCase.", Entry.fallback("use case のcodeへfallbackする"));
         registry.put("ai-evaluation.js|ai.evaluation.field.", Entry.fallbackTo("metrics のkeyの末尾要素へfallbackする",
                 "key.split('.').pop()"));

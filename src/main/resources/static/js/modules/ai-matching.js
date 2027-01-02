@@ -352,6 +352,13 @@ function copyDraftToClipboard(btn) {
     }
 }
 
+/** 総合点の内訳（必須50・尚可20・単価20・稼働日10）。同点でも、どこで差が付いたか分かるようにする（#1849）。 */
+function aiMatchBreakdownText(result) {
+    return (result.scoreBreakdown || []).map(function (item) {
+        return SES.i18n.t('ai.matching.breakdown.' + item.code) + ' ' + item.score + '/' + item.max;
+    }).join('・');
+}
+
 function renderMatchResultsHTML(loadingId, results) {
     // 件数は実データの数を出す（以前はダミー3件前提の固定文だった）
     let html = `<p class="mb-3">${SES.escapeHtml(SES.i18n.t('ai.msg.matchResult', [results.length]))}</p>`;
@@ -366,6 +373,7 @@ function renderMatchResultsHTML(loadingId, results) {
                         <div class="fs-6 fw-bold ${scoreColor}">${match.score}%</div>
                     </div>
                     <p class="small text-muted mb-2"><span class="badge bg-primary bg-opacity-25 text-primary border border-primary border-opacity-50 me-1">${SES.i18n.t('ai.badge.evaluation')}</span>${SES.escapeHtml(match.reason)}</p>
+                    <p class="small text-muted mb-2">${SES.escapeHtml(aiMatchBreakdownText(match))}</p>
                     <div class="text-end d-flex justify-content-end gap-2 flex-wrap">
                         <button class="btn btn-sm btn-outline-success" type="button"
                             data-item-id="${match.itemId || ''}" data-decision="ACCEPT"

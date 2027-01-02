@@ -36,6 +36,21 @@ public interface ResumeIngestionMapper extends BaseMapper<ResumeIngestion> {
     ResumeIngestion selectByStoredFileNameForTenant(@Param("tenantId") String tenantId,
                                                     @Param("storedName") String storedName);
 
+    /**
+     * 同じ内容のファイルから作った他の取込の件数（#1834）。原本は文書台帳へ
+     * {@code RESUME_INGESTION:取込ID} で登録されるため、その sha256 で照合する。
+     * 警告だけに使い、取込は止めない。
+     */
+    @Select("SELECT COUNT(DISTINCT r.id) FROM t_document_version mine "
+            + "JOIN t_document_version v ON v.tenant_id = mine.tenant_id AND v.sha256 = mine.sha256 "
+            + "AND v.deleted_flag = 0 AND v.id <> mine.id "
+            + "JOIN t_resume_ingestion r ON v.business_key = CONCAT('RESUME_INGESTION:', r.id) "
+            + "AND r.tenant_id = #{tenantId} AND r.legal_entity_id = #{legalEntityId} AND r.deleted_flag = 0 "
+            + "WHERE mine.tenant_id = #{tenantId} AND mine.deleted_flag = 0 "
+            + "AND mine.business_key = CONCAT('RESUME_INGESTION:', #{id}) AND r.id <> #{id}")
+    int countSameFile(@Param("id") Long id, @Param("tenantId") String tenantId,
+                      @Param("legalEntityId") Long legalEntityId);
+
     /** 他tenantの原本名を認可根拠にしないための存在検知。返却値は認可母集団に使わない。 */
     @Select("SELECT COUNT(*) FROM t_resume_ingestion WHERE stored_file_name = #{storedName} "
             + "AND deleted_flag = 0")

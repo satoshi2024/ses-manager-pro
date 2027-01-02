@@ -21,7 +21,9 @@ function makeSandbox() {
     document: { addEventListener() {}, getElementById: fakeEl, createElement() { return { innerHTML: '' }; } },
     bootstrap: { Modal: { getInstance() { return { hide() {} }; }, getOrCreateInstance() { return { show() {} }; } } },
     Toast: { success() {}, error() {} },
+    URLSearchParams, window: { location: { search: '' } },
     SES: {
+      toast: { error: message => { throw new Error('想定外のエラー表示: ' + message); }, success() {} },
       escapeHtml: s => String(s).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;'),
       i18n: { t: (k, ...args) => {
         if (k === 'leave.balance.pending') {

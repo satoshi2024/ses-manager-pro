@@ -5,6 +5,8 @@ $(function () {
     'use strict';
 
     let currentPage = 1;
+    let searchTimer = null;
+    let assetLoadSeq = 0;
     const pageSize = 10;
     // 内部コードは画面に出さず表示名で表示する（#297/#685）。
     const CATEGORY_LABELS = {
@@ -246,6 +248,13 @@ $(function () {
         loadAssets(1);
     });
 
+    // 入力を止めたら検索する。検索ボタンを押さないと全件のまま残り、効いていないように見えた（#1835）
+    $('#searchKeyword').on('input', function (e) {
+        if (e.originalEvent && e.originalEvent.isComposing) return;
+        clearTimeout(searchTimer);
+        searchTimer = setTimeout(function () { loadAssets(1); }, 300);
+    });
+
     $('#btnResetSearch').on('click', function () {
         $('#searchKeyword').val('');
         $('#searchCategory').val('');
@@ -401,6 +410,8 @@ $(function () {
 
     // 一覧読み込み
     function loadAssets(page) {
+        clearTimeout(searchTimer);
+        const seq = ++assetLoadSeq;
         currentPage = page;
         // リセット・通知からの初期表示など、入力イベントを通らない変更も出力へ追随させる。
         updateAssetExportLink();
@@ -414,6 +425,7 @@ $(function () {
             method: 'GET',
             data: params,
             success: function (res) {
+                if (seq !== assetLoadSeq) return;
                 if (res.code === 200) {
                     renderTable(res.data.records);
                     if (focusAssetId) {
