@@ -252,6 +252,7 @@
                     </button>
                     <input type="file" id="receipt-camera" class="d-none" accept="image/*" capture="environment" th:aria-label="#{my.expense.receipt.takePhoto}">
                     <input type="file" id="receipt-file" class="form-control form-control-dark bg-secondary text-white border-dark" accept=".pdf,.png,.jpg,.jpeg" th:aria-label="#{my.expense.receipt.attach}">
+                    <div id="receipt-photo-name" class="small mt-2 text-break d-none" role="status"></div>
                     <div id="receipt-progress" class="d-none mt-3">
                         <div class="spinner-border spinner-border-sm text-primary me-2" role="status"></div>
                         <span class="text-muted small" th:text="#{my.expense.receipt.uploading}">アップロード中...</span>
