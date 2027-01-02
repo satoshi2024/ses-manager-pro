@@ -11,7 +11,6 @@ document.addEventListener('DOMContentLoaded', () => {
     document.getElementById('expense-has-reg')?.addEventListener('change', syncReceiptMetaVisibility);
     document.getElementById('expense-category')?.addEventListener('change', syncReceiptMetaVisibility);
     document.getElementById('expense-amount')?.addEventListener('input', syncReceiptMetaVisibility);
-    initReceiptInputs();
     document.getElementById('receiptModal').addEventListener('hidden.bs.modal', () => {
         document.getElementById('receipt-file').value = '';
         document.getElementById('receipt-progress').classList.add('d-none');
@@ -353,46 +352,15 @@ function saveExpense() {
     });
 }
 
-/** 領収書の入力は「ファイルを選ぶ」と「写真を撮る」（#1878）の二つ。後から選んだ方だけを残す。 */
-function initReceiptInputs() {
-    const fileInput = document.getElementById('receipt-file');
-    const camera = document.getElementById('receipt-camera');
-    if (!fileInput || !camera) return;
-    // パソコンではカメラの入力もただのファイル選択になるため、指で操作する端末だけに出す。
-    const touch = typeof window.matchMedia === 'function' && window.matchMedia('(any-pointer: coarse)').matches;
-    document.getElementById('receipt-camera-area').classList.toggle('d-none', !touch);
-    camera.addEventListener('change', () => {
-        const taken = !!(camera.files && camera.files[0]);
-        if (taken) fileInput.value = '';
-        document.getElementById('receipt-photo-ready').classList.toggle('d-none', !taken);
-    });
-    fileInput.addEventListener('change', () => {
-        if (fileInput.files && fileInput.files[0]) clearReceiptPhoto();
-    });
-}
-
-function clearReceiptPhoto() {
-    document.getElementById('receipt-camera').value = '';
-    document.getElementById('receipt-photo-ready').classList.add('d-none');
-}
-
-function openReceiptCamera() {
-    document.getElementById('receipt-camera').click();
-}
-
 function openReceiptModal(id) {
     document.getElementById('receiptModal').dataset.expenseId = id;
-    // 前に開いた経費で選んだファイルを、別の経費に付けない。
-    document.getElementById('receipt-file').value = '';
-    clearReceiptPhoto();
     new bootstrap.Modal(document.getElementById('receiptModal')).show();
 }
 
 function uploadReceipt() {
     const id = document.getElementById('receiptModal').dataset.expenseId;
     const fileInput = document.getElementById('receipt-file');
-    const camera = document.getElementById('receipt-camera');
-    const file = (camera && camera.files && camera.files[0]) || (fileInput.files && fileInput.files[0]);
+    const file = fileInput.files && fileInput.files[0];
     if (!file) {
         SES.toast.error(SES.i18n.t('my.expense.receipt.selectFile', 'ファイルを選択してください'));
         return;

@@ -1,5 +1,5 @@
 /*
- * #1877 下書きの復元、#1878 カメラで撮る領収書、#1881 通信の失敗の表示、#1883 ボタンの読み上げ名。
+ * #1877 下書きの復元、#1881 通信の失敗の表示、#1883 ボタンの読み上げ名。
  * 実物の画面の script を読み込み、画面・通信は代用品に差し替える。
  */
 'use strict';
@@ -100,66 +100,6 @@ function bpAvailability() {
     assert(/listLoadError\.show\('#bpa-table-body', 6/.test(body), body);
 }
 
-async function receiptCamera() {
-    const d = dom();
-    const sent = [];
-    const errors = [];
-    const load = coarse => {
-        const sb = {
-            console, document: d.document, window: { matchMedia: () => ({ matches: coarse }) }, encodeURIComponent,
-            bootstrap: { Modal: Object.assign(function () { return { show() {} }; }, { getInstance: () => ({ hide() {} }) }) },
-            FormData: function () { this.append = (k, f) => sent.push(f); },
-            fetch: () => new Promise(() => {}),
-            SES: { toast: { error: m => errors.push(m) }, i18n: { t: (k, f) => f || k }, csrf: { header: () => ({}) }, escapeHtml: String }
-        };
-        vm.createContext(sb);
-        vm.runInContext(read(S + 'js/modules/my-expenses.js')
-            + '\n;globalThis.api = { initReceiptInputs, openReceiptCamera, openReceiptModal, uploadReceipt };', sb);
-        sb.api.initReceiptInputs();
-        return sb.api;
-    };
-    load(false);
-    assert(d.get('receipt-camera-area').classList.contains('d-none'), 'パソコンでは今までどおり');
-    Object.values(d.els).forEach(e => { e.on = {}; });
-    const api = load(true);
-    assert(!d.get('receipt-camera-area').classList.contains('d-none'));
-    const file = d.get('receipt-file');
-    const camera = d.get('receipt-camera');
-    // 本物の input は value を空にすると選んだファイルも消える
-    for (const input of [file, camera]) Object.defineProperty(input, 'value', { set() { this.files = []; }, get: () => '' });
-    api.openReceiptModal(7);
-    api.openReceiptCamera();
-    assert.strictEqual(camera.clicked, 1, 'ボタン一つでカメラを開く');
-
-    const photo = { name: 'image.jpg', type: 'image/jpeg', size: 3000000 };
-    file.files = [{ name: 'old.pdf', type: 'application/pdf', size: 10 }];
-    camera.files = [photo]; camera.fire('change');
-    assert.strictEqual(file.files.length, 0);
-    assert(!d.get('receipt-photo-ready').classList.contains('d-none'));
-    api.uploadReceipt();
-    assert.deepStrictEqual(sent, [photo]);
-
-    camera.files = [{ name: 'image.jpg', type: 'image/jpeg', size: 11 * 1024 * 1024 }];
-    api.uploadReceipt();
-    assert.strictEqual(sent.length, 1, '10MBを超える写真は送らない');
-    assert(errors[0].includes('10MB'));
-
-    const pdf = { name: 'r.pdf', type: 'application/pdf', size: 10 };
-    file.files = [pdf]; file.fire('change');
-    assert.strictEqual(camera.files.length, 0);
-    assert(d.get('receipt-photo-ready').classList.contains('d-none'));
-    api.uploadReceipt();
-    assert.strictEqual(sent[1], pdf, '今までのファイルの選び方も使える');
-
-    api.openReceiptModal(8);
-    assert.strictEqual(file.files.length, 0, '別の経費へ前のファイルを持ち越さない');
-
-    const html = read('src/main/resources/templates/my-expenses/index.html');
-    assert(/id="receipt-camera"[^>]*accept="image\/\*" capture="environment"/.test(html));
-    assert(/id="receipt-file"[^>]*accept="\.pdf,\.png,\.jpg,\.jpeg"/.test(html));
-    assert(!/id="receipt-file"[^>]*capture/.test(html));
-}
-
 function labels() {
     const portal = read(S + 'js/modules/portal-admin.js');
     for (const k of ['orgs.showUsers', 'orgs.changeStatus', 'users.changeStatus', 'users.mfaResetTitle',
@@ -172,7 +112,6 @@ function labels() {
     await offlineStatus();
     await monthlyClosing();
     bpAvailability();
-    await receiptCamera();
     labels();
     console.log('ok');
 })().catch(e => { console.error(e); process.exit(1); });
