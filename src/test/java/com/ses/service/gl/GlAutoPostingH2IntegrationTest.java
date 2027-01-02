@@ -1166,6 +1166,53 @@ class GlAutoPostingH2IntegrationTest {
                 .isEqualByComparingTo("49998");
     }
 
+    /** #1906: 原価を税込で入れた支払は、税抜に直せる。合計は変わらず、仕訳も税込額のまま計上する。 */
+    @Test
+    void 税込で入れた支払を税抜と税に分けて保存できる_1906() {
+        jdbcTemplate.update("INSERT INTO t_bp_payment (id, work_record_id, payee_company_name, layer_order, amount, tax_rate, tax_amount, "
+                + "tax_inclusive_amount, tax_confirmed_flag, tax_amount_from_invoice, service_end_date, invoice_registered_flag, "
+                + "deductible_ratio, company_bears_payment_flag, status, deleted_flag) "
+                + "VALUES (9305, 9301, '架空BP5株式会社', 1, 500000, 0.1000, 50000, 550000, 1, 0, '2026-10-31', 1, 1.0000, 1, '未払', 0)");
+        BpPaymentTaxUpdateRequest req = taxRequest(bpVersion(9305L), "45454", "0");
+        req.setAmount(new BigDecimal("454546"));
+        var saved = autoPostingService.updateBpPaymentTax(9305L, req);
+        assertThat(saved.getAmount()).isEqualByComparingTo("454546");
+        assertThat(saved.getTaxAmount()).isEqualByComparingTo("45454");
+        assertThat(saved.getTaxInclusiveAmount()).isEqualByComparingTo("500000");
+        assertThat(saved.getTaxConfirmedFlag()).isEqualTo(1);
+        // freee の送信・プレビュー・支払同期が使う計算でも、税を足し直さない
+        assertThat(new com.ses.service.accounting.BpPurchaseAmountResolver(null).resolve(saved).taxInclusiveAmount())
+                .isEqualByComparingTo("500000");
+        autoPostingService.processPendingForTenant("default", 20);
+        List<Long> entries = entryService.findActiveEntryIdsBySource("default", ENTITY_ID,
+                GlAutoPostingService.SRC_BP_PAYMENT, 9305L, List.of(GlAutoPostingService.EVT_BP_ACCRUED));
+        assertThat(entries).hasSize(1);
+        assertThat(entryService.getEntry(entries.get(0)).getTotalDebit()).isEqualByComparingTo("500000");
+
+        // 同じ保存の 2 回目は通す。古い版で違う金額は断る
+        assertThat(autoPostingService.updateBpPaymentTax(9305L, req).getVersion()).isEqualTo(saved.getVersion());
+        req.setAmount(new BigDecimal("454545"));
+        assertThatThrownBy(() -> autoPostingService.updateBpPaymentTax(9305L, req))
+                .isInstanceOf(BusinessException.class).hasMessageContaining("optimisticLock");
+
+        // 0 円以下・円未満・桁あふれは断る
+        req.setVersion(saved.getVersion());
+        for (String invalid : new String[] {"0", "-1", "100.5", "1000000000000"}) {
+            req.setAmount(new BigDecimal(invalid));
+            assertThatThrownBy(() -> autoPostingService.updateBpPaymentTax(9305L, req))
+                    .isInstanceOf(BusinessException.class).hasMessageContaining("amountInvalid");
+        }
+
+        // 月次締めの後は、税抜金額を変えられない
+        jdbcTemplate.update("DELETE FROM t_monthly_closing WHERE tenant_id = 'default' AND work_month = '2026-10'");
+        jdbcTemplate.update("INSERT INTO t_monthly_closing (tenant_id, work_month, confirmed_at) VALUES ('default', '2026-10', CURRENT_TIMESTAMP)");
+        req.setAmount(new BigDecimal("454000"));
+        assertThatThrownBy(() -> autoPostingService.updateBpPaymentTax(9305L, req))
+                .isInstanceOf(BusinessException.class).hasMessageContaining("hardLocked");
+        assertThat(jdbcTemplate.queryForObject("SELECT amount FROM t_bp_payment WHERE id = 9305", BigDecimal.class))
+                .isEqualByComparingTo("454546");
+    }
+
     private static BpPaymentTaxUpdateRequest taxRequest(Integer version, String taxAmount, String fee) {
         BpPaymentTaxUpdateRequest req = new BpPaymentTaxUpdateRequest();
         req.setVersion(version);

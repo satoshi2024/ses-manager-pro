@@ -552,6 +552,39 @@ function bpTaxSummaryHtml(bp) {
     return `${taxLabel}￥${tax} / ${totalLabel}￥${gross}<br>${invBadge}${bearBadge}`;
 }
 
+/** 税抜金額と消費税額から税込金額を出す。税額が空欄なら、保存の時にサーバーが計算する（#1906）。 */
+function refreshBpTaxInclusive() {
+    const base = document.getElementById('bpTaxExclusiveAmount').value;
+    const tax = document.getElementById('bpTaxAmount').value;
+    document.getElementById('bpTaxInclusiveAmount').textContent = base === '' ? ''
+        : tax === '' ? SES.i18n.t('invoice.bpTax.autoCalc', '保存時に計算')
+            : '￥' + (Number(base) + Number(tax)).toLocaleString();
+}
+
+/** 税抜金額を手で変えた時、計算で出した前の税額は古い。請求書から転記した税額は残す（#1906）。 */
+function onBpTaxExclusiveInput() {
+    if (!document.getElementById('bpTaxFromInvoice').checked) {
+        document.getElementById('bpTaxAmount').value = '';
+    }
+    refreshBpTaxInclusive();
+}
+
+/** 税込で入っている金額を、合計を変えずに税抜と消費税へ分ける。請求書から転記した税額はそのまま使う（#1906）。 */
+function splitBpTaxInclusive() {
+    const gross = Number(document.getElementById('bpTaxExclusiveAmount').value);
+    if (!Number.isInteger(gross) || gross <= 0) return;
+    const rate = Math.round(Number(document.getElementById('bpTaxRate').value) * 10000);
+    const taxInput = document.getElementById('bpTaxAmount');
+    const keepTax = document.getElementById('bpTaxFromInvoice').checked && taxInput.value !== '';
+    const tax = keepTax ? Number(taxInput.value) : Math.floor(gross * rate / (10000 + rate));
+    if (tax >= gross) return;
+    document.getElementById('bpTaxExclusiveAmount').value = String(gross - tax);
+    taxInput.value = String(tax);
+    // 続けて押して、二度引かないようにする。開き直すか、金額を入れ直すと押せる。
+    document.getElementById('btnBpTaxSplit').disabled = true;
+    refreshBpTaxInclusive();
+}
+
 function openBpTaxModal(id) {
     const bp = bpPaymentRowMap.get(String(id));
     if (!bp) return;
@@ -560,6 +593,9 @@ function openBpTaxModal(id) {
     document.getElementById('bpTaxServiceEndDate').value = bp.serviceEndDate || '';
     document.getElementById('bpTaxRate').value = bp.taxRate != null ? Number(bp.taxRate).toFixed(4) : '0.1000';
     document.getElementById('bpTaxAmount').value = bp.taxAmount != null ? bp.taxAmount : '';
+    document.getElementById('bpTaxExclusiveAmount').value = bp.amount != null ? bp.amount : '';
+    document.getElementById('btnBpTaxSplit').disabled = false;
+    refreshBpTaxInclusive();
     document.getElementById('bpTaxTransferFee').value = bp.bankTransferFee != null ? bp.bankTransferFee : '0';
     document.getElementById('bpTaxFromInvoice').checked = bp.taxAmountFromInvoice === 1;
     document.getElementById('bpTaxCompanyBears').checked = bp.companyBearsPaymentFlag !== 0;
@@ -571,12 +607,19 @@ function openBpTaxModal(id) {
 }
 
 document.addEventListener('DOMContentLoaded', () => {
+    document.getElementById('btnBpTaxSplit')?.addEventListener('click', splitBpTaxInclusive);
+    document.getElementById('bpTaxAmount')?.addEventListener('input', refreshBpTaxInclusive);
+    document.getElementById('bpTaxExclusiveAmount')?.addEventListener('input', () => {
+        document.getElementById('btnBpTaxSplit').disabled = false;
+        onBpTaxExclusiveInput();
+    });
     document.getElementById('btnSaveBpTax')?.addEventListener('click', () => {
         const id = document.getElementById('bpTaxPaymentId').value;
         const shownVersion = document.getElementById('bpTaxPaymentId').dataset.version;
         const body = {
             version: shownVersion ? Number(shownVersion) : null,
             serviceEndDate: document.getElementById('bpTaxServiceEndDate').value || null,
+            amount: document.getElementById('bpTaxExclusiveAmount').value === '' ? null : Number(document.getElementById('bpTaxExclusiveAmount').value),
             taxRate: Number(document.getElementById('bpTaxRate').value),
             taxAmount: document.getElementById('bpTaxAmount').value === '' ? null : Number(document.getElementById('bpTaxAmount').value),
             taxAmountFromInvoice: document.getElementById('bpTaxFromInvoice').checked,
