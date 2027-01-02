@@ -576,16 +576,17 @@ class ProxyApplicationTest {
         when(leaveMapper.selectById(5L)).thenReturn(returnedLeave());
         ApprovalEngineService engine = mock(ApprovalEngineService.class);
         LeaveServiceImpl service = leaveServiceForReturned(leaveMapper, engine, "returned");
+        // 他人の申請の番号は、無い番号と同じ404にする（#1871）。
 
         assertThatThrownBy(() -> service.updateReturned(5L, leaveRequest()))
                 .isInstanceOf(BusinessException.class)
-                .extracting(e -> ((BusinessException) e).getCode()).isEqualTo(403);
+                .extracting(e -> ((BusinessException) e).getCode()).isEqualTo(404);
         assertThatThrownBy(() -> service.resubmit(5L))
                 .isInstanceOf(BusinessException.class)
-                .extracting(e -> ((BusinessException) e).getCode()).isEqualTo(403);
+                .extracting(e -> ((BusinessException) e).getCode()).isEqualTo(404);
         assertThatThrownBy(() -> service.withdraw(5L, null))
                 .isInstanceOf(BusinessException.class)
-                .extracting(e -> ((BusinessException) e).getCode()).isEqualTo(403);
+                .extracting(e -> ((BusinessException) e).getCode()).isEqualTo(404);
         verify(leaveMapper, never()).update(any(), any());
         verify(engine, never()).resubmit(any(), any(), any(), any(), any());
         verify(engine, never()).withdraw(any(), any(), any());
