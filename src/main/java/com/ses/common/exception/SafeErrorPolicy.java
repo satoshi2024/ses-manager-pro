@@ -327,6 +327,8 @@ public final class SafeErrorPolicy {
             Map.entry("error.contract.quotationDraftNotReusable",
                     java.util.List.of(ARG_DOCUMENT_NO_LIST, Pattern.compile("準備中|稼動中|終了|解約"))),
             Map.entry("error.contract.quotationDraftPriceHistory", java.util.List.of(ARG_DOCUMENT_NO_LIST)),
+            Map.entry("error.invoice.transferPaymentMonthClosed",
+                    java.util.List.of(ARG_DOCUMENT_NO_LIST, ARG_DATE_RANGE, YEAR_MONTH_LIST)),
             Map.entry("error.workRecord.invoicedEdit2", java.util.List.of(ARG_DOCUMENT_NO_LIST)),
             Map.entry("error.workRecord.invoicedDelete2", java.util.List.of(ARG_DOCUMENT_NO_LIST)),
             Map.entry("error.contract.document.reconcileExternalCheckFailed", java.util.List.of(ARG_CODE_LIST)),

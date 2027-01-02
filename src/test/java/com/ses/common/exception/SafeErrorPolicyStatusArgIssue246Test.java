@@ -80,4 +80,13 @@ class SafeErrorPolicyStatusArgIssue246Test {
         String message = resolve(BusinessException.of(400, "error.invoice.statusInvalid", "山田太郎"));
         assertEquals("不正なステータスです: 入力値", message);
     }
+
+    /** #1905: どの請求書のいつの入金で、どの月の締めを解けばよいかが、画面に出る文に残る。 */
+    @Test
+    void 再発行を止めた入金の請求書番号と日付と月は文に出る() {
+        String message = resolve(BusinessException.of(400, "error.invoice.transferPaymentMonthClosed",
+                "INV-202610-0003", "2026-11-30", "2026-11"));
+        assertEquals("返還した請求書 INV-202610-0003 の入金（入金日 2026-11-30）を新しい請求書へ移せないため、再請求できません。"
+                + "入金日の月 2026-11 が締め済みです。2026-11 の締めを解除してから再請求し、終わったら締め直してください", message);
+    }
 }
