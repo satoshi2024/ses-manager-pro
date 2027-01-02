@@ -580,6 +580,11 @@
                                 <input class="form-check-input" type="checkbox" id="bpTaxCompanyBears" checked>
                                 <label class="form-check-label small" for="bpTaxCompanyBears" th:text="#{invoice.bpTax.companyBears}">自社が支払う行</label>
                             </div>
+                            <div class="form-check">
+                                <input class="form-check-input" type="checkbox" id="bpTaxRecheck" aria-describedby="bpTaxRecheckHelp">
+                                <label class="form-check-label small" for="bpTaxRecheck" th:text="#{invoice.bpTax.recheck}">取引先の今の登録番号で判定し直す</label>
+                                <div class="form-text" id="bpTaxRecheckHelp" th:text="#{invoice.bpTax.recheckHelp}">付けない時は、前に確認した登録の有無と番号をそのまま使います。</div>
+                            </div>
                         </div>
                     </div>
                 </div>

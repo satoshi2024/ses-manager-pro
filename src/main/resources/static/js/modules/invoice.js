@@ -560,6 +560,7 @@ function openBpTaxModal(id) {
     document.getElementById('bpTaxTransferFee').value = bp.bankTransferFee != null ? bp.bankTransferFee : '0';
     document.getElementById('bpTaxFromInvoice').checked = bp.taxAmountFromInvoice === 1;
     document.getElementById('bpTaxCompanyBears').checked = bp.companyBearsPaymentFlag !== 0;
+    document.getElementById('bpTaxRecheck').checked = false;
     loadGlBankAccountsInto(document.getElementById('bpTaxBankAccount')).then(() => {
         document.getElementById('bpTaxBankAccount').value = bp.paidBankAccountId ? String(bp.paidBankAccountId) : '';
         bootstrap.Modal.getOrCreateInstance(document.getElementById('bpTaxModal')).show();
@@ -575,6 +576,7 @@ document.addEventListener('DOMContentLoaded', () => {
             taxAmount: document.getElementById('bpTaxAmount').value === '' ? null : Number(document.getElementById('bpTaxAmount').value),
             taxAmountFromInvoice: document.getElementById('bpTaxFromInvoice').checked,
             companyBearsPayment: document.getElementById('bpTaxCompanyBears').checked,
+            recheckRegistration: document.getElementById('bpTaxRecheck').checked,
             paidBankAccountId: document.getElementById('bpTaxBankAccount').value ? Number(document.getElementById('bpTaxBankAccount').value) : null,
             bankTransferFee: document.getElementById('bpTaxTransferFee').value ? Number(document.getElementById('bpTaxTransferFee').value) : 0
         };

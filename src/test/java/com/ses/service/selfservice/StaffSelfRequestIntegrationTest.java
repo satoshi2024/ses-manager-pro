@@ -61,6 +61,7 @@ class StaffSelfRequestIntegrationTest {
     @Autowired private EngineerService engineerService;
     @Autowired private EngineerMapper engineerMapper;
     @Autowired private MenuCacheService menuCacheService;
+    @Autowired private com.ses.service.SystemConfigService systemConfigService;
 
     private final String tag = "staff1757-" + System.nanoTime();
     private long organizationId;
@@ -83,6 +84,18 @@ class StaffSelfRequestIntegrationTest {
                     + "(SELECT 1 FROM t_role_menu x WHERE x.role = ? AND x.menu_id = m.id)", role, role);
         }
         menuCacheService.invalidate();
+        useInternalBalance();
+    }
+
+    /** 残数の正を社内の台帳にする（ほかの試験が設定を消していても、実行の順で結果が変わらないよう cache も落とす）。 */
+    private void useInternalBalance() {
+        if (jdbc.update("UPDATE m_system_config SET config_value = 'internal' WHERE config_key = 'leave.balance.source'") == 0) {
+            jdbc.update("INSERT INTO m_system_config (config_key, config_value, description) "
+                    + "VALUES ('leave.balance.source', 'internal', 'test')");
+        }
+        Object target = org.springframework.test.util.AopTestUtils.getUltimateTargetObject(systemConfigService);
+        ((Map<?, ?>) org.springframework.test.util.ReflectionTestUtils.getField(target, "cache")).clear();
+        org.springframework.test.util.ReflectionTestUtils.setField(target, "loaded", false);
     }
 
     @AfterEach

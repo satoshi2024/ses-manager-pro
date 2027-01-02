@@ -2,6 +2,7 @@ package com.ses.mapper;
 
 import com.baomidou.mybatisplus.core.mapper.BaseMapper;
 import com.ses.entity.ExternalMapping;
+import org.apache.ibatis.annotations.Delete;
 import org.apache.ibatis.annotations.Mapper;
 import org.apache.ibatis.annotations.Param;
 import org.apache.ibatis.annotations.Select;
@@ -22,4 +23,18 @@ public interface ExternalMappingMapper extends BaseMapper<ExternalMapping> {
             """)
     ExternalMapping selectByIdScopedToTenant(@Param("mappingId") Long mappingId,
                                               @Param("tenantId") String tenantId);
+
+    /**
+     * 同じ連携先・種別・内部コードの、以前に論理削除した行を片付ける（#1853）。
+     * 一意キーが (connection_id, object_type, internal_code, deleted_flag) のため、
+     * 削除済みの行が残っていると、作り直した行の 2 回目の削除が一意キー違反になる。
+     */
+    @Delete("""
+            DELETE FROM m_external_mapping
+            WHERE connection_id = #{connectionId} AND object_type = #{objectType}
+              AND internal_code = #{internalCode} AND deleted_flag = 1
+            """)
+    int purgeDeletedTwins(@Param("connectionId") Long connectionId,
+                          @Param("objectType") String objectType,
+                          @Param("internalCode") String internalCode);
 }

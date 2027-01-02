@@ -170,6 +170,8 @@ public class ExternalMappingServiceImpl extends ServiceImpl<ExternalMappingMappe
         if (mapping == null) {
             return false;
         }
+        // #1853: 削除 → 作り直し → もう一度削除、が一意キー違反にならないよう、前に消した同じ行を先に片付ける
+        baseMapper.purgeDeletedTwins(mapping.getConnectionId(), mapping.getObjectType(), mapping.getInternalCode());
         return removeById(mapping.getId());
     }
 

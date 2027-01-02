@@ -168,6 +168,16 @@ public class PaymentReconciliationServiceImpl implements PaymentReconciliationSe
      * 請求番号・顧客名・残高付きで返る（#638 / #1537）。
      */
     private List<InvoiceBalanceDto> outstandingBalances(String tenantId, Long legalEntityId) {
+        return receivableOnly(scopedBalances(tenantId, legalEntityId));
+    }
+
+    /** 未送付の請求書には入金できない（#1862）ため、消込の候補から外す。 */
+    public static List<InvoiceBalanceDto> receivableOnly(List<InvoiceBalanceDto> balances) {
+        return balances == null ? List.of()
+                : balances.stream().filter(balance -> !"未送付".equals(balance.getStatus())).toList();
+    }
+
+    private List<InvoiceBalanceDto> scopedBalances(String tenantId, Long legalEntityId) {
         if (!viewerScoped()) {
             return invoiceMapper.selectOutstandingBalancesForTenant(tenantId, legalEntityId);
         }

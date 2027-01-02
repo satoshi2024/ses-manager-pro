@@ -753,8 +753,8 @@ public class InvoiceServiceImplTest {
     }
 
     @Test
-    void testAddPayment_OnUnsentAllowed() {
-        // 先行入金は実務で発生するため許可され、ステータスは一部入金へ。
+    void testAddPayment_OnUnsentRejected() {
+        // #1862: 売上の仕訳が無いまま入金だけが残るため断る（画面も未送付には入金のボタンを出さない）。
         Long invoiceId = 1L;
         Invoice invoice = new Invoice();
         invoice.setId(invoiceId);
@@ -768,16 +768,10 @@ public class InvoiceServiceImplTest {
         req.setAmount(new BigDecimal("30000"));
         req.setPaidDate(LocalDate.now());
 
-        InvoicePayment newPayment = new InvoicePayment();
-        newPayment.setAmount(new BigDecimal("30000"));
-        newPayment.setPaidDate(LocalDate.now());
-        when(invoicePaymentMapper.selectList(any()))
-                .thenReturn(java.util.Collections.emptyList())
-                .thenReturn(java.util.List.of(newPayment));
-        when(invoicePaymentMapper.insert(any(InvoicePayment.class))).thenReturn(1);
-
-        assertDoesNotThrow(() -> invoiceService.addPayment(invoiceId, req));
-        verify(invoicePaymentMapper, times(1)).insert(any(InvoicePayment.class));
+        BusinessException ex = assertThrows(BusinessException.class, () -> invoiceService.addPayment(invoiceId, req));
+        assertEquals(409, ex.getCode());
+        assertTrue(ex.getMessage().contains("error.invoice.paymentNotSent"));
+        verify(invoicePaymentMapper, never()).insert(any(InvoicePayment.class));
     }
 
     @Test

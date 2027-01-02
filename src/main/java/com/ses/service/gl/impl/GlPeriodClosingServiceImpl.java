@@ -74,6 +74,14 @@ public class GlPeriodClosingServiceImpl implements GlPeriodClosingService {
     @org.springframework.context.annotation.Lazy
     private com.ses.service.gl.GlYearEndService yearEndService;
 
+    /** 銀行の残高の確認（#1859）。取込の mapper だけを使い、銀行明細の service との循環参照を避ける。 */
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    private com.ses.mapper.IssuerBankAccountMapper bankAccountMapper;
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    private com.ses.mapper.gl.BankStatementImportMapper bankImportMapper;
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    private com.ses.mapper.gl.BankStatementLineMapper bankLineMapper;
+
     @Override
     @Transactional(rollbackFor = Exception.class)
     public GlPeriod lockAndAssertMonthOpen(String tenantId, Long legalEntityId, LocalDate txDate) {
@@ -252,6 +260,14 @@ public class GlPeriodClosingServiceImpl implements GlPeriodClosingService {
             }
         }
 
+        // #1859: 銀行明細を取り込んだ口座は、月末の残高が会計の預金残高と合うことを締める前に確かめる（理由を書けば締められる）
+        List<BankDiff> bankDiffs = bankDiffsAt(tenantId, entityId, monthEnd);
+        if (!bankDiffs.isEmpty()) {
+            blockers.add(item("BANK_BALANCE_MISMATCH", msg("gl.closing.check.bankDiff", bankDiffText(bankDiffs)),
+                    (long) bankDiffs.size(),
+                    bankDiffs.stream().map(d -> d.diff().abs()).reduce(BigDecimal.ZERO, BigDecimal::add)));
+        }
+
         // 仮払金・仮受金の残高は注意のみ
         BigDecimal advPay = safe(bookMapper.sumNetDebitByAccountCode(tenantId, entityId,
                 GlDefaultAccounts.CODE_ADVANCE_PAYMENT, monthEnd));
@@ -280,6 +296,40 @@ public class GlPeriodClosingServiceImpl implements GlPeriodClosingService {
         v.setWarnings(warnings);
         v.setReadyToClose("OPEN".equals(glStatus) && period != null && blockers.isEmpty());
         return v;
+    }
+
+    /** 銀行の残高と会計の預金残高の差（銀行−会計）。 */
+    private record BankDiff(String label, BigDecimal diff) {
+    }
+
+    /** 月末の時点で残高が合わない口座。銀行明細をまだ取り込んでいない口座は比べようがないため対象にしない。 */
+    private List<BankDiff> bankDiffsAt(String tenantId, Long entityId, LocalDate asOf) {
+        if (bankAccountMapper == null || bankImportMapper == null || bankLineMapper == null) {
+            return List.of();
+        }
+        List<com.ses.entity.IssuerBankAccount> accounts = bankAccountMapper.selectList(
+                new LambdaQueryWrapper<com.ses.entity.IssuerBankAccount>()
+                        .eq(com.ses.entity.IssuerBankAccount::getLegalEntityId, entityId)
+                        .orderByAsc(com.ses.entity.IssuerBankAccount::getId));
+        List<BankDiff> diffs = new ArrayList<>();
+        for (com.ses.entity.IssuerBankAccount account : accounts) {
+            BigDecimal bank = GlBankBalances.at(bankImportMapper, bankLineMapper, tenantId, account.getId(), asOf);
+            if (bank == null) {
+                continue;
+            }
+            BigDecimal diff = bank.subtract(safe(bankLineMapper.selectGlBankBalance(
+                    tenantId, entityId, account.getId(), asOf)));
+            if (diff.signum() != 0) {
+                diffs.add(new BankDiff(account.getBankName() == null ? "#" + account.getId()
+                        : account.getBankName(), diff));
+            }
+        }
+        return diffs;
+    }
+
+    private static String bankDiffText(List<BankDiff> diffs) {
+        return diffs.stream().map(d -> d.label() + " ¥" + String.format("%,d", d.diff().longValue()))
+                .collect(java.util.stream.Collectors.joining(" / "));
     }
 
     /**
@@ -321,8 +371,10 @@ public class GlPeriodClosingServiceImpl implements GlPeriodClosingService {
         boolean hasAutoInvoiceEntries = bookMapper.countAutoInvoiceEntries(tenantId, entityId) > 0;
         MonthStatusView check = buildMonthStatus(tenantId, entityId, ym, lockedPeriod, locked, bizLocked, hasAutoInvoiceEntries);
         String arOverride = blankToNull(request.getBusinessArOverrideReason());
+        String bankOverride = blankToNull(request.getBankDiffOverrideReason());
         List<CheckItem> remainingBlockers = check.getBlockers().stream()
                 .filter(b -> !("BUSINESS_AR_MISMATCH".equals(b.getCode()) && arOverride != null))
+                .filter(b -> !("BANK_BALANCE_MISMATCH".equals(b.getCode()) && bankOverride != null))
                 .toList();
         if (!remainingBlockers.isEmpty()) {
             CheckItem first = remainingBlockers.get(0);
@@ -336,6 +388,7 @@ public class GlPeriodClosingServiceImpl implements GlPeriodClosingService {
                         first.getCount() == null ? 0L : first.getCount());
                 case "JOURNAL_TB_MISMATCH" -> BusinessException.of(409, "error.gl.closing.notReady.journalTbMismatch");
                 case "SUBLEDGER_GL_MISMATCH" -> BusinessException.of(409, "error.gl.closing.notReady.subledgerGlMismatch");
+                case "BANK_BALANCE_MISMATCH" -> BusinessException.of(409, "error.gl.closing.notReady.bankDiff");
                 case "BUSINESS_AR_MISMATCH" -> BusinessException.of(409, "error.gl.closing.notReady.businessArMismatch");
                 default -> BusinessException.of(409, "error.gl.closing.notReady.generic");
             };
@@ -348,13 +401,16 @@ public class GlPeriodClosingServiceImpl implements GlPeriodClosingService {
                 .filter(java.util.Objects::nonNull)
                 .findFirst()
                 .orElse(null);
-        String eventReason = buildCombinedCloseReason(request.getReason(), arOverride, arDiff);
+        String bankDiffText = check.getBlockers().stream().anyMatch(b -> "BANK_BALANCE_MISMATCH".equals(b.getCode()))
+                ? bankDiffText(bankDiffsAt(tenantId, entityId, monthEnd)) : null;
+        String eventReason = buildCombinedCloseReason(request.getReason(), arOverride, arDiff,
+                bankOverride, bankDiffText);
 
         String fromStatus = locked.getStatus();
         locked.setStatus("CLOSED");
         locked.setClosedAt(LocalDateTime.now(clock));
         locked.setClosedBy(scopeService.currentUserId());
-        locked.setBankDiffOverrideReason(blankToNull(request.getBankDiffOverrideReason()));
+        locked.setBankDiffOverrideReason(bankOverride);
         int updated = periodMonthMapper.updateById(locked);
         if (updated != 1) {
             throw BusinessException.of(409, "error.common.optimisticLock");
@@ -364,11 +420,15 @@ public class GlPeriodClosingServiceImpl implements GlPeriodClosingService {
         return locked;
     }
 
-    private static String buildCombinedCloseReason(String baseReason, String arOverride, BigDecimal arDiff) {
+    private static String buildCombinedCloseReason(String baseReason, String arOverride, BigDecimal arDiff,
+                                                   String bankOverride, String bankDiffText) {
         List<String> parts = new ArrayList<>();
         if (arOverride != null) {
             String diffSuffix = arDiff == null ? "" : "(差額 ¥" + String.format("%,d", arDiff.longValue()) + ")";
             parts.add("業務売掛差例外" + diffSuffix + ": " + arOverride);
+        }
+        if (bankOverride != null) {
+            parts.add("銀行残高差例外" + (bankDiffText == null ? "" : "(差額 " + bankDiffText + ")") + ": " + bankOverride);
         }
         String base = blankToNull(baseReason);
         if (base != null) {

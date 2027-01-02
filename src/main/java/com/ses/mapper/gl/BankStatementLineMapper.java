@@ -107,6 +107,16 @@ public interface BankStatementLineMapper extends BaseMapper<BankStatementLine> {
                                                 @Param("tenantId") String tenantId,
                                                 @Param("legalEntityId") Long legalEntityId);
 
+    /** 基準日までの銀行明細の増減（入金−出金）。 */
+    @Select("""
+            SELECT COALESCE(SUM(CASE WHEN direction = 'DEPOSIT' THEN amount ELSE -amount END), 0)
+            FROM t_bank_statement_line
+            WHERE tenant_id = #{tenantId} AND bank_account_id = #{bankAccountId} AND tx_date <= #{asOf}
+            """)
+    BigDecimal selectStatementNetAmount(@Param("tenantId") String tenantId,
+                                        @Param("bankAccountId") Long bankAccountId,
+                                        @Param("asOf") LocalDate asOf);
+
     /** 会計の預金残高（借方−貸方。口座の補助IDで絞る）。 */
     @Select("""
             SELECT COALESCE(SUM(CASE WHEN l.side = 'DEBIT' THEN l.amount ELSE -l.amount END), 0)

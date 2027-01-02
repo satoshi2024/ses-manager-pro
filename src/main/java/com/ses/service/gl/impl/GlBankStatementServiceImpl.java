@@ -16,7 +16,9 @@ import com.ses.dto.gl.GlBankStatementDtos.LineView;
 import com.ses.dto.gl.GlBankStatementDtos.LinkView;
 import com.ses.dto.gl.GlBankStatementDtos.MatchAccountRequest;
 import com.ses.dto.gl.GlBankStatementDtos.MatchExistingRequest;
+import com.ses.dto.gl.GlBankStatementDtos.InvoiceAllocation;
 import com.ses.dto.gl.GlBankStatementDtos.MatchInvoiceRequest;
+import com.ses.dto.gl.GlBankStatementDtos.MatchInvoicesRequest;
 import com.ses.dto.gl.GlBankStatementDtos.MatchPaymentsRequest;
 import com.ses.dto.gl.GlBankStatementDtos.MatchTransferRequest;
 import com.ses.dto.gl.GlBankStatementDtos.PreviewView;
@@ -694,7 +696,7 @@ public class GlBankStatementServiceImpl implements GlBankStatementService {
         private List<InvoiceBalanceDto> outstandingInvoices() {
             if (outstandingInvoices == null) {
                 List<InvoiceBalanceDto> rows = invoiceMapper.selectOutstandingBalancesForTenant(tenantId, entityId);
-                outstandingInvoices = rows == null ? List.of() : rows;
+                outstandingInvoices = PaymentReconciliationServiceImpl.receivableOnly(rows);
             }
             return outstandingInvoices;
         }
@@ -1089,10 +1091,7 @@ public class GlBankStatementServiceImpl implements GlBankStatementService {
             throw BusinessException.of(409, "error.gl.bank.alreadyMatched");
         }
         requireUnprocessed(line);
-        BigDecimal fee = nz(request.getFee());
-        if (fee.signum() < 0 || fee.stripTrailingZeros().scale() > 0) {
-            throw BusinessException.of(400, "error.gl.bank.feeInvalid");
-        }
+        BigDecimal fee = requireDepositFee(request.getFee());
         // 入金消込画面とも共有する入金行を用意し、既存 addPayment を呼ぶ（直接仕訳を作らない）
         BankDeposit deposit = ensureDeposit(line, account);
         InvoicePaymentCreateRequest paymentRequest = new InvoicePaymentCreateRequest();
@@ -1112,6 +1111,130 @@ public class GlBankStatementServiceImpl implements GlBankStatementService {
         markPosted(line, null);
         learnPayerNameAlias(line, request.getInvoiceId());
         return toLineView(reloadLine(line.getId()), account, true);
+    }
+
+    /** 入金から差し引かれた振込手数料。入金消込と同じ上限を超える差は手数料ではなく残高として残す（#1856）。 */
+    private BigDecimal requireDepositFee(BigDecimal requested) {
+        BigDecimal fee = nz(requested);
+        if (fee.signum() < 0 || fee.stripTrailingZeros().scale() > 0) {
+            throw BusinessException.of(400, "error.gl.bank.feeInvalid");
+        }
+        BigDecimal limit = PaymentReconciliationServiceImpl.configuredFeeLimit(systemConfigService);
+        if (fee.compareTo(limit) > 0) {
+            throw BusinessException.of(400, "error.gl.bank.feeOverLimit", limit.longValue());
+        }
+        return fee;
+    }
+
+    /**
+     * 1 つの入金を複数の請求書へ分ける（#1858）。請求書ごとに入金を作り、明細からはその全部へ link を張る。
+     * 一部の入金を後で取り消すと明細は未処理に戻り、残った入金は「登録済みの入金」として選び直せる。
+     */
+    @Override
+    @Transactional(rollbackFor = Exception.class, isolation = org.springframework.transaction.annotation.Isolation.READ_COMMITTED)
+    public LineView matchInvoices(Long lineId, MatchInvoicesRequest request) {
+        requireEnabled();
+        List<InvoiceAllocation> allocations = request.getInvoices() == null ? List.of()
+                : request.getInvoices().stream()
+                        .sorted(Comparator.comparing(InvoiceAllocation::getInvoiceId)).toList();
+        Set<Long> allocatedInvoiceIds = new java.util.TreeSet<>();
+        for (InvoiceAllocation allocation : allocations) {
+            BigDecimal part = nz(allocation.getAmount());
+            if (part.signum() <= 0 || part.stripTrailingZeros().scale() > 0) {
+                throw BusinessException.of(400, "error.gl.bank.splitAmountInvalid");
+            }
+            if (!allocatedInvoiceIds.add(allocation.getInvoiceId())) {
+                throw BusinessException.of(400, "error.gl.bank.splitDuplicated");
+            }
+        }
+        Set<Long> paymentIds = new java.util.TreeSet<>();
+        if (request.getPaymentIds() != null) {
+            request.getPaymentIds().stream().filter(java.util.Objects::nonNull).forEach(paymentIds::add);
+        }
+        if (allocations.size() + paymentIds.size() < 2) {
+            throw BusinessException.of(400, "error.gl.bank.splitNeedsTwo");
+        }
+        // GL-R23: lock の順は「請求書 → 入金 → 銀行明細」。請求書どうし・入金どうしは番号の小さい順
+        Set<Long> invoiceIds = new java.util.TreeSet<>(allocatedInvoiceIds);
+        for (Long paymentId : paymentIds) {
+            Long invoiceId = postingRequestMapper.selectInvoiceIdOfPayment(paymentId);
+            if (invoiceId == null) {
+                throw BusinessException.of(404, "error.gl.bank.invoicePaymentNotFound");
+            }
+            invoiceIds.add(invoiceId);
+        }
+        invoiceIds.forEach(postingRequestMapper::lockInvoiceSource);
+        paymentIds.forEach(postingRequestMapper::lockInvoicePaymentSource);
+
+        BankStatementLine line = requireLineForUpdate(lineId);
+        IssuerBankAccount account = requireAccount(line.getBankAccountId());
+        if (!BankStatementLine.DEPOSIT.equals(line.getDirection())) {
+            throw BusinessException.of(400, "error.gl.bank.notDeposit");
+        }
+        if (!allocations.isEmpty() && !"CSV".equals(account.getDepositSource())) {
+            throw BusinessException.of(400, "error.gl.bank.depositSourceNotCsv");
+        }
+        // もう一度押した時は、明細が対応づけ済みなので 409 で止まり、入金は増えない
+        requireUnprocessed(line);
+        String tenantId = scopeService.requireTenantId();
+
+        List<InvoicePayment> existingPayments = new ArrayList<>();
+        BigDecimal total = BigDecimal.ZERO;
+        for (Long paymentId : paymentIds) {
+            InvoicePayment payment = requireLinkablePayment(tenantId, line, account, paymentId);
+            existingPayments.add(payment);
+            total = total.add(nz(payment.getAmount()));
+        }
+        Map<Long, BigDecimal> fees = new HashMap<>();
+        for (InvoiceAllocation allocation : allocations) {
+            fees.put(allocation.getInvoiceId(), requireDepositFee(allocation.getFee()));
+            total = total.add(allocation.getAmount());
+        }
+        if (total.compareTo(line.getAmount()) != 0) {
+            throw BusinessException.of(400, "error.gl.bank.splitTotalMismatch",
+                    total.longValue(), line.getAmount().longValue());
+        }
+
+        // 入金消込の画面の入金行は 1 件の請求書しか持てないため、分けた明細では使わない
+        removeUnmatchedCsvDeposit(line.getId());
+        for (InvoicePayment payment : existingPayments) {
+            insertLink(line, BankStatementLineLink.INVOICE_PAYMENT, payment.getId(), payment.getAmount(),
+                    nz(payment.getFee()), null, false);
+        }
+        for (InvoiceAllocation allocation : allocations) {
+            BigDecimal fee = fees.get(allocation.getInvoiceId());
+            InvoicePaymentCreateRequest paymentRequest = new InvoicePaymentCreateRequest();
+            paymentRequest.setPaidDate(line.getTxDate());
+            paymentRequest.setAmount(allocation.getAmount());
+            paymentRequest.setFee(fee);
+            paymentRequest.setBankAccountId(account.getId());
+            paymentRequest.setRemarks("銀行明細CSV（分割） 摘要: " + nzText(line.getDescription()));
+            InvoicePaymentResponse payment = invoiceService.addPayment(allocation.getInvoiceId(), paymentRequest);
+            insertLink(line, BankStatementLineLink.INVOICE_PAYMENT, payment.getId(), allocation.getAmount(),
+                    fee, null, true);
+            learnPayerNameAlias(line, allocation.getInvoiceId());
+        }
+        markPosted(line, null);
+        return toLineView(reloadLine(line.getId()), account, true);
+    }
+
+    /** 明細へつなげる登録済みの入金（同じ法人・同じ口座・まだどの明細にもつないでいない）。 */
+    private InvoicePayment requireLinkablePayment(String tenantId, BankStatementLine line,
+                                                  IssuerBankAccount account, Long paymentId) {
+        InvoicePayment payment = lineMapper.selectInvoicePaymentForTenantEntity(
+                paymentId, tenantId, line.getLegalEntityId());
+        if (payment == null) {
+            throw BusinessException.of(404, "error.gl.bank.invoicePaymentNotFound");
+        }
+        if (payment.getBankAccountId() != null && !payment.getBankAccountId().equals(account.getId())) {
+            throw BusinessException.of(400, "error.gl.bank.paidAccountMismatch");
+        }
+        assertNotLinked(tenantId, BankStatementLineLink.INVOICE_PAYMENT, paymentId);
+        for (GlEntry e : entryService.findActiveEntriesBySourceEvent(tenantId, line.getLegalEntityId(),
+                GlAutoPostingService.SRC_INVOICE_PAYMENT, "PAYMENT:" + paymentId)) {
+            assertGlEntryNotLinked(tenantId, e.getId());
+        }
+        return payment;
     }
 
     /** 学習済み振込名義に対応する顧客ID集合（#1712。候補算出の文脈でキャッシュする）。 */
@@ -1446,22 +1569,10 @@ public class GlBankStatementServiceImpl implements GlBankStatementService {
             if (!BankStatementLine.DEPOSIT.equals(line.getDirection())) {
                 throw BusinessException.of(400, "error.gl.bank.notDeposit");
             }
-            InvoicePayment payment = lineMapper.selectInvoicePaymentForTenantEntity(
-                    targetId, tenantId, line.getLegalEntityId());
-            if (payment == null) {
-                throw BusinessException.of(404, "error.gl.bank.invoicePaymentNotFound");
-            }
-            if (payment.getBankAccountId() != null && !payment.getBankAccountId().equals(account.getId())) {
-                throw BusinessException.of(400, "error.gl.bank.paidAccountMismatch");
-            }
+            InvoicePayment payment = requireLinkablePayment(tenantId, line, account, targetId);
             if (nz(payment.getAmount()).compareTo(line.getAmount()) != 0) {
                 throw BusinessException.of(400, "error.gl.bank.amountMismatch",
                         nz(payment.getAmount()).toPlainString(), "0", line.getAmount().toPlainString());
-            }
-            assertNotLinked(tenantId, BankStatementLineLink.INVOICE_PAYMENT, targetId);
-            for (GlEntry e : entryService.findActiveEntriesBySourceEvent(tenantId, line.getLegalEntityId(),
-                    GlAutoPostingService.SRC_INVOICE_PAYMENT, "PAYMENT:" + targetId)) {
-                assertGlEntryNotLinked(tenantId, e.getId());
             }
             linkExistingInvoicePayment(line, payment, null);
         } else {
@@ -2377,25 +2488,7 @@ public class GlBankStatementServiceImpl implements GlBankStatementService {
      * 続き残高の確認を通った取込だけが入るため、抜けがあればここで差として見える。
      */
     private BigDecimal bankBalanceAt(String tenantId, Long bankAccountId, LocalDate asOf) {
-        BankStatementImport first = importMapper.selectOne(new LambdaQueryWrapper<BankStatementImport>()
-                .eq(BankStatementImport::getTenantId, tenantId)
-                .eq(BankStatementImport::getBankAccountId, bankAccountId)
-                .orderByAsc(BankStatementImport::getPeriodFrom)
-                .orderByAsc(BankStatementImport::getId)
-                .last("LIMIT 1"));
-        if (first == null || asOf.isBefore(first.getPeriodFrom())) {
-            return null;
-        }
-        BigDecimal balance = first.getOpeningBalance();
-        List<BankStatementLine> lines = lineMapper.selectList(new LambdaQueryWrapper<BankStatementLine>()
-                .eq(BankStatementLine::getTenantId, tenantId)
-                .eq(BankStatementLine::getBankAccountId, bankAccountId)
-                .le(BankStatementLine::getTxDate, asOf));
-        for (BankStatementLine line : lines) {
-            balance = BankStatementLine.DEPOSIT.equals(line.getDirection())
-                    ? balance.add(line.getAmount()) : balance.subtract(line.getAmount());
-        }
-        return balance;
+        return GlBankBalances.at(importMapper, lineMapper, tenantId, bankAccountId, asOf);
     }
 
     private BankStatementImport latestImport(String tenantId, Long bankAccountId) {
@@ -2601,6 +2694,7 @@ public class GlBankStatementServiceImpl implements GlBankStatementService {
         view.setDepositSource(account.getDepositSource() == null ? "FREEE" : account.getDepositSource());
         view.setFreeeWalletableId(account.getFreeeWalletableId());
         view.setDefaultFlag(account.getDefaultFlag());
+        view.setFeeLimit(PaymentReconciliationServiceImpl.configuredFeeLimit(systemConfigService));
         return view;
     }
 

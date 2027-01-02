@@ -6,7 +6,9 @@ import com.ses.dto.gl.GlBankStatementDtos.ImportView;
 import com.ses.dto.gl.GlBankStatementDtos.LineView;
 import com.ses.dto.gl.GlBankStatementDtos.MatchAccountRequest;
 import com.ses.dto.gl.GlBankStatementDtos.MatchExistingRequest;
+import com.ses.dto.gl.GlBankStatementDtos.InvoiceAllocation;
 import com.ses.dto.gl.GlBankStatementDtos.MatchInvoiceRequest;
+import com.ses.dto.gl.GlBankStatementDtos.MatchInvoicesRequest;
 import com.ses.dto.gl.GlBankStatementDtos.MatchPaymentsRequest;
 import com.ses.dto.gl.GlBankStatementDtos.MatchTransferRequest;
 import com.ses.dto.gl.GlBankStatementDtos.PreviewView;
@@ -60,6 +62,7 @@ class GlBankStatementH2IntegrationTest {
     @Autowired private GlFoundationService foundationService;
     @Autowired private GlBankStatementService bankService;
     @Autowired private GlAutoPostingService autoPostingService;
+    @Autowired private GlPeriodClosingService closingService;
     @Autowired private PaymentReconciliationService reconciliationService;
     @Autowired private InvoiceService invoiceService;
     @Autowired private GlEntryService entryService;
@@ -741,6 +744,135 @@ class GlBankStatementH2IntegrationTest {
         assertThatThrownBy(() -> reconciliationService.apply(staleDepositId, 9410L))
                 .isInstanceOf(BusinessException.class)
                 .hasMessage("error.gl.bank.alreadyMatched");
+    }
+
+    private void insertSentInvoice(long id, String total) {
+        jdbcTemplate.update("INSERT INTO t_invoice (id, legal_entity_id, customer_id, invoice_no, billing_month, status, "
+                + "subtotal, tax, total, issued_date, due_date, sent_at, invoice_type, deleted_flag) "
+                + "VALUES (?, ?, 9401, ?, '2026-08', '送付済', ?, 0, ?, '2026-08-31', '2026-09-30', "
+                + "TIMESTAMP '2026-08-31 10:00:00', 'NORMAL', 0)",
+                id, ENTITY_ID, "INV-" + id, new BigDecimal(total), new BigDecimal(total));
+    }
+
+    private static InvoiceAllocation allocation(long invoiceId, String amount, String fee) {
+        InvoiceAllocation a = new InvoiceAllocation();
+        a.setInvoiceId(invoiceId);
+        a.setAmount(new BigDecimal(amount));
+        a.setFee(new BigDecimal(fee));
+        return a;
+    }
+
+    private static MatchInvoicesRequest split(List<Long> paymentIds, InvoiceAllocation... allocations) {
+        MatchInvoicesRequest request = new MatchInvoicesRequest();
+        request.setInvoices(List.of(allocations));
+        request.setPaymentIds(paymentIds);
+        return request;
+    }
+
+    /** #1858: 1 つの入金を 2 つの請求書へ分け、片方を取り消しても残った入金と組み直せる。 */
+    @Test
+    void 一つの入金を複数の請求書へ分けて対応づけ片方を取り消しても組み直せる() {
+        insertSentInvoice(9430, "660000");
+        insertSentInvoice(9431, "1595000");
+        bankService.importStatement(MAIN_ACCOUNT, csvFile("split.csv",
+                mainRow("2026-9-1", "2026-9-30", "", "", "", "", "", "¥0"),
+                mainRow("2026-9-1", "2026-9-30", "9", "10", "¥2,254,560", "", "振込　カ）カクウショウジ", "¥2,254,560")));
+        Long line = lineId("DEPOSIT", "2254560", "2026-09-10");
+
+        assertSplitRejected(line, split(null, allocation(9430, "660000", "0"), allocation(9431, "1594000", "0")), "splitTotalMismatch");
+        assertSplitRejected(line, split(null, allocation(9430, "2254560", "0")), "splitNeedsTwo");
+        assertSplitRejected(line, split(null, allocation(9430, "660000", "0"), allocation(9430, "1594560", "0")), "splitDuplicated");
+        assertSplitRejected(line, split(null, allocation(9430, "0", "0"), allocation(9431, "2254560", "0")), "splitAmountInvalid");
+        assertThat(count("SELECT COUNT(*) FROM t_invoice_payment")).isZero();
+
+        MatchInvoicesRequest request = split(null, allocation(9431, "1594560", "440"), allocation(9430, "660000", "0"));
+        LineView posted = bankService.matchInvoices(line, request);
+        assertThat(posted.getStatus()).isEqualTo("POSTED");
+        assertThat(posted.getLinks()).hasSize(2);
+        assertThat(count("SELECT COUNT(*) FROM t_invoice WHERE id IN (9430, 9431) AND status = '入金済'")).isEqualTo(2);
+        assertThat(count("SELECT COUNT(*) FROM t_gl_entry WHERE source_type = 'INVOICE_PAYMENT'")).isEqualTo(2);
+        ReconciliationView rec = bankService.reconcile(MAIN_ACCOUNT, LocalDate.of(2026, 9, 30));
+        assertThat(rec.isMatched()).isTrue();
+        assertThat(rec.getBankOnlyCount()).isZero();
+        assertThat(rec.getGlOnlyCount()).isZero();
+
+        // もう一度押しても入金は増えない
+        assertSplitRejected(line, request, "alreadyMatched");
+        assertThat(count("SELECT COUNT(*) FROM t_invoice_payment")).isEqualTo(2);
+
+        // 片方の入金を取り消すと明細は未処理へ戻り、残った入金は候補に出る
+        Long cancelled = jdbcTemplate.queryForObject("SELECT id FROM t_invoice_payment WHERE invoice_id = 9431", Long.class);
+        Long kept = jdbcTemplate.queryForObject("SELECT id FROM t_invoice_payment WHERE invoice_id = 9430", Long.class);
+        invoiceService.deletePayment(9431L, cancelled, "分け方の誤り");
+        LineView back = bankService.listLines(MAIN_ACCOUNT, "UNPROCESSED", null, null, 50).get(0);
+        assertThat(back.getCandidates()).anySatisfy(c -> {
+            assertThat(c.getType()).isEqualTo("INVOICE_PAYMENT");
+            assertThat(c.getTargetId()).isEqualTo(kept);
+        });
+        LineView again = bankService.matchInvoices(line, split(List.of(kept), allocation(9431, "1594560", "440")));
+        assertThat(again.getStatus()).isEqualTo("POSTED");
+        assertThat(count("SELECT COUNT(*) FROM t_invoice_payment WHERE cancelled_flag = 0")).isEqualTo(2);
+    }
+
+    private void assertSplitRejected(Long line, MatchInvoicesRequest request, String key) {
+        assertThatThrownBy(() -> bankService.matchInvoices(line, request))
+                .isInstanceOf(BusinessException.class).hasMessageContaining(key);
+    }
+
+    /** #1856: 上限を超える差は振込手数料として受け付けず、入金だけを登録して残高を残す。 */
+    @Test
+    void 手数料の上限を超える差は手数料として受け付けない() {
+        insertSentInvoice(9432, "500000");
+        bankService.importStatement(MAIN_ACCOUNT, csvFile("fee.csv",
+                mainRow("2026-9-1", "2026-9-30", "", "", "", "", "", "¥0"),
+                mainRow("2026-9-1", "2026-9-30", "9", "10", "¥200,000", "", "振込　カ）カクウショウジ", "¥200,000")));
+        Long line = lineId("DEPOSIT", "200000", "2026-09-10");
+        MatchInvoiceRequest request = new MatchInvoiceRequest();
+        request.setInvoiceId(9432L);
+        request.setFee(new BigDecimal("300000"));
+        assertThatThrownBy(() -> bankService.matchInvoice(line, request))
+                .isInstanceOf(BusinessException.class).hasMessageContaining("feeOverLimit");
+        assertThat(bankService.listAccounts(ENTITY_ID).get(0).getFeeLimit()).isEqualByComparingTo("1000");
+
+        request.setFee(BigDecimal.ZERO);
+        bankService.matchInvoice(line, request);
+        assertThat(jdbcTemplate.queryForObject("SELECT status FROM t_invoice WHERE id = 9432", String.class))
+                .isEqualTo("一部入金");
+    }
+
+    /** #1859: 銀行の残高に差がある月は、理由を書くまで締まらず、理由は履歴に残る。 */
+    @Test
+    void 銀行の残高に差がある月は理由を書いて締めると履歴に残る() {
+        bankService.importStatement(MAIN_ACCOUNT, csvFile("diff.csv",
+                mainRow("2026-9-1", "2026-9-30", "", "", "", "", "", "¥0"),
+                mainRow("2026-9-1", "2026-9-30", "9", "10", "¥3,000", "", "ご入金", "¥3,000")));
+        jdbcTemplate.update("DELETE FROM t_monthly_closing WHERE tenant_id = 'default' AND work_month = '2026-09'");
+        jdbcTemplate.update("INSERT INTO t_monthly_closing (tenant_id, work_month, confirmed_by, confirmed_at, version) "
+                + "VALUES ('default', '2026-09', 1, CURRENT_TIMESTAMP, 0)");
+        try {
+            assertThat(closingService.getMonthStatus(ENTITY_ID, "2026-09").getBlockers()).singleElement()
+                    .satisfies(b -> {
+                        assertThat(b.getCode()).isEqualTo("BANK_BALANCE_MISMATCH");
+                        assertThat(b.getAmount()).isEqualByComparingTo("3000");
+                    });
+            // 取込より前の月は比べようがないため止めない
+            assertThat(closingService.getMonthStatus(ENTITY_ID, "2026-08").getBlockers())
+                    .noneMatch(b -> "BANK_BALANCE_MISMATCH".equals(b.getCode()));
+            com.ses.dto.gl.GlClosingDtos.MonthCloseRequest close = new com.ses.dto.gl.GlClosingDtos.MonthCloseRequest();
+            close.setLegalEntityId(ENTITY_ID);
+            close.setWorkMonth("2026-09");
+            close.setReason("月次会計締め");
+            assertThatThrownBy(() -> closingService.closeMonth(close))
+                    .isInstanceOf(BusinessException.class).hasMessageContaining("bankDiff");
+
+            close.setBankDiffOverrideReason("翌月に対応づけるため");
+            assertThat(closingService.closeMonth(close).getBankDiffOverrideReason()).isEqualTo("翌月に対応づけるため");
+            assertThat(jdbcTemplate.queryForObject("SELECT reason FROM t_gl_period_event WHERE legal_entity_id = ? "
+                    + "AND work_month = '2026-09' AND event_type = 'MONTH_CLOSE'", String.class, ENTITY_ID))
+                    .isEqualTo("銀行残高差例外(差額 架空銀行 ¥3,000): 翌月に対応づけるため / 月次会計締め");
+        } finally {
+            jdbcTemplate.update("DELETE FROM t_monthly_closing WHERE tenant_id = 'default' AND work_month = '2026-09'");
+        }
     }
 
     @Test

@@ -9,6 +9,7 @@ import com.ses.dto.gl.GlBankStatementDtos.LineView;
 import com.ses.dto.gl.GlBankStatementDtos.MatchAccountRequest;
 import com.ses.dto.gl.GlBankStatementDtos.MatchExistingRequest;
 import com.ses.dto.gl.GlBankStatementDtos.MatchInvoiceRequest;
+import com.ses.dto.gl.GlBankStatementDtos.MatchInvoicesRequest;
 import com.ses.dto.gl.GlBankStatementDtos.MatchPaymentsRequest;
 import com.ses.dto.gl.GlBankStatementDtos.MatchTransferRequest;
 import com.ses.dto.gl.GlBankStatementDtos.PreviewView;
@@ -107,6 +108,13 @@ public class GlBankStatementApiController {
     public ApiResult<LineView> matchInvoice(@PathVariable Long lineId,
                                             @RequestBody @Valid MatchInvoiceRequest request) {
         return ApiResult.success(bankStatementService.matchInvoice(lineId, request));
+    }
+
+    /** 1 つの入金を複数の請求書・登録済みの入金へ分けて対応づける（#1858）。 */
+    @PostMapping("/lines/{lineId}/match-invoices")
+    public ApiResult<LineView> matchInvoices(@PathVariable Long lineId,
+                                             @RequestBody @Valid MatchInvoicesRequest request) {
+        return ApiResult.success(bankStatementService.matchInvoices(lineId, request));
     }
 
     @PostMapping("/lines/{lineId}/match-payments")
