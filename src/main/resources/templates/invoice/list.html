@@ -64,6 +64,7 @@
                                     </button>
                                 </div>
                                 <div class="col-auto ms-auto d-flex gap-2 flex-wrap">
+                                    <button type="button" id="btnBulkSend" class="btn btn-outline-primary" th:text="#{invoice.btn.bulkSend}">一括送付</button>
                                     <button type="button" id="btnBulkReminder" class="btn btn-warning" th:text="#{invoice.btn.bulkReminder}">一括督促</button>
                                     <button type="button" id="btnGenerateInvoice" class="btn btn-primary" th:text="#{invoice.btn.generate}">請求書生成</button>
                                 </div>
@@ -319,6 +320,40 @@
                             </div>
                         </div>
                     </div>
+                </div>
+            </div>
+        </div>
+    </div>
+
+    <!-- 一括送付モーダル（#1867: 送る前の確認と、申請の結果を同じ窓に出す） -->
+    <div class="modal fade" id="bulkSendModal" tabindex="-1" aria-labelledby="bulkSendModalTitle">
+        <div class="modal-dialog modal-xl modal-dialog-scrollable">
+            <div class="modal-content">
+                <div class="modal-header">
+                    <h5 class="modal-title" id="bulkSendModalTitle" th:text="#{invoice.bulkSend.title}">請求書の一括送付</h5>
+                    <button type="button" class="btn-close" data-bs-dismiss="modal" th:aria-label="#{common.close}" aria-label="閉じる"></button>
+                </div>
+                <div class="modal-body">
+                    <p class="small text-muted" id="bulkSendIntro" th:text="#{invoice.bulkSend.intro}">内容を確かめてから申請してください。</p>
+                    <p class="fw-bold" id="bulkSendSummary" role="status"></p>
+                    <div class="table-responsive">
+                        <table class="table table-sm table-bordered align-middle" id="bulkSendTable">
+                            <thead>
+                                <tr>
+                                    <th class="text-nowrap" th:text="#{invoice.table.invoiceNumber}">請求書番号</th>
+                                    <th class="text-nowrap" th:text="#{invoice.table.customerName}">顧客名</th>
+                                    <th class="text-end text-nowrap" th:text="#{invoice.table.total}">合計</th>
+                                    <th class="text-nowrap" th:text="#{invoice.bulkSend.column.method}">送り方・宛先</th>
+                                    <th class="text-nowrap" th:text="#{invoice.bulkSend.column.state}">確認の結果</th>
+                                </tr>
+                            </thead>
+                            <tbody></tbody>
+                        </table>
+                    </div>
+                </div>
+                <div class="modal-footer">
+                    <button type="button" class="btn btn-outline-secondary" data-bs-dismiss="modal" th:text="#{common.close}">閉じる</button>
+                    <button type="button" class="btn btn-primary" id="btnSubmitBulkSend" disabled th:text="#{invoice.btn.bulkSend}">一括送付</button>
                 </div>
             </div>
         </div>
