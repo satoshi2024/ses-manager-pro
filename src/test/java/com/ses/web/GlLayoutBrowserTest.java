@@ -55,17 +55,21 @@ class GlLayoutBrowserTest {
         int from = template.indexOf("<div class=\"card\">", tab);
         int to = template.indexOf("</table>", from);
         String row = "<tr><td><code>1120</code></td><td>売掛金（国内の取引先）</td>"
-                + "<td class=\"text-end\">¥1,234,567,890</td>".repeat(6) + "</tr>";
-        String card = localize(template.substring(from, to), "messages.properties")
-                .replace("</tbody>", row + "</tbody>") + "</table></div></div>";
-        // A4 の縦 210mm から左右の余白 10mm ずつを引いた幅
-        try (CdpBrowser browser = open(page(card), 718, 1000)) {
-            browser.send("Emulation.setEmulatedMedia", Map.of("media", "print"));
-            String overflow = "(function(){var c=document.querySelector('.card').getBoundingClientRect().right,m=0;"
-                    + "document.querySelectorAll('tr > *').forEach(function(x){m=Math.max(m,x.getBoundingClientRect().right-c);});return Math.ceil(m);})()";
-            assertThat(browser.evaluateStrict(overflow).asInt()).isLessThanOrEqualTo(0);
-            browser.evaluateStrict("(function(){document.querySelector('table').classList.remove('gl-print-fit');return true;})()");
-            assertThat(browser.evaluateStrict(overflow).asInt()).as("直す前の形").isGreaterThan(0);
+                + "<td class=\"text-end\">123,456,789,012</td>".repeat(6) + "</tr>";
+        String overflow = "(function(){var c=document.querySelector('.card').getBoundingClientRect().right,m=0;"
+                + "document.querySelectorAll('tr > *').forEach(function(x){m=Math.max(m,x.getBoundingClientRect().right-c);});return Math.ceil(m);})()";
+        for (String bundle : new String[] {"messages.properties", "messages_en.properties"}) {
+            String card = localize(template.substring(from, to), bundle)
+                    .replace("</tbody>", row + "</tbody>") + "</table></div></div>";
+            // A4 の縦 210mm から左右の余白 10mm ずつを引いた幅
+            try (CdpBrowser browser = open(page(card), 718, 1000)) {
+                browser.send("Emulation.setEmulatedMedia", Map.of("media", "print"));
+                assertThat(browser.evaluateStrict(overflow).asInt()).as(bundle).isLessThanOrEqualTo(0);
+                if (bundle.contains("_en")) {
+                    browser.evaluateStrict("(function(){document.querySelector('table').classList.remove('gl-print-fit');return true;})()");
+                    assertThat(browser.evaluateStrict(overflow).asInt()).as("直す前の形 " + bundle).isGreaterThan(0);
+                }
+            }
         }
     }
 
@@ -93,7 +97,7 @@ class GlLayoutBrowserTest {
         }
         return "<!DOCTYPE html><html data-bs-theme=\"light\"><head><meta charset=\"UTF-8\">"
                 + "<meta name=\"viewport\" content=\"width=device-width, initial-scale=1\">" + css
-                + "</head><body><div class=\"p-3\">" + body + "</div></body></html>";
+                + "</head><body><div class=\"p-4\">" + body + "</div></body></html>";
     }
 
     /** th:text の文言を、その言語の実物の文言へ置き換える。 */

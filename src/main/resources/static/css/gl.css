@@ -204,4 +204,9 @@
         overflow-wrap: normal;
         white-space: nowrap !important;
     }
+    /* 見出しは折り返してよい（英語は長く、折り返さないと金額より幅を取る） */
+    .gl-stack > thead > tr > .text-end,
+    .gl-print-fit > thead > tr > .text-end {
+        white-space: normal !important;
+    }
 }
