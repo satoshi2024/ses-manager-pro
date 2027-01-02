@@ -9,6 +9,14 @@ import static org.assertj.core.api.Assertions.assertThat;
 
 /** A1のdesktop/390px共通契約。実ブラウザ幅はDemoで確認し、markup回帰を自動化する。 */
 class ApprovalUiContractTest {
+    /** #1902: BP支払の税の保存は、画面を開いた時の版を送る。 */
+    @Test
+    void bpTaxModalSendsShownVersion() throws Exception {
+        assertThat(read("static/js/modules/invoice.js")).contains(
+                "dataset.version = bp.version != null ? String(bp.version) : ''",
+                "version: shownVersion ? Number(shownVersion) : null");
+    }
+
     @Test
     void inboxAndRequestPages_useResponsiveTableAndPageScript() throws Exception {
         for (String page : new String[]{"templates/approval/inbox.html", "templates/approval/requests.html"}) {

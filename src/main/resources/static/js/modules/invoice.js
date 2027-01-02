@@ -556,6 +556,7 @@ function openBpTaxModal(id) {
     const bp = bpPaymentRowMap.get(String(id));
     if (!bp) return;
     document.getElementById('bpTaxPaymentId').value = String(bp.id);
+    document.getElementById('bpTaxPaymentId').dataset.version = bp.version != null ? String(bp.version) : '';
     document.getElementById('bpTaxServiceEndDate').value = bp.serviceEndDate || '';
     document.getElementById('bpTaxRate').value = bp.taxRate != null ? Number(bp.taxRate).toFixed(4) : '0.1000';
     document.getElementById('bpTaxAmount').value = bp.taxAmount != null ? bp.taxAmount : '';
@@ -572,7 +573,9 @@ function openBpTaxModal(id) {
 document.addEventListener('DOMContentLoaded', () => {
     document.getElementById('btnSaveBpTax')?.addEventListener('click', () => {
         const id = document.getElementById('bpTaxPaymentId').value;
+        const shownVersion = document.getElementById('bpTaxPaymentId').dataset.version;
         const body = {
+            version: shownVersion ? Number(shownVersion) : null,
             serviceEndDate: document.getElementById('bpTaxServiceEndDate').value || null,
             taxRate: Number(document.getElementById('bpTaxRate').value),
             taxAmount: document.getElementById('bpTaxAmount').value === '' ? null : Number(document.getElementById('bpTaxAmount').value),

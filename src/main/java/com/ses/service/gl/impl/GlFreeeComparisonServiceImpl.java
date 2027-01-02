@@ -45,6 +45,7 @@ import com.ses.service.integration.IntegrationConnectionService;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.stereotype.Service;
+import org.springframework.transaction.TransactionDefinition;
 import org.springframework.transaction.annotation.Transactional;
 import org.springframework.transaction.PlatformTransactionManager;
 import org.springframework.transaction.support.TransactionTemplate;
@@ -244,6 +245,8 @@ public class GlFreeeComparisonServiceImpl implements GlFreeeComparisonService {
         Long entityId = scopeService.requireLegalEntityAccess(legalEntityId);
         YearMonth month = parseMonth(targetMonth);
         IntegrationConnection connection = resolveFreeeConnection(tenantId, entityId);
+        // freee から取っている間にほかの人が取り込んだかを、保存の時に確かめる（#1903）
+        GlFreeeTrialSnapshot before = latestSnapshot(tenantId, entityId, month);
         CanonicalTrialBalance fetched;
         try {
             fetched = freeeProvider.fetchTrialBalance(connection, month.atDay(1), month.atEndOfMonth());
@@ -254,7 +257,15 @@ public class GlFreeeComparisonServiceImpl implements GlFreeeComparisonService {
             log.warn("freee trial balance fetch failed: error_code={}", e.getClass().getSimpleName());
             throw BusinessException.of("error.gl.comparison.freeeFetchFailed");
         }
-        return new TransactionTemplate(transactionManager).execute(status -> {
+        TransactionTemplate saving = new TransactionTemplate(transactionManager);
+        // lock を取った後に、ほかの取込が commit した行を読む
+        saving.setIsolationLevel(TransactionDefinition.ISOLATION_READ_COMMITTED);
+        return saving.execute(status -> {
+            lockMonthForImport(tenantId, entityId, month);
+            GlFreeeTrialSnapshot now = latestSnapshot(tenantId, entityId, month);
+            if (!Objects.equals(before == null ? null : before.getId(), now == null ? null : now.getId())) {
+                throw BusinessException.of(409, "error.common.optimisticLock");
+            }
             // API 取込は常に trial_bs と trial_pl の両方を取るため、行が0件でも両区分を含む
             GlFreeeTrialSnapshot snapshot = newSnapshot(tenantId, entityId, month, "API",
                     fetched.isUpToDate() ? 1 : 0, truncate(fetched.getUpToDateReasons(), 1000),
@@ -280,7 +291,6 @@ public class GlFreeeComparisonServiceImpl implements GlFreeeComparisonService {
                     trialRowMapper.insert(r);
                 }
             }
-            ensureComparisonRecord(tenantId, entityId, month);
             return buildComparison(tenantId, entityId, month, null);
         });
     }
@@ -291,6 +301,7 @@ public class GlFreeeComparisonServiceImpl implements GlFreeeComparisonService {
         String tenantId = scopeService.requireTenantId();
         Long entityId = scopeService.requireLegalEntityAccess(legalEntityId);
         YearMonth month = parseMonth(targetMonth);
+        lockMonthForImport(tenantId, entityId, month);
         List<List<String>> rows = parseCsv(csv);
         if (rows.isEmpty()) {
             throw BusinessException.of("error.gl.comparison.csvEmpty");
@@ -338,7 +349,6 @@ public class GlFreeeComparisonServiceImpl implements GlFreeeComparisonService {
             r.setSnapshotId(snapshot.getId());
             trialRowMapper.insert(r);
         }
-        ensureComparisonRecord(tenantId, entityId, month);
         return buildComparison(tenantId, entityId, month, null);
     }
 
@@ -348,6 +358,7 @@ public class GlFreeeComparisonServiceImpl implements GlFreeeComparisonService {
         String tenantId = scopeService.requireTenantId();
         Long entityId = scopeService.requireLegalEntityAccess(legalEntityId);
         YearMonth month = parseMonth(targetMonth);
+        lockMonthForImport(tenantId, entityId, month);
         String normalized = normalizeReportType(reportType);
         // 集計途中（up_to_date=0）の区分を0件で上書きすると、手動で最新扱いにできてしまうため拒否する
         ResolvedSnapshots current = resolveCurrentSnapshots(tenantId, entityId, month);
@@ -358,7 +369,6 @@ public class GlFreeeComparisonServiceImpl implements GlFreeeComparisonService {
         }
         GlFreeeTrialSnapshot snapshot = newSnapshot(tenantId, entityId, month, "CSV", 1, null, null, normalized);
         snapshotMapper.insert(snapshot);
-        ensureComparisonRecord(tenantId, entityId, month);
         return buildComparison(tenantId, entityId, month, null);
     }
 
@@ -368,6 +378,7 @@ public class GlFreeeComparisonServiceImpl implements GlFreeeComparisonService {
         String tenantId = scopeService.requireTenantId();
         Long entityId = scopeService.requireLegalEntityAccess(legalEntityId);
         YearMonth month = parseMonth(targetMonth);
+        lockMonthForImport(tenantId, entityId, month);
         List<List<String>> rows = parseCsv(csv);
         if (rows.isEmpty()) {
             throw BusinessException.of("error.gl.comparison.csvEmpty");
@@ -445,7 +456,6 @@ public class GlFreeeComparisonServiceImpl implements GlFreeeComparisonService {
             line.setImportId(imp.getId());
             journalLineMapper.insert(line);
         }
-        ensureComparisonRecord(tenantId, entityId, month);
         ComparisonView view = buildComparison(tenantId, entityId, month, null);
         view.getJournal().setExcludedOutOfMonthCount(excludedOutOfMonth);
         return view;
@@ -1176,6 +1186,19 @@ public class GlFreeeComparisonServiceImpl implements GlFreeeComparisonService {
         created.setVersion(0);
         insertOrConflict(() -> comparisonMapper.insert(created));
         return created;
+    }
+
+    /**
+     * 月の比較の記録を作るか lock し、同じ月の取込を 1 本ずつにする（#1903）。
+     * 取込は追記で、控えに一意キーが無いため、同時の取込は後の方を 409 で断る。取込が終わった後の取り直しは、今までどおりできる。
+     */
+    private void lockMonthForImport(String tenantId, Long entityId, YearMonth month) {
+        GlFreeeComparison record = ensureComparisonRecord(tenantId, entityId, month);
+        try {
+            comparisonMapper.lockForImport(record.getId());
+        } catch (org.springframework.dao.PessimisticLockingFailureException ex) {
+            throw BusinessException.of(409, "error.common.optimisticLock");
+        }
     }
 
     private static boolean sameReason(GlFreeeDiffReason saved, String reasonCode, String memo) {

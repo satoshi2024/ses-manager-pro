@@ -165,6 +165,21 @@ class GlFreeeComparisonServiceImplTest {
         });
     }
 
+    /** #1903: freee から取っている間にほかの人が取り込んだら、後の方は控えを増やさず知らせる。 */
+    @Test
+    void importTrialFromApiは取得中にほかの取込が終わっていたら409で控えを増やさない() {
+        GlFreeeTrialSnapshot other = new GlFreeeTrialSnapshot();
+        other.setId(77L);
+        when(snapshotMapper.selectOne(any())).thenReturn(null, other);
+        when(freeeProvider.fetchTrialBalance(any(), any(LocalDate.class), any(LocalDate.class)))
+                .thenReturn(CanonicalTrialBalance.builder().upToDate(true).rows(List.of()).build());
+
+        org.assertj.core.api.Assertions.assertThatThrownBy(() -> service.importTrialFromApi(ENTITY, MONTH))
+                .isInstanceOf(com.ses.common.exception.BusinessException.class)
+                .hasMessageContaining("optimisticLock");
+        verify(snapshotMapper, never()).insert(any(GlFreeeTrialSnapshot.class));
+    }
+
     @Test
     void importTrialFromApiがup_to_date0かつ0行のとき前の取込で差なしにしない() {
         stubLocalAmounts(bd("100000"), bd("100000"));

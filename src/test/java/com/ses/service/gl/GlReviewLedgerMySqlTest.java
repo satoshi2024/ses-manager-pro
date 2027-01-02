@@ -54,6 +54,7 @@ class GlReviewLedgerMySqlTest extends AbstractGlReviewMySqlTest {
 
     @Autowired GlBankStatementService bankService;
     @Autowired InvoiceService invoiceService;
+    @Autowired GlFreeeComparisonService comparisonService;
 
     // ---------------------------------------------------------------- GL-R07
 
@@ -403,6 +404,73 @@ class GlReviewLedgerMySqlTest extends AbstractGlReviewMySqlTest {
         business.get();
         match.get();
         assertThat(count("SELECT COUNT(*) FROM t_bank_statement_line_link WHERE line_id = ?", line)).isEqualTo(1);
+    }
+
+    // ---------------------------------------------------------------- #1902・#1903
+
+    @Test
+    void 同じ版のBP支払の税を2人が同時に保存しても片方だけが通る_1902() throws Exception {
+        openBusinessMonth("2026-03");
+        long bp = bpPayment("未払");
+        Integer opened = jdbc.queryForObject("SELECT version FROM t_bp_payment WHERE id = ?", Integer.class, bp);
+        Hold row = hold("SELECT id FROM t_bp_payment WHERE id = ? FOR UPDATE", bp);
+        Future<Boolean> a = async(() -> ok(() -> autoPostingService.updateBpPaymentTax(bp, tax(opened, "49999"))));
+        Future<Boolean> b = async(() -> ok(() -> autoPostingService.updateBpPaymentTax(bp, tax(opened, "49998"))));
+        Thread.sleep(1000);
+        row.release();
+        assertThat(List.of(a.get(), b.get())).containsExactlyInAnyOrder(true, false);
+        assertThat(jdbc.queryForObject("SELECT tax_amount FROM t_bp_payment WHERE id = ?", BigDecimal.class, bp))
+                .isEqualByComparingTo(a.get() ? "49999" : "49998");
+    }
+
+    private static com.ses.dto.gl.GlAutoPostingDtos.BpPaymentTaxUpdateRequest tax(Integer version, String amount) {
+        com.ses.dto.gl.GlAutoPostingDtos.BpPaymentTaxUpdateRequest r = new com.ses.dto.gl.GlAutoPostingDtos.BpPaymentTaxUpdateRequest();
+        r.setVersion(version);
+        r.setServiceEndDate(LocalDate.of(2026, 3, 31));
+        r.setTaxRate(new BigDecimal("0.1"));
+        r.setTaxAmount(new BigDecimal(amount));
+        r.setCompanyBearsPayment(true);
+        return r;
+    }
+
+    @Test
+    void 取込済みの月の試算表を同時に取り込んでも控えは1件だけ増える_1903() throws Exception {
+        String month = "2026-05";
+        comparisonService.importTrialFromCsv(entityId, month, trial());
+        // ほかの取込が終わっていない間は、待たずに断る
+        Hold other = hold("SELECT id FROM t_gl_freee_comparison WHERE legal_entity_id = ? AND target_month = ? FOR UPDATE", entityId, month);
+        for (Callable<?> body : List.<Callable<?>>of(
+                () -> comparisonService.importTrialFromCsv(entityId, month, trial()),
+                () -> comparisonService.recordEmptyTrial(entityId, month, "PL"))) {
+            assertThatThrownBy(body::call).isInstanceOf(BusinessException.class).hasMessageContaining("optimisticLock");
+        }
+        other.release();
+        assertThat(trialSnapshots(month)).isEqualTo(1);
+        // 取込が終わった後の取り直しは、今までどおり追記する
+        comparisonService.importTrialFromCsv(entityId, month, trial());
+        assertThat(trialSnapshots(month)).isEqualTo(2);
+    }
+
+    @Test
+    void まだ取り込んでいない月の同時の取込もdeadlockにならず成功した分だけ残る_1903() throws Exception {
+        for (int m = 6; m <= 9; m++) {
+            String month = "2026-0" + m;
+            int succeeded = runTwice(() -> comparisonService.importTrialFromCsv(entityId, month, trial()));
+            assertThat(succeeded).isGreaterThanOrEqualTo(1);
+            assertThat(trialSnapshots(month)).isEqualTo(succeeded);
+        }
+    }
+
+    private int trialSnapshots(String month) {
+        return count("SELECT COUNT(*) FROM t_gl_freee_trial_snapshot WHERE legal_entity_id = ? AND target_month = ?", entityId, month);
+    }
+
+    private static java.io.InputStream trial() {
+        return new java.io.ByteArrayInputStream("""
+                区分,勘定科目ID,勘定科目名,期首残高,借方金額,貸方金額,期末残高
+                BS,101,普通預金,0,1000,0,1000
+                PL,301,売上高,0,0,1000,1000
+                """.getBytes(StandardCharsets.UTF_8));
     }
 
     // ---------------------------------------------------------------- helpers
