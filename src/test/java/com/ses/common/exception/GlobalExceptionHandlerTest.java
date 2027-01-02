@@ -623,4 +623,30 @@ class GlobalExceptionHandlerTest {
                 .tag("kind", kind).counter();
         return counter == null ? 0 : counter.count();
     }
+
+    /** #1889: 出力の処理が切断の例外を包んでも、本文を書かず ERROR にしない。DBなどの切断は今までどおり ERROR。 */
+    @Test
+    void 利用者側の切断は包まれていても失敗として記録しない() {
+        Logger logger = (Logger) LoggerFactory.getLogger(GlobalExceptionHandler.class);
+        ListAppender<ILoggingEvent> logs = new ListAppender<>();
+        logs.start();
+        logger.addAppender(logs);
+        try {
+            GlobalExceptionHandler handler = new GlobalExceptionHandler();
+            var notUsable = new org.springframework.web.context.request.async.AsyncRequestNotUsableException(
+                    "ServletOutputStream failed to write", new java.io.IOException("Broken pipe"));
+            assertEquals(null, handler.handleException(
+                    new java.io.UncheckedIOException("Excel生成に失敗しました", notUsable)), "返す相手がいないため何も返さない");
+            assertFalse(logs.list.stream().anyMatch(e -> e.getLevel().isGreaterOrEqual(ch.qos.logback.classic.Level.WARN)));
+
+            var database = handler.handleException(
+                    new IllegalStateException("db", new java.io.IOException("Broken pipe")));
+            assertEquals(500, database.getStatusCode().value());
+            assertEquals(1, logs.list.stream()
+                    .filter(e -> e.getLevel() == ch.qos.logback.classic.Level.ERROR).count());
+        } finally {
+            logger.detachAppender(logs);
+            CorrelationContext.clear();
+        }
+    }
 }

@@ -152,8 +152,11 @@ class GlFixedAssetH2IntegrationTest {
         // 3. 繰延資産（創立費・任意償却）
         FixedAssetView founding = fixedAssetService.createAsset(assetReq("FA-DEF1", "架空創立費",
                 "DEFERRED", "FOUNDING_COST", "250000", LocalDate.of(2026, 4, 1),
-                "1310", null, "7120", "DEFERRED_ARBITRARY", "ARBITRARY", null, "DIRECT", null));
+                "1310", null, "7120", "DEFERRED_ARBITRARY", "ARBITRARY", 4, "DIRECT", null));
         assertThat(founding.getResidualValue()).isEqualByComparingTo("0");
+        // #1888: 画面の既定の耐用年数（4）が来ても、繰延資産には残さない
+        assertThat(founding.getUsefulLifeYears()).isNull();
+        assertThat(founding.getDeferredAmortYears()).isEqualTo(5);
 
         // 4. 中小企業特例（350,000円 < 400,000円、2026-04-01以後）
         FixedAssetView sme = fixedAssetService.createAsset(assetReq("FA-SME1", "架空ワークステーション",
@@ -267,6 +270,7 @@ class GlFixedAssetH2IntegrationTest {
         // #1884: 内部の記号ではなく画面と同じ名前を出し、ページ番号を付ける
         assertThat(utf8Csv.toString(StandardCharsets.UTF_8)).contains("工具器具備品")
                 .doesNotContain("TANGIBLE").doesNotContain("TOOLS_EQUIPMENT").doesNotContain("DECLINING_BALANCE")
+                .containsPattern("FA-DEF1.*,繰延任意,任意償却,5,")
                 .doesNotContain("ACTIVE").doesNotContain("SMALL_SME").doesNotContain("NORMAL").doesNotContain("gl.fa");
         com.lowagie.text.pdf.PdfReader reader = new com.lowagie.text.pdf.PdfReader(pdf);
         String pdfText = new com.lowagie.text.pdf.parser.PdfTextExtractor(reader).getTextFromPage(1);

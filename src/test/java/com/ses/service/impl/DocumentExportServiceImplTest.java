@@ -391,6 +391,45 @@ class DocumentExportServiceImplTest {
         return entries;
     }
 
+    /** #1889: 受け取る側の切断は失敗として記録せず、切断と分かる形で返す。それ以外の失敗は今までどおり。 */
+    @Test
+    void exportTaxZip_出力中の切断はZIP作成の失敗として扱わない() {
+        when(documentMapper.selectList(any())).thenReturn(List.of());
+        org.mockito.Mockito.doNothing().when(documentService).applyDataScopeFilter(any());
+        ch.qos.logback.classic.Logger logger = (ch.qos.logback.classic.Logger)
+                org.slf4j.LoggerFactory.getLogger(DocumentExportServiceImpl.class);
+        ch.qos.logback.core.read.ListAppender<ch.qos.logback.classic.spi.ILoggingEvent> logs =
+                new ch.qos.logback.core.read.ListAppender<>();
+        logs.start();
+        logger.addAppender(logs);
+        try {
+            java.io.UncheckedIOException disconnected = assertThrows(java.io.UncheckedIOException.class,
+                    () -> exportService.exportTaxZip(new DocumentSearchQuery(), failing(
+                            new org.springframework.web.context.request.async.AsyncRequestNotUsableException(
+                                    "ServletOutputStream failed to write", new java.io.IOException("Broken pipe")))));
+            org.junit.jupiter.api.Assertions.assertTrue(
+                    com.ses.common.util.ClientDisconnects.isClientDisconnect(disconnected));
+            assertEquals(0, logs.list.size());
+
+            com.ses.common.exception.BusinessException failed = assertThrows(
+                    com.ses.common.exception.BusinessException.class,
+                    () -> exportService.exportTaxZip(new DocumentSearchQuery(), failing(new java.io.IOException("disk"))));
+            assertEquals("error.export.zipFailed", failed.getMessageKey());
+            assertEquals(1, logs.list.size());
+        } finally {
+            logger.detachAppender(logs);
+        }
+    }
+
+    private static java.io.OutputStream failing(java.io.IOException error) {
+        return new java.io.OutputStream() {
+            @Override
+            public void write(int b) throws java.io.IOException {
+                throw error;
+            }
+        };
+    }
+
     @Test
     void exportTaxZip_exceedsLimit_throwsBusinessException() {
         List<Document> list = java.util.Collections.nCopies(10001, new Document());

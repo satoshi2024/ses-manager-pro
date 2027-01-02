@@ -100,6 +100,9 @@ public class AttendanceSyncApiController {
             attendanceSyncService.exportCsv(month, new BufferedOutputStream(response.getOutputStream()));
             response.getOutputStream().flush();
         } catch (java.io.IOException e) {
+            if (com.ses.common.util.ClientDisconnects.isClientDisconnect(e)) {
+                throw new java.io.UncheckedIOException(e);
+            }
             throw BusinessException.of(500, "error.attendance.sync.csvFailed");
         }
     }

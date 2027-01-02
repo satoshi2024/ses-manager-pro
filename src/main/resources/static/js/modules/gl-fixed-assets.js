@@ -193,7 +193,8 @@ $(function () {
                         : a.status === 'SOLD' ? 'bg-info text-dark' : 'bg-dark';
                 const statusBadge = '<span class="badge ' + statusBadgeCls + '">'
                     + GL.esc(GL.label('fixedAssetStatus', a.status)) + '</span>';
-                const lifeStr = a.usefulLifeYears ? (' / ' + t('gl.fa.js.years', [a.usefulLifeYears])) : '';
+                const years = displayYears(a);
+                const lifeStr = years ? (' / ' + t('gl.fa.js.years', [years])) : '';
                 const acts = [];
                 acts.push('<button type="button" data-gl-write class="btn btn-sm btn-outline-primary btn-edit-fa" data-id="' + a.id + '">' + GL.esc(t('common.edit')) + '</button>');
                 if (a.status === 'ACTIVE' && !a.disposalDraftId) {
@@ -336,6 +337,12 @@ $(function () {
         $('#glFaReconcileWrap').toggleClass('d-none', target === '#tab-fa-deferral');
     });
 
+    /** 一覧に出す年数。任意償却の繰延資産は、償却額の計算に使う繰延の償却年数（帳票と同じ。#1888）。 */
+    function displayYears(a) {
+        if (a.depreciationTreatment === 'DEFERRED_ARBITRARY') return a.deferredAmortYears;
+        return a.assetKind === 'DEFERRED' && a.depreciationTreatment !== 'NORMAL' ? null : a.usefulLifeYears;
+    }
+
     function applyDefaultAccountsForKind(kind) {
         const assetAcct = kind === 'INTANGIBLE' ? findAccountByCode('1230')
             : kind === 'DEFERRED' ? findAccountByCode('1310') : findAccountByCode('1210');
@@ -351,6 +358,7 @@ $(function () {
         } else if (kind === 'DEFERRED') {
             $('#faTreatment').val('DEFERRED_ARBITRARY');
             $('#faMethod').val('ARBITRARY');
+            $('#faUsefulLife').val(''); // 繰延資産に耐用年数は無い（#1888）
         } else {
             $('#faTreatment').val('NORMAL');
             $('#faMethod').val('DECLINING_BALANCE_200');
