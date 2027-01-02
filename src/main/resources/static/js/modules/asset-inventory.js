@@ -236,7 +236,7 @@ $(function () {
                     </td>
                     <td><small class="text-muted">${it.checkedAt ? it.checkedAt.replace('T', ' ').substring(0, 16) : escapeHtml(SES.i18n.t('asset.inventory.notChecked'))}</small></td>
                     <td class="text-end">
-                        ${currentRunStatus === 'COMPLETED' ? '' : `<button class="btn btn-outline-info btn-sm btn-item-check" data-id="${it.id}" data-type="${it.discrepancyType}" data-obs-status="${it.observedStatus || ''}" data-obs-loc="${it.observedLocation || ''}" data-reason="${escapeHtml(it.discrepancyReason || '')}" data-action="${escapeHtml(it.resolutionAction || '')}">
+                        ${currentRunStatus === 'COMPLETED' ? '' : `<button class="btn btn-outline-info btn-sm btn-item-check" data-id="${it.id}">
                             ${escapeHtml(SES.i18n.t('asset.inventory.checkInput'))}
                         </button>`}
                     </td>
@@ -246,12 +246,16 @@ $(function () {
         });
 
         $('.btn-item-check').on('click', function () {
-            $('#checkItemId').val($(this).data('id'));
-            $('#checkObservedStatus').val($(this).data('obs-status') || 'IN_STOCK');
-            $('#checkObservedLocation').val($(this).data('obs-loc'));
-            $('#checkDiscrepancyType').val($(this).data('type') === 'UNCHECKED' ? 'MATCH' : $(this).data('type'));
-            $('#checkDiscrepancyReason').val($(this).data('reason'));
-            $('#checkResolutionAction').val($(this).data('action'));
+            // 入力値は属性へ埋め込まず、読み込んだ明細から引く（属性を閉じる文字によるスクリプト混入を防ぐ）。
+            const itemId = String($(this).data('id'));
+            const item = currentItems.find(it => String(it.id) === itemId);
+            if (!item) return;
+            $('#checkItemId').val(item.id);
+            $('#checkObservedStatus').val(item.observedStatus || 'IN_STOCK');
+            $('#checkObservedLocation').val(item.observedLocation || '');
+            $('#checkDiscrepancyType').val(!item.discrepancyType || item.discrepancyType === 'UNCHECKED' ? 'MATCH' : item.discrepancyType);
+            $('#checkDiscrepancyReason').val(item.discrepancyReason || '');
+            $('#checkResolutionAction').val(item.resolutionAction || '');
             checkModal.show();
         });
     }
