@@ -404,6 +404,8 @@ public class InvoiceServiceImpl extends ServiceImpl<InvoiceMapper, Invoice> impl
         // 法人境界は請求生成時に解決済みの顧客法人をそのまま保存する。
         // request/customer payload由来の値は使わず、後続の公開readでも再利用できる不変の境界とする。
         invoice.setLegalEntityId(legalEntityId);
+        // 承認の経路は原価部門の組織を先に見る。実績の原価部門が一つに決まらない請求書には入れない（#1892）。
+        invoice.setCostCenterId(baseMapper.selectCommonCostCenterId(workRecordIds));
         invoice.setBillingMonth(effectiveBillingMonth);
         // 生成時点の適用税率・端数処理を保存する(改定後も過去請求書の表示・保存税額が矛盾しないように)。
         invoice.setTaxRate(taxRate);
@@ -2583,6 +2585,7 @@ public class InvoiceServiceImpl extends ServiceImpl<InvoiceMapper, Invoice> impl
         Invoice invoice = new Invoice();
         invoice.setCustomerId(original.getCustomerId());
         invoice.setLegalEntityId(original.getLegalEntityId());
+        invoice.setCostCenterId(original.getCostCenterId());
         invoice.setBillingMonth(returnMonth);
         invoice.setTaxRate(original.getTaxRate());
         invoice.setTaxRoundingMode(original.getTaxRoundingMode());

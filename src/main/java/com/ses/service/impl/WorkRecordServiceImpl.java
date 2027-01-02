@@ -756,6 +756,8 @@ public class WorkRecordServiceImpl extends ServiceImpl<WorkRecordMapper, WorkRec
             bp.setBpCompanyNameSnapshot(payee.nameSnapshot());
             bp.setPayeeCompanyName(payee.nameSnapshot());
             bp.setCompanyBearsPaymentFlag(1);
+            // 確定した実績の原価部門を引き継ぐ。承認の経路は原価部門の組織を先に見る（#1892）。
+            bp.setCostCenterId(record.getCostCenterId());
             Long glEntityId = applyGlBpTaxSnapshot(record, bp);
             bpPaymentMapper.insert(bp);
             if (isGlEnabled() && glAutoPostingService != null && glEntityId != null) {

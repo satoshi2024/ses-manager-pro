@@ -896,6 +896,50 @@ class GlAutoPostingH2IntegrationTest {
         assertThat(activePaymentAmount(9602)).isEqualByComparingTo("40000");
     }
 
+    /** #1890: 止まった一部振替の残額の入金が次の請求書へ移る時も、元の依頼が終わるまで飛ばさずに止める。 */
+    @Test
+    void 止まった一部振替の残額が次の請求書へ移る時も止め順に処理すると移った先に残る_1890() {
+        jdbcTemplate.update("INSERT INTO t_invoice (id, legal_entity_id, customer_id, invoice_no, billing_month, status, "
+                + "subtotal, tax, total, issued_date, invoice_type, deleted_flag) VALUES "
+                + "(9620, ?, 9301, 'INV-1890-A', '2026-06', '返還済', 1450000, 145000, 1595000, '2026-06-30', 'NORMAL', 0),"
+                + "(9621, ?, 9301, 'INV-1890-B', '2026-06', '入金済', 800000, 80000, 880000, '2026-07-05', 'NORMAL', 0),"
+                + "(9622, ?, 9301, 'INV-1890-C', '2026-06', '一部入金', 650000, 65000, 715000, '2026-07-10', 'NORMAL', 0)",
+                ENTITY_ID, ENTITY_ID, ENTITY_ID);
+        jdbcTemplate.update("INSERT INTO t_invoice_payment (id, invoice_id, amount, fee, paid_date, cancelled_flag) "
+                + "VALUES (9620, 9620, 1000000, 0, '2026-07-01', 0)");
+        assertThat(autoPostingService.dispatchRequest(autoPostingService.enqueue(
+                "default", ENTITY_ID, GlAutoPostingService.SRC_INVOICE_PAYMENT, 9620L, GlAutoPostingService.EVT_INVOICE_PAYMENT_RECEIVED,
+                LocalDate.of(2026, 7, 1), null, 9000L)).getStatus()).isEqualTo("POSTED");
+
+        // 1回目 A→B（P=880k、残額 R=120k は A）が止まったまま
+        jdbcTemplate.update("UPDATE t_invoice_payment SET invoice_id = 9621, amount = 880000 WHERE id = 9620");
+        jdbcTemplate.update("INSERT INTO t_invoice_payment (id, invoice_id, amount, fee, paid_date, cancelled_flag, transfer_source_payment_id) "
+                + "VALUES (9621, 9620, 120000, 0, '2026-07-01', 0, 9620)");
+        Long first = enqueueTransfer(9621L, "XFER:9620:9620", splitPayload(9620, 9620, 9621, "880000", 9621, "120000"));
+        jdbcTemplate.update("UPDATE t_gl_posting_request SET status = 'STOPPED' WHERE id = ?", first);
+
+        // 2回目 残額 R の全額を A→C
+        jdbcTemplate.update("UPDATE t_invoice_payment SET invoice_id = 9622 WHERE id = 9621");
+        Long second = enqueueTransfer(9622L, "XFER:9621:9620", "{\"paymentId\":9621,\"oldInvoiceId\":9620,\"newInvoiceId\":9622,"
+                + "\"amount\":\"120000\",\"isPartial\":false,\"remainderPaymentId\":null,\"transferDate\":\"2026-07-01\"}");
+        GlPostingRequest blocked = autoPostingService.dispatchRequest(second);
+        assertThat(blocked.getStatus()).isEqualTo("STOPPED");
+        assertThat(blocked.getReasonCode()).isEqualTo("PRIOR_TRANSFER_UNRESOLVED");
+
+        // 元の依頼を再実行してから、この依頼を再実行すると C に残る
+        assertThat(autoPostingService.dispatchRequest(first).getStatus()).isEqualTo("POSTED");
+        assertThat(autoPostingService.dispatchRequest(second).getStatus()).isEqualTo("POSTED");
+        assertThat(activePaymentAmount(9620)).isEqualByComparingTo("880000");
+        assertThat(activePaymentAmount(9621)).isEqualByComparingTo("120000");
+        assertThat(entryService.findActiveEntriesBySourceEvent("default", ENTITY_ID,
+                GlAutoPostingService.SRC_INVOICE_PAYMENT_TRANSFER, "XFER:9621:9620")).hasSize(1);
+        ReconciliationDiagnostics diag = bookService.diagnose(ENTITY_ID, LocalDate.of(2026, 7, 31));
+        // 会計の残高: 残額の入金は A に残らず C に移る（売上はこのテストでは計上していない）
+        assertThat(diag.getArMismatches()).filteredOn(m -> m.getInvoiceNo().startsWith("INV-1890"))
+                .extracting(m -> m.getInvoiceNo() + "=" + m.getGlBalance().stripTrailingZeros().toPlainString())
+                .containsExactlyInAnyOrder("INV-1890-A=0", "INV-1890-B=-880000", "INV-1890-C=-120000");
+    }
+
     @Test
     void 仕訳済みの入金は開始日を後ろへ変えても開始日より前に数えない_1585() {
         jdbcTemplate.update("UPDATE m_gl_setting SET auto_posting_start_date = '2026-06-01' WHERE legal_entity_id = ?", ENTITY_ID);
