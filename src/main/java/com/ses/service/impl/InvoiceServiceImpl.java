@@ -1083,7 +1083,8 @@ public class InvoiceServiceImpl extends ServiceImpl<InvoiceMapper, Invoice> impl
     }
 
     @Override
-    @Transactional(readOnly = true)
+    // 月次締めの行を押さえる（INSERT … ON DUPLICATE KEY UPDATE・FOR UPDATE）ため、MySQLが断る readOnly にしない（#1894）。
+    @Transactional(rollbackFor = Exception.class)
     public void validateApprovalRequest(Long id, String operation, String status) {
         Invoice invoice = this.baseMapper.selectById(id);
         if (invoice == null) {
