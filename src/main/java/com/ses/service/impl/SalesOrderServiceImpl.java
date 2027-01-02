@@ -449,13 +449,13 @@ public class SalesOrderServiceImpl extends ServiceImpl<SalesOrderMapper, SalesOr
     @Override
     @Transactional(rollbackFor = Exception.class)
     public String generateOrderNo(LocalDate baseDate) {
-        String month = baseDate.format(DateTimeFormatter.ofPattern("yyyyMM"));
-        String prefix = "O-" + month + "-";
+        String prefix = "O-" + baseDate.format(DateTimeFormatter.ofPattern("yyyyMM")) + "-";
         String maxNo = this.baseMapper.selectMaxOrderNo(prefix);
         long max = maxNo == null ? 0 : Long.parseLong(maxNo.substring(prefix.length()));
         // #1854: 同時の登録でも番号が重ならないよう、月ごとの採番の行から受け取る
         long next = documentNumberSequence == null ? max + 1
-                : documentNumberSequence.next(DocumentNumberSequence.SALES_ORDER, month, max);
+                : documentNumberSequence.next(DocumentNumberSequence.SALES_ORDER,
+                        baseDate.format(DateTimeFormatter.ofPattern("yyyyMM")), max);
         return prefix + String.format("%04d", next);
     }
 
