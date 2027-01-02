@@ -18,3 +18,4 @@ AiExternalSendAuditMySqlIntegrationTest
 LifecycleAuthorizationPreflightMySqlTest
 LifecycleMySqlIntegrationTest
 GlReviewLedgerMySqlTest
+BpCompanyServiceMySqlTest
