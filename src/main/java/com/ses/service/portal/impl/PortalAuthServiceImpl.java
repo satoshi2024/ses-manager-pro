@@ -22,7 +22,6 @@ import com.ses.service.SystemConfigService;
 import com.ses.service.portal.PortalAuthService;
 import com.ses.service.portal.PortalMfaService;
 import com.ses.service.portal.PortalPasswordResetService;
-import com.ses.service.portal.PortalRateLimiter;
 import com.ses.service.portal.PortalSessionService;
 import com.ses.service.portal.PortalTermsService;
 import jakarta.servlet.http.Cookie;
@@ -55,6 +54,8 @@ import java.util.concurrent.ConcurrentHashMap;
 public class PortalAuthServiceImpl implements PortalAuthService {
 
     private static final BCryptPasswordEncoder PASSWORD_ENCODER = new BCryptPasswordEncoder();
+    /** 照合できるhashが無いときに照合する相手。登録の有無が応答時間に出ないようにする（どのパスワードでも受理しない）。 */
+    private static final String DUMMY_PASSWORD_HASH = PASSWORD_ENCODER.encode(java.util.UUID.randomUUID().toString());
     /** MFA設定完了までの短命ticket cookie（login MFA_SETUP時に発行。S13-P1-02） */
     static final String MFA_SETUP_COOKIE = "PORTAL_MFA_SETUP";
     private static final long MFA_SETUP_TICKET_TTL_MILLIS = 10 * 60_000L;
@@ -69,7 +70,7 @@ public class PortalAuthServiceImpl implements PortalAuthService {
     private final PortalMfaService mfaService;
     private final PortalSessionService sessionService;
     private final SystemConfigService systemConfigService;
-    private final PortalRateLimiter rateLimiter;
+    private final PortalMfaAttemptGuard mfaAttemptGuard;
     private final PortalSecurityProperties portalSecurityProperties;
     private final ClientIpResolver clientIpResolver;
     private final com.ses.mapper.PortalPasswordResetMapper passwordResetMapper;
@@ -88,7 +89,7 @@ public class PortalAuthServiceImpl implements PortalAuthService {
             PortalMfaService mfaService,
             PortalSessionService sessionService,
             SystemConfigService systemConfigService,
-            PortalRateLimiter rateLimiter,
+            PortalMfaAttemptGuard mfaAttemptGuard,
             PortalSecurityProperties portalSecurityProperties,
             ClientIpResolver clientIpResolver,
             com.ses.mapper.PortalPasswordResetMapper passwordResetMapper,
@@ -103,7 +104,7 @@ public class PortalAuthServiceImpl implements PortalAuthService {
         this.mfaService = mfaService;
         this.sessionService = sessionService;
         this.systemConfigService = systemConfigService;
-        this.rateLimiter = rateLimiter;
+        this.mfaAttemptGuard = mfaAttemptGuard;
         this.portalSecurityProperties = portalSecurityProperties;
         this.clientIpResolver = clientIpResolver;
         this.passwordResetMapper = passwordResetMapper;
@@ -120,12 +121,12 @@ public class PortalAuthServiceImpl implements PortalAuthService {
             PortalMfaService mfaService,
             PortalSessionService sessionService,
             SystemConfigService systemConfigService,
-            PortalRateLimiter rateLimiter,
+            PortalMfaAttemptGuard mfaAttemptGuard,
             PortalSecurityProperties portalSecurityProperties,
             ClientIpResolver clientIpResolver,
             Clock clock) {
         this(userMapper, organizationMapper, invitationMapper, termsConsentMapper, null,
-                mfaService, sessionService, systemConfigService, rateLimiter,
+                mfaService, sessionService, systemConfigService, mfaAttemptGuard,
                 portalSecurityProperties, clientIpResolver, null, null, null, clock);
     }
 
@@ -153,12 +154,14 @@ public class PortalAuthServiceImpl implements PortalAuthService {
         String email = normalizeEmail(request.getEmail());
         assertLoginNotLocked(email);
         PortalUser user = userMapper.selectByEmail(email);
-        if (user == null || !StringUtils.hasText(user.getPasswordHash())
-                || !PASSWORD_ENCODER.matches(request.getPassword(), user.getPasswordHash())) {
+        boolean hasPassword = user != null && StringUtils.hasText(user.getPasswordHash());
+        boolean passwordMatched = PASSWORD_ENCODER.matches(request.getPassword(),
+                hasPassword ? user.getPasswordHash() : DUMMY_PASSWORD_HASH);
+        if (!hasPassword || !passwordMatched) {
             recordLoginFailure(email);
             throw BusinessException.of(401, "error.portal.login.invalid");
         }
-        clearLoginFailures(email);
+        // 失敗回数はコードまで合ったあとに消す。ここで消すと、パスワードを知る者がコードを試すたびに0へ戻る。
         if (!"ACTIVE".equals(user.getStatus())) {
             throw BusinessException.of(403, "error.portal.user.suspended");
         }
@@ -174,9 +177,14 @@ public class PortalAuthServiceImpl implements PortalAuthService {
         if (!StringUtils.hasText(request.getMfaCode())) {
             return PortalLoginResponse.builder().status("MFA_REQUIRED").build();
         }
+        if (!mfaAttemptGuard.tryReserve(user.getId())) {
+            throw BusinessException.of(429, "error.portal.login.locked");
+        }
         if (!mfaService.verify(user.getId(), request.getMfaCode())) {
             throw BusinessException.of(401, "error.portal.mfa.invalidCode");
         }
+        mfaAttemptGuard.recordSuccess(user.getId());
+        clearLoginFailures(email);
         userMapper.updateLastLogin(user.getId(), LocalDateTime.now(clock));
         sessionService.issue(httpRequest, httpResponse, user.getId());
         return PortalLoginResponse.builder().status("OK")
@@ -186,32 +194,26 @@ public class PortalAuthServiceImpl implements PortalAuthService {
 
     @Override
     @Transactional(rollbackFor = Exception.class)
-    public PortalMfaCompleteDto completeMfa(String email, String code, String password,
+    public PortalMfaCompleteDto completeMfa(String email, String code,
                                             HttpServletRequest httpRequest,
                                             HttpServletResponse httpResponse) {
-        String normalizedEmail = normalizeEmail(email);
-        // IP+email rate limit（S13-P1-02）。email未指定でもIP単位で消費する
-        String rateKey = "mfa-complete:" + clientIp(httpRequest) + ":"
-                + (normalizedEmail == null ? "" : normalizedEmail);
-        int perMinute = portalSecurityProperties.getRateLimit().getMfaCompletePerMinute();
-        if (perMinute > 0 && !rateLimiter.tryAcquire(rateKey, perMinute)) {
-            throw BusinessException.of(429, "error.portal.mfa.rateLimited");
-        }
-        if (!StringUtils.hasText(normalizedEmail)) {
-            throw BusinessException.of(401, "error.portal.login.invalid");
-        }
-        PortalUser user = userMapper.selectByEmail(normalizedEmail);
-        if (user == null) {
-            throw BusinessException.of(404, "error.scope.notFound");
-        }
-        boolean passwordOk = StringUtils.hasText(password)
-                && StringUtils.hasText(user.getPasswordHash())
-                && PASSWORD_ENCODER.matches(password, user.getPasswordHash());
-        boolean ticketOk = validateMfaSetupTicket(httpRequest, user.getId());
-        if (!passwordOk && !ticketOk) {
+        // ログインで発行した設定用ticketだけを受け付ける。メールアドレスとパスワードでは判定を返さない（ログインのロックを
+        // 通らずにパスワードを確かめる経路になるため）。登録の有無も区別せず、全て同じ応答にする。
+        // 送信元IPごとの制限はPortalRateLimitFilterで掛ける。
+        Long ticketUserId = resolveMfaSetupTicket(httpRequest);
+        PortalUser user = ticketUserId == null ? null : userMapper.selectById(ticketUserId);
+        if (user == null || !user.getEmail().equalsIgnoreCase(normalizeEmail(email))) {
             throw BusinessException.of(401, "error.portal.mfa.setupAuthRequired");
         }
+        if (user.getMfaEnabledAt() != null) {
+            throw BusinessException.of(409, "error.portal.mfa.alreadyEnabled");
+        }
+        if (!mfaAttemptGuard.tryReserve(user.getId())) {
+            throw BusinessException.of(429, "error.portal.mfa.rateLimited");
+        }
         PortalMfaCompleteDto completed = mfaService.enable(user.getId(), code);
+        mfaAttemptGuard.recordSuccess(user.getId());
+        clearLoginFailures(normalizeEmail(user.getEmail()));
         consumeMfaSetupTicket(httpRequest, httpResponse, user.getId());
         userMapper.updateLastLogin(user.getId(), LocalDateTime.now(clock));
         sessionService.issue(httpRequest, httpResponse, user.getId());
@@ -506,22 +508,22 @@ public class PortalAuthServiceImpl implements PortalAuthService {
         response.addCookie(cookie);
     }
 
-    /** ticketの妥当性のみ確認（失敗リトライ用に消費しない）。 */
-    private boolean validateMfaSetupTicket(HttpServletRequest request, Long userId) {
+    /** 有効なticketの利用者ID。無効ならnull（失敗リトライ用に消費しない）。 */
+    private Long resolveMfaSetupTicket(HttpServletRequest request) {
         String raw = readCookie(request, MFA_SETUP_COOKIE);
-        if (!StringUtils.hasText(raw) || userId == null) {
-            return false;
+        if (!StringUtils.hasText(raw)) {
+            return null;
         }
         String hash = SecurityHashUtil.sha256(raw);
         MfaSetupTicket ticket = setupTickets.get(hash);
         if (ticket == null) {
-            return false;
+            return null;
         }
         if (ticket.expiresAtEpochMs() < System.currentTimeMillis()) {
             setupTickets.remove(hash);
-            return false;
+            return null;
         }
-        return ticket.userId() == userId;
+        return ticket.userId();
     }
 
     private void consumeMfaSetupTicket(HttpServletRequest request, HttpServletResponse response, Long userId) {

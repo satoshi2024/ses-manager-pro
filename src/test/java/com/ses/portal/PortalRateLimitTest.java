@@ -122,21 +122,16 @@ class PortalRateLimitTest extends PortalTestSupport {
     @Test
     void mfaComplete超過で429を返す() throws Exception {
         CsrfPair csrf = fetchPortalCsrf(mockMvc);
-        PortalOrganization org = createCustomerOrg("mfa-rate");
-        String email = "mfa-rate-" + java.util.UUID.randomUUID().toString().replace("-", "").substring(0, 8)
-                + "@example.com";
-        createUser(org, email);
-
-        // password無しで3回 → 4回目はIP+email rate limitで429（S13-P1-02）
+        // メールアドレスを毎回替えても、同じIPからは3回まで。4回目は429
         for (int i = 0; i < 3; i++) {
             mockMvc.perform(portalPost("/api/portal/auth/mfa/complete", csrf)
                             .contentType(MediaType.APPLICATION_JSON)
-                            .content("{\"email\":\"" + email + "\",\"code\":\"000000\"}"))
+                            .content("{\"email\":\"mfa-rate-" + i + "@example.com\",\"code\":\"000000\"}"))
                     .andExpect(status().isUnauthorized());
         }
         mockMvc.perform(portalPost("/api/portal/auth/mfa/complete", csrf)
                         .contentType(MediaType.APPLICATION_JSON)
-                        .content("{\"email\":\"" + email + "\",\"code\":\"000000\"}"))
+                        .content("{\"email\":\"mfa-rate-3@example.com\",\"code\":\"000000\"}"))
                 .andExpect(status().isTooManyRequests());
     }
 

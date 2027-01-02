@@ -441,7 +441,7 @@ app:
       upload-per-minute: ${PORTAL_RATE_UPLOAD:20}
       # 検収API（userあたり/分）
       acceptance-per-minute: ${PORTAL_RATE_ACCEPTANCE:20}
-      # MFA有効化API（IP+emailあたり/分。S13-P1-02）
+      # MFA有効化API（IPあたり/分。S13-P1-02）
       mfa-complete-per-minute: ${PORTAL_RATE_MFA_COMPLETE:10}
       # login失敗のアカウントロック（同一email。S13-XFF-01）
       login-failure-lock-threshold: ${PORTAL_LOGIN_LOCK_THRESHOLD:5}
