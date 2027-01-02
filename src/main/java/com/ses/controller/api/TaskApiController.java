@@ -6,7 +6,7 @@ import com.ses.common.util.SecurityUtils;
 import com.ses.dto.task.TaskDetailsUpdateRequest;
 import com.ses.entity.Notification;
 import com.ses.entity.Task;
-import com.ses.mapper.NotificationMapper;
+import com.ses.service.NotificationService;
 import com.ses.service.TaskService;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.format.annotation.DateTimeFormat;
@@ -26,7 +26,7 @@ public class TaskApiController {
     private TaskService taskService;
 
     @Autowired
-    private NotificationMapper notificationMapper;
+    private NotificationService notificationService;
 
     @org.springframework.beans.factory.annotation.Autowired(required = false)
     private org.springframework.context.MessageSource messageSource;
@@ -150,15 +150,10 @@ public class TaskApiController {
             throw new BusinessException(401, "認証が必要です");
         }
 
-        Notification notification = notificationMapper.selectById(notificationId);
+        // 番号を直接受け取るため、一覧と同じ条件（宛先・menu の権限・組織の範囲）で引く。見えない通知は、無い通知と区別しない。
+        Notification notification = notificationService.findVisible(notificationId, userId);
         if (notification == null) {
             throw new BusinessException(404, "対象の通知が見つかりません: " + notificationId);
-        }
-        if (notification.getRecipientUserId() != null && !java.util.Objects.equals(notification.getRecipientUserId(), userId)) {
-            String role = SecurityUtils.currentRole();
-            if (!"管理者".equals(role)) {
-                throw new BusinessException(404, "対象の通知が見つかりません: " + notificationId);
-            }
         }
 
         Task task = new Task();

@@ -2,12 +2,15 @@ package com.ses.service;
 
 import com.baomidou.mybatisplus.extension.plugins.pagination.Page;
 import com.ses.dto.notification.NotificationDto;
+import com.ses.entity.Notification;
 import java.util.List;
 
 public interface NotificationService {
     List<NotificationDto> getRecentNotifications(Long userId);
     Page<NotificationDto> pageForUser(Long userId, long current, long size, String type, Boolean unreadOnly);
     long unreadCount(Long userId);
+    /** 本人の一覧に出る通知を 1 件返す（文言は保存値のまま）。見えない通知は、無い通知と同じく null。 */
+    Notification findVisible(Long notificationId, Long userId);
     void markRead(Long notificationId, Long userId);
     void markAllRead(Long userId);
     void publish(String type, String title, String message, String linkUrl, String dedupeKey);
