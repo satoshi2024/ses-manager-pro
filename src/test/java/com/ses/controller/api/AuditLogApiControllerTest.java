@@ -66,6 +66,42 @@ class AuditLogApiControllerTest {
 
     @Test
     @WithMockUser(roles = "管理者")
+    void page_未ログインの要求とログイン失敗は定時の処理と見分けられる_1896() throws Exception {
+        Page<AuditLog> page = new Page<>(1, 10, 6);
+        page.setRecords(java.util.List.of(
+                systemRow("POST", null, 401, null),
+                systemRow("PUT", "anonymousUser", 401, null),
+                systemRow("AUTH", "typed-name", 401, null),
+                systemRow("PURGE", null, 200, null),
+                systemRow("POST", null, 200, "EXTERNAL_ACCOUNT_REFERENCE"),
+                systemRow("AUTH", "user", 200, null)));
+        when(auditLogService.page(any(Long.class), any(Long.class), any(com.ses.dto.audit.AuditLogSearchCriteria.class))).thenReturn(page);
+
+        org.springframework.test.web.servlet.ResultActions result = mockMvc.perform(get("/api/audit-logs")).andExpect(status().isOk());
+        for (int i = 0; i < 3; i++) {
+            result.andExpect(jsonPath("$.data.records[" + i + "].actorType").value("UNAUTHENTICATED"))
+                    .andExpect(jsonPath("$.data.records[" + i + "].confirmationSource").value("MANUAL_API"));
+        }
+        for (int i = 3; i < 6; i++) {
+            result.andExpect(jsonPath("$.data.records[" + i + "].actorType").value("SYSTEM"))
+                    .andExpect(jsonPath("$.data.records[" + i + "].confirmationSource").value("SCHEDULER_POLL"));
+        }
+    }
+
+    private static AuditLog systemRow(String method, String username, int status, String referenceType) {
+        AuditLog log = new AuditLog();
+        log.setMethod(method);
+        log.setUsername(username);
+        log.setUri("/api/x");
+        log.setStatus(status);
+        log.setReferenceType(referenceType);
+        log.setActorType("SYSTEM");
+        log.setConfirmationSource("SCHEDULER_POLL");
+        return log;
+    }
+
+    @Test
+    @WithMockUser(roles = "管理者")
     void export_1000件を超えてもキーセットで全件を重複なく出力する() throws Exception {
         // #259: 1000件ずつ取得して全2500件を出す。OFFSETではなくIDキーセットのため、
         // 出力中に新しい行（id=9999）が挿入されても既出行は重複せず、新行も混ざらない
