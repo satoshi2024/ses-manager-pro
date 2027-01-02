@@ -249,6 +249,7 @@ function applyCandidateConversionPrefill() {
             if (res.code === 200 && res.data) {
                 $('#eng-fullName').val(res.data.fullName || '');
                 $('#eng-resumeSummary').val(res.data.resumeSummary || '');
+                $('#eng-expectedUnitPrice').val(res.data.expectedUnitPrice == null ? '' : Number(res.data.expectedUnitPrice));
                 bootstrap.Modal.getOrCreateInstance(document.getElementById('engineerModal')).show();
             } else {
                 prefillCandidateId = null;

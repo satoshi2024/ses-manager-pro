@@ -21,4 +21,7 @@ public class CandidateEngineerInitialDto {
 
     /** スキル概要(t_engineer.resumeSummaryの初期値) */
     private String resumeSummary;
+
+    /** 希望単価(円。t_engineer.expectedUnitPriceの初期値)。変換後の変更は候補者側から同期される（#1812） */
+    private java.math.BigDecimal expectedUnitPrice;
 }

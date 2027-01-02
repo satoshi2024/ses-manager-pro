@@ -168,11 +168,13 @@ class CandidateServiceImplTest {
     @Test
     void getEngineerInitialDto_入社ステージなら初期値DTOを返す() {
         Candidate candidate = seedCandidate("入社");
+        jdbcTemplate.update("UPDATE t_candidate SET desired_rate = 650000 WHERE id = ?", candidate.getId());
 
         CandidateEngineerInitialDto dto = candidateService.getEngineerInitialDto(candidate.getId());
         assertEquals(candidate.getId(), dto.getCandidateId());
         assertEquals("テスト候補者", dto.getFullName());
         assertEquals("Java経験3年", dto.getResumeSummary());
+        assertEquals(0, new java.math.BigDecimal("650000").compareTo(dto.getExpectedUnitPrice()));
     }
 
     @Test
