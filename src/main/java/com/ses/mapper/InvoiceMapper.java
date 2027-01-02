@@ -417,6 +417,17 @@ public interface InvoiceMapper extends BaseMapper<Invoice> {
         """)
     List<Long> selectLegalEntityIdsByWorkRecordIds(@Param("workRecordIds") List<Long> workRecordIds);
 
+    /** 実績の原価部門。全ての実績が同じ一つの原価部門の時だけ返し、分かれる・無い実績が混じる時は null（#1892）。 */
+    @Select("""
+        <script>
+        SELECT CASE WHEN COUNT(*) = COUNT(cost_center_id) AND MIN(cost_center_id) = MAX(cost_center_id)
+                    THEN MIN(cost_center_id) END
+        FROM t_work_record
+        WHERE id IN <foreach collection="workRecordIds" item="id" open="(" separator="," close=")">#{id}</foreach>
+        </script>
+        """)
+    Long selectCommonCostCenterId(@Param("workRecordIds") List<Long> workRecordIds);
+
     /** 組織scope内の未請求実績だけを選び、混在組織の請求書生成を分割する。 */
     @Select("""
         <script>

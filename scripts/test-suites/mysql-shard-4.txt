@@ -18,3 +18,4 @@ BackupWriteQuiesceMySqlTest
 PrivacyPolicyRegistrationMySqlTest
 TrainingPlanCompletionConcurrencyMySqlTest
 LeaveApprovalConcurrentTest
+CostCenterInheritanceMySqlTest

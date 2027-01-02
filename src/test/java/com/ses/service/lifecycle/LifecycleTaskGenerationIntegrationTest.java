@@ -90,6 +90,17 @@ class LifecycleTaskGenerationIntegrationTest {
         engineer = Engineer.builder().tenantId(TENANT).legalEntityId(1L).fullName("W3-16b要員-" + suffix)
                 .status("稼動中").employmentType("正社員").build();
         engineerMapper.insert(engineer);
+        clearLeftoverAssignments(engineer.getId());
+    }
+
+    /**
+     * 共有の H2 では、他の試験が commit した貸与・外部アカウントの行が残ったまま、要員の番号だけが schema の script で
+     * 1 から振り直される。番号が重なると退社の確認が他の試験の行で止まるため、作った要員の番号の行を先に消す。
+     */
+    private void clearLeftoverAssignments(Long engineerId) {
+        for (String table : List.of("t_asset_assignment", "t_external_account_reference", "t_license_assignment")) {
+            jdbc.update("DELETE FROM " + table + " WHERE assignee_type = 'ENGINEER' AND assignee_id = ?", engineerId);
+        }
     }
 
     @AfterEach

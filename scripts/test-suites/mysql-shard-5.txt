@@ -18,3 +18,4 @@ EngineerProjectSkillTenantConcurrencyMySqlTest
 OrganizationScopeFenceMySqlTest
 AllocationConcurrentConfirmTest
 GlReviewPostingMySqlTest
+DocumentServiceMySqlTest

@@ -1683,16 +1683,16 @@ public class GlAutoPostingServiceImpl implements GlAutoPostingService {
     }
 
     /**
-     * 同じ入金の前の一部振替が未処理なら止める（#1584）。
+     * 同じ入金の前の一部振替が未処理なら止める（#1584）。残額として分けられた入金の振替は、
+     * その入金を作った一部振替（別の入金の番号の依頼）も見る（#1890）。
      * 一部振替の残額（remainderPaymentId）の仕訳はその依頼でしか作られないため、飛ばして後の振替を計上すると
      * 残額の入金が会計から抜ける。前の全額振替は残額を持たず、後の分割計上で置き換わるため対象外。
      */
     private void assertNoUnresolvedPriorSplit(GlPostingRequest req, long paymentId) {
-        String prefix = "XFER:" + paymentId + ":";
         List<GlPostingRequest> priors = requestMapper.selectList(new LambdaQueryWrapper<GlPostingRequest>()
                 .eq(GlPostingRequest::getTenantId, req.getTenantId())
                 .eq(GlPostingRequest::getSourceType, SRC_INVOICE_PAYMENT_TRANSFER)
-                .likeRight(GlPostingRequest::getSourceEvent, prefix)
+                .likeRight(GlPostingRequest::getSourceEvent, "XFER:")
                 .in(GlPostingRequest::getStatus, "PENDING", "PROCESSING", "STOPPED")
                 .lt(GlPostingRequest::getId, req.getId())
                 .orderByAsc(GlPostingRequest::getId));
@@ -1700,8 +1700,7 @@ public class GlAutoPostingServiceImpl implements GlAutoPostingService {
             return;
         }
         for (GlPostingRequest prior : priors) {
-            if (prior.getSourceEvent() != null && prior.getSourceEvent().startsWith(prefix)
-                    && isPartialTransferPayload(prior.getPayloadJson())) {
+            if (isPriorSplitOf(prior, paymentId)) {
                 if ("PROCESSING".equals(prior.getStatus())) {
                     throw new PostingDeferException("SOURCE_IN_PROGRESS", "同じ入金の前の振替処理が終わるのを待っています");
                 }
@@ -1709,6 +1708,22 @@ public class GlAutoPostingServiceImpl implements GlAutoPostingService {
                         "同じ入金の前の一部振替（依頼 #" + prior.getId()
                                 + "）が未処理です。先にその依頼を再実行してから、この依頼を再実行してください");
             }
+        }
+    }
+
+    /** この入金を分けた（同じ入金の一部振替）、またはこの入金を残額として作った一部振替の依頼か。 */
+    private boolean isPriorSplitOf(GlPostingRequest prior, long paymentId) {
+        if (!isPartialTransferPayload(prior.getPayloadJson())) {
+            return false;
+        }
+        if (prior.getSourceEvent() != null && prior.getSourceEvent().startsWith("XFER:" + paymentId + ":")) {
+            return true;
+        }
+        try {
+            return objectMapper.readTree(prior.getPayloadJson()).path("remainderPaymentId").asLong(0) == paymentId;
+        } catch (Exception ex) {
+            // 読めない依頼は、番号が違えばこの入金のものと分からない。関係の無い入金まで止めない。
+            return false;
         }
     }
 

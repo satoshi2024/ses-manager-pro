@@ -172,14 +172,15 @@ public class ManagementAccountingServiceImpl implements ManagementAccountingServ
                 List<Contract> actualContracts = contractMapper.selectListForTenant(new LambdaQueryWrapper<Contract>()
                         .in(Contract::getId, actualContractIds)
                         .eq(legalEntityId != null, Contract::getLegalEntityId, legalEntityId)
+                        // selectListForTenant の SQL は t_contract に別名 c を付けている（#1891）。
                         .apply(legalEntityId != null,
-                                "EXISTS (SELECT 1 FROM t_engineer e WHERE e.id = t_contract.engineer_id "
+                                "EXISTS (SELECT 1 FROM t_engineer e WHERE e.id = c.engineer_id "
                                         + "AND e.deleted_flag = 0 AND e.legal_entity_id = {0})", legalEntityId)
                         .apply(legalEntityId != null,
-                                "EXISTS (SELECT 1 FROM t_project p WHERE p.id = t_contract.project_id "
+                                "EXISTS (SELECT 1 FROM t_project p WHERE p.id = c.project_id "
                                         + "AND p.deleted_flag = 0 AND p.legal_entity_id = {0})", legalEntityId)
                         .apply(legalEntityId != null,
-                                "EXISTS (SELECT 1 FROM m_customer customer WHERE customer.id = t_contract.customer_id "
+                                "EXISTS (SELECT 1 FROM m_customer customer WHERE customer.id = c.customer_id "
                                         + "AND customer.deleted_flag = 0 AND customer.legal_entity_id = {0})", legalEntityId)
                         .eq(customerId != null, Contract::getCustomerId, customerId)
                         .eq(projectId != null, Contract::getProjectId, projectId)

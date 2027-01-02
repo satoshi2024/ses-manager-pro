@@ -174,6 +174,10 @@ public class BpPaymentServiceImpl implements BpPaymentService {
             WorkRecord wr = workRecordMapper.selectByIdForTenant(bpPayment.getWorkRecordId(), tenant());
             if (wr != null) {
                 monthlyClosingService.assertOpenForUpdate(wr.getWorkMonth());
+                // 指定が無ければ、自動で作る支払と同じく実績の原価部門を引き継ぐ（#1892）。
+                if (bpPayment.getCostCenterId() == null) {
+                    bpPayment.setCostCenterId(wr.getCostCenterId());
+                }
             }
         }
 
