@@ -23,19 +23,19 @@
 
     <div id="glDiagBanner" class="alert alert-secondary py-2 small mb-3"></div>
 
-    <div class="card mb-3">
+    <div class="card mb-3 gl-print-hide">
         <div class="card-body">
             <form id="searchForm">
                 <!-- 主条件はタブで使うものだけ出す（#1729）。残りは詳細条件へ畳む -->
                 <div class="row g-2 align-items-end">
                     <div class="col-md-2" data-book-filter="journal ledger subledger tb"><label for="bkFrom" class="form-label small" th:text="#{gl.book.dateFrom}">取引日開始</label><input type="date" id="bkFrom" class="form-control form-control-sm"></div>
                     <div class="col-md-2" data-book-filter="journal ledger subledger tb"><label for="bkTo" class="form-label small" th:text="#{gl.book.dateTo}">取引日終了</label><input type="date" id="bkTo" class="form-control form-control-sm"></div>
-                    <div class="col-md-2">
+                    <div class="col-md-auto">
                         <span class="form-label small d-block" th:text="#{gl.book.periodPreset}">期間</span>
                         <div class="btn-group btn-group-sm" role="group" th:aria-label="#{gl.book.periodPreset}">
-                            <button type="button" class="btn btn-outline-secondary" data-preset="thisMonth" th:text="#{gl.book.preset.thisMonth}">今月</button>
-                            <button type="button" class="btn btn-outline-secondary" data-preset="lastMonth" th:text="#{gl.book.preset.lastMonth}">先月</button>
-                            <button type="button" class="btn btn-outline-secondary" data-preset="currentPeriod" th:text="#{gl.book.preset.currentPeriod}">今期</button>
+                            <button type="button" class="btn btn-outline-secondary text-nowrap" data-preset="thisMonth" th:text="#{gl.book.preset.thisMonth}">今月</button>
+                            <button type="button" class="btn btn-outline-secondary text-nowrap" data-preset="lastMonth" th:text="#{gl.book.preset.lastMonth}">先月</button>
+                            <button type="button" class="btn btn-outline-secondary text-nowrap" data-preset="currentPeriod" th:text="#{gl.book.preset.currentPeriod}">今期</button>
                         </div>
                     </div>
                     <div class="col-md-2" data-book-filter="journal subledger"><label for="bkPartner" class="form-label small" th:text="#{gl.entry.partner}">取引先</label><input type="text" id="bkPartner" class="form-control form-control-sm"></div>
@@ -84,7 +84,7 @@
 
     <div class="tab-content">
         <div class="tab-pane fade show active" id="tab-journal">
-            <div class="d-flex justify-content-end mb-2">
+            <div class="d-flex justify-content-end mb-2 gl-book-actions">
                 <div class="btn-group btn-group-sm" role="group">
                     <a class="btn btn-outline-success" id="btnCsvUtf8" href="#"><i class="bi bi-download me-1"></i><span th:text="#{gl.book.csvUtf8}">CSV (UTF-8 BOM)</span></a>
                     <a class="btn btn-outline-success" id="btnCsvSjis" href="#"><i class="bi bi-download me-1"></i><span th:text="#{gl.book.csvSjis}">CSV (Shift-JIS)</span></a>
@@ -112,7 +112,7 @@
         <div class="tab-pane fade" id="tab-ledger">
             <div class="d-flex justify-content-between align-items-center mb-2">
                 <span class="small fw-bold" id="bkLedgerTitle"></span>
-                <a class="btn btn-sm btn-outline-secondary" id="btnPdfLedger" href="#" target="_blank"><i class="bi bi-file-pdf me-1"></i><span th:text="#{gl.book.pdf}">印刷用PDF</span></a>
+                <a class="btn btn-sm btn-outline-secondary gl-book-actions" id="btnPdfLedger" href="#" target="_blank"><i class="bi bi-file-pdf me-1"></i><span th:text="#{gl.book.pdf}">印刷用PDF</span></a>
             </div>
             <div class="card"><div class="card-body table-responsive p-0">
                 <table class="table table-sm table-hover mb-0 gl-stack">
@@ -146,7 +146,7 @@
         </div>
 
         <div class="tab-pane fade" id="tab-tb">
-            <div class="d-flex justify-content-end mb-2">
+            <div class="d-flex justify-content-end mb-2 gl-book-actions">
                 <a class="btn btn-sm btn-outline-secondary" id="btnPdfTb" href="#" target="_blank"><i class="bi bi-file-pdf me-1"></i><span th:text="#{gl.book.pdf}">印刷用PDF</span></a>
             </div>
             <div class="card"><div class="card-body table-responsive p-0">

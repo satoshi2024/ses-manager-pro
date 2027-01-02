@@ -14,6 +14,7 @@ import com.ses.service.security.LegalEntityContextService;
 import lombok.RequiredArgsConstructor;
 import org.springframework.stereotype.Service;
 
+@lombok.extern.slf4j.Slf4j
 @Service
 @RequiredArgsConstructor
 public class InvoiceDeliveryDispatcher {
@@ -89,8 +90,7 @@ public class InvoiceDeliveryDispatcher {
         }
         Customer customer = requireCustomer(customerId);
 
-        String pref = customer.getDeliveryPreference();
-        if ("EMAIL".equalsIgnoreCase(pref)) {
+        if (isMailDelivery(customer)) {
             String recipient = resolveRecipient(customer);
             // PDF生成が先。失敗・空なら例外で止め、中身のないメールを送らない。
             InvoiceDetailDto detail = invoiceService.detail(invoiceId);
@@ -108,14 +108,26 @@ public class InvoiceDeliveryDispatcher {
                     new MailAttachment(fileName, "application/pdf", pdf),
                     com.ses.entity.MailDelivery.PURPOSE_INVOICE_DELIVERY);
         } else {
-            // PDF (手動送付等)
-            // 何もしない、もしくはPDF生成タスクキューに積む
+            // 手動の送付（手渡し・郵送など）はメールを送らず、送った内容の控えだけを台帳へ残す（#1879）。
+            // 控えを作れなくても送付の記録は止めない。次にPDFを開いた時に登録される。
+            try {
+                invoicePdfService.archiveSent(invoiceService.detail(invoiceId));
+            } catch (RuntimeException e) {
+                log.warn("送付済み請求書の控えを作れませんでした: invoiceId={} exceptionClass={} detail={}", invoiceId,
+                        com.ses.common.util.LogRedaction.exceptionType(e),
+                        com.ses.common.util.LogRedaction.safeThrowableSummary(e));
+            }
         }
+    }
+
+    /** 顧客の送付方法がメールか。 */
+    public static boolean isMailDelivery(Customer customer) {
+        return "EMAIL".equalsIgnoreCase(customer.getDeliveryPreference());
     }
 
     /** 顧客の送付方法がメールであることを確かめる。画面からの再送の前に使う（#1266）。 */
     public void assertMailDelivery(Long customerId) {
-        if (!"EMAIL".equalsIgnoreCase(requireCustomer(customerId).getDeliveryPreference())) {
+        if (!isMailDelivery(requireCustomer(customerId))) {
             throw BusinessException.of(409, "error.invoice.resendNotEmail");
         }
     }
@@ -154,7 +166,7 @@ public class InvoiceDeliveryDispatcher {
      * （主担当が無いときに先頭の担当者へ暗黙fallbackしない規則も表示側と揃える）。
      * どちらも無ければ500ではなく400の業務エラーで返す。
      */
-    private String resolveRecipient(Customer customer) {
+    public String resolveRecipient(Customer customer) {
         String recipient = null;
         if (customerContactMapper != null && customer.getId() != null) {
             String tenantId = AccountingTenantContextHolder.requireTenantContext();

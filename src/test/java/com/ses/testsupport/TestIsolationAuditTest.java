@@ -53,6 +53,7 @@ class TestIsolationAuditTest {
             entry("com.ses.service.impl.SystemConfigCommitOrderingTest", "並行afterCommitの可視性", true, "テスト固有fixtureをdelete", "system-config-commit"),
             entry("com.ses.service.ExternalIdentityProvisioningTransactionTest", "並行再承認のcommit可視性", true, "テスト固有identityをdelete", "external-identity-transaction"),
             entry("com.ses.integration.IntegrationConnectionAndJobTest", "token refreshとjob claimの並行性", true, "テスト固有connection/jobをdelete", "integration-connection-job"),
+            entry("com.ses.service.invoice.InvoiceBulkSendIntegrationTest", "請求書ごとの別TXと、同時の申請のcommit可視性", true, "専用H2 DB。試験で入れた行を各テストの前後にdelete", "invoice-bulk-send"),
             entry("com.ses.integration.SalesInvoiceIntegrationTest", "triggerSalesSyncの並行性", true, "テスト固有invoice/jobをdelete", "sales-invoice-integration"),
             entry("com.ses.service.ai.AiFeedbackLearningSchemaTest", "学習スキーマの並行更新", true, "テスト固有learning rowをdelete", "ai-feedback-learning"),
             entry("com.ses.service.cloudsign.CloudSignDispatchIntegrationTest", "CloudSign派遣の並行可視性", true, "テスト固有dispatchをdelete", "cloudsign-dispatch"),

@@ -264,6 +264,14 @@ class GlFixedAssetH2IntegrationTest {
 
         byte[] pdf = fixedAssetService.buildFixedAssetPdf(ENTITY_ID, p1.getId());
         assertThat(pdf.length).isGreaterThan(1000);
+        // #1884: 内部の記号ではなく画面と同じ名前を出し、ページ番号を付ける
+        assertThat(utf8Csv.toString(StandardCharsets.UTF_8)).contains("工具器具備品")
+                .doesNotContain("TANGIBLE").doesNotContain("TOOLS_EQUIPMENT").doesNotContain("DECLINING_BALANCE")
+                .doesNotContain("ACTIVE").doesNotContain("SMALL_SME").doesNotContain("NORMAL").doesNotContain("gl.fa");
+        com.lowagie.text.pdf.PdfReader reader = new com.lowagie.text.pdf.PdfReader(pdf);
+        String pdfText = new com.lowagie.text.pdf.parser.PdfTextExtractor(reader).getTextFromPage(1);
+        assertThat(pdfText).contains("Page 1").doesNotContain("TANGIBLE").doesNotContain("ACTIVE")
+                .doesNotContain("DECLINING_BALANCE");
         assertThat(new String(pdf, 0, 5, StandardCharsets.US_ASCII)).isEqualTo("%PDF-");
     }
 

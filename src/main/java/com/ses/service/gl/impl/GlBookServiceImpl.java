@@ -10,11 +10,8 @@ import com.lowagie.text.Paragraph;
 import com.lowagie.text.Phrase;
 import com.lowagie.text.Rectangle;
 import com.lowagie.text.pdf.BaseFont;
-import com.lowagie.text.pdf.ColumnText;
-import com.lowagie.text.pdf.PdfContentByte;
 import com.lowagie.text.pdf.PdfPCell;
 import com.lowagie.text.pdf.PdfPTable;
-import com.lowagie.text.pdf.PdfPageEventHelper;
 import com.lowagie.text.pdf.PdfWriter;
 import com.ses.common.exception.BusinessException;
 import com.ses.common.util.CsvUtils;
@@ -936,7 +933,7 @@ public class GlBookServiceImpl implements GlBookService {
 
             Document doc = new Document(pageSize, 24, 24, 32, 30);
             PdfWriter pdfWriter = PdfWriter.getInstance(doc, baos);
-            pdfWriter.setPageEvent(new PageFooterEvent(bf, entityName + " / " + title));
+            pdfWriter.setPageEvent(new com.ses.service.gl.GlPdfPageNumber(bf, entityName + " / " + title));
             doc.open();
 
             Paragraph pTitle = new Paragraph(title, titleFont);
@@ -952,26 +949,6 @@ public class GlBookServiceImpl implements GlBookService {
             return baos.toByteArray();
         } catch (Exception e) {
             throw new IllegalStateException("帳簿PDFの生成に失敗しました", e);
-        }
-    }
-
-    private static class PageFooterEvent extends PdfPageEventHelper {
-        private final BaseFont font;
-        private final String leftText;
-
-        PageFooterEvent(BaseFont font, String leftText) {
-            this.font = font;
-            this.leftText = leftText;
-        }
-
-        @Override
-        public void onEndPage(PdfWriter writer, Document document) {
-            PdfContentByte cb = writer.getDirectContent();
-            Font f = new Font(font, 8, Font.NORMAL, Color.DARK_GRAY);
-            ColumnText.showTextAligned(cb, Element.ALIGN_LEFT,
-                    new Phrase(leftText, f), document.left(), document.bottom() - 16, 0);
-            ColumnText.showTextAligned(cb, Element.ALIGN_RIGHT,
-                    new Phrase("Page " + writer.getPageNumber(), f), document.right(), document.bottom() - 16, 0);
         }
     }
 

@@ -126,7 +126,7 @@ public class GlAccountingDocumentService {
             Font cell = new Font(base, 8);
             Font cellBold = new Font(base, 8, Font.BOLD);
             Document pdf = new Document(PageSize.A4, 36, 36, 36, 36);
-            PdfWriter.getInstance(pdf, out);
+            PdfWriter.getInstance(pdf, out).setPageEvent(new com.ses.service.gl.GlPdfPageNumber(base, ""));
             pdf.open();
             String[] lines = markdown.split("\n");
             boolean code = false;

@@ -117,6 +117,7 @@
    見た目は従来の題名テキストのまま（ボタン既定の装飾を消す）。 */
 button.kanban-card-open {
     display: block;
+    min-height: 24px; /* 指で押せる大きさ（#1883） */
     width: 100%;
     padding: 0;
     border: 0;

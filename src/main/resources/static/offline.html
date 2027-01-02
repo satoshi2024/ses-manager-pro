@@ -217,6 +217,7 @@
         // serverが返す復元可否（true/false）。null=未確認。OIDC等（false）ではパスワード欄を出さず、パスワードも送らない。
         let restoreAvailability = null;
         let checkingAvailability = false;
+        let passingMessage = null; // 状況が変われば消す案内（確認中・オフライン）
         let availabilityRetries = 0;
         function applyAvailability() {
             const unavailable = restoreAvailability === false;
@@ -238,6 +239,9 @@
             if (!navigator.onLine) status.textContent = T('pwa.offline.needNetwork', '再認証には通信が必要です。下書きはロック中です。');
             else if (restoreAvailability === false) status.textContent = '';
             else if (restoreAvailability === null && checkingAvailability) status.textContent = T('pwa.offline.checking', '復元できるかを確認しています。');
+            // 確認が済んだ後・通信が戻った後に、確認中やオフラインの案内を残さない（#1877）。
+            else if (restoreAvailability === true && passingMessage && status.textContent === passingMessage) status.textContent = '';
+            passingMessage = !navigator.onLine || checkingAvailability ? status.textContent : null;
         }
         async function refreshAvailability() {
             if (!navigator.onLine || restoreAvailability !== null || checkingAvailability) { updateNetwork(); return; }

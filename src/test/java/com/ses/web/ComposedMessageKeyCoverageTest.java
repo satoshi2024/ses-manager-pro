@@ -636,6 +636,8 @@ class ComposedMessageKeyCoverageTest {
         registry.put("engineer-change-requests.js|changeRequest.type.", Entry.fallback("申請種別のcodeへfallbackする"));
         registry.put("expense-management.js|expense.status.", Entry.fallback(statusFallback));
         registry.put("invoice.js|invoice.status.", Entry.fallback(statusFallback));
+        registry.put("invoice.js|invoice.bulkSend.status.", Entry.domain(
+                Set.of("REQUESTED", "SKIPPED", "FAILED"), "InvoiceBulkSendDtos.ResultRow.status（#1867）"));
         registry.put("my-expenses.js|my.expense.status.", Entry.fallback(statusFallback));
         registry.put("my-payroll.js|my.payroll.calcStatus.", Entry.fallback("freeeの計算状態のcodeへfallbackする"));
         registry.put("my-payroll.js|my.payroll.category.", Entry.fallback("給与明細の区分のcodeへfallbackする"));

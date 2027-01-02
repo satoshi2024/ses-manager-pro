@@ -263,6 +263,27 @@ class DocumentServiceImplH2Test {
         assertEquals(0, new java.math.BigDecimal("800000").compareTo(documentMapper.selectById(first.getId()).getAmount()));
     }
 
+    /** #1879: 固定の識別子で残っていた版は、送付より後に作られたものだけをそのまま使う。 */
+    @Test
+    void H2DB_送付の前に作られた以前の版は新しい版に置き換わり送付の後の版は増えない() {
+        DocumentRegisterRequest before = revision("800000");
+        before.setVersionDiscriminator("inv-1");
+        Document first = documentService.registerGenerated(before, pdf("A"));
+
+        DocumentRegisterRequest sentEarlier = revision("800000");
+        sentEarlier.setVersionDiscriminator("inv-1");
+        sentEarlier.setLegacyVersionValidSince(java.time.LocalDateTime.now().minusDays(1));
+        documentService.registerGeneratedRevision(sentEarlier, "inv-a", pdf("A"));
+        assertEquals(1, versionsOf(first.getId()), "送付の後に作られた版は内容が同じなので増やさない");
+
+        DocumentRegisterRequest sentLater = revision("1000000");
+        sentLater.setVersionDiscriminator("inv-1");
+        sentLater.setLegacyVersionValidSince(java.time.LocalDateTime.now().plusDays(1));
+        documentService.registerGeneratedRevision(sentLater, "inv-b", pdf("B"));
+        assertEquals(2, versionsOf(first.getId()), "送付の前に作られた版は送付した内容ではない");
+        assertEquals(0, new java.math.BigDecimal("1000000").compareTo(documentMapper.selectById(first.getId()).getAmount()));
+    }
+
     private DocumentRegisterRequest revision(String amount) {
         return DocumentRegisterRequest.builder()
                 .documentType("INVOICE_OUT").legalEntityId(1L).sourceType("GENERATED")

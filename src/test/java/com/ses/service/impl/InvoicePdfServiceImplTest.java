@@ -179,11 +179,43 @@ class InvoicePdfServiceImplTest {
         // 文書台帳の検索3項目
         org.mockito.ArgumentCaptor<com.ses.dto.document.DocumentRegisterRequest> captor =
                 org.mockito.ArgumentCaptor.forClass(com.ses.dto.document.DocumentRegisterRequest.class);
-        Mockito.verify(docService).registerGenerated(captor.capture(), any());
+        Mockito.verify(docService).registerGeneratedRevision(captor.capture(), any(), any());
         assertEquals(new BigDecimal("1057000"), captor.getValue().getAmount());
         assertEquals(LocalDate.of(2026, 7, 31), captor.getValue().getTransactionDate());
         assertEquals(1L, captor.getValue().getCounterpartyId());
         assertEquals("株式会社テスト商事", captor.getValue().getCounterpartyNameSnapshot());
+    }
+
+    /** #1879: 送付前の確認で開いたPDFは台帳へ残さず、直して送付した内容だけを残す。 */
+    @Test
+    @SuppressWarnings("unchecked")
+    void 未送付の請求書のPDFは文書台帳へ登録せず送付した内容だけを登録すること() {
+        com.ses.service.DocumentService docService = Mockito.mock(com.ses.service.DocumentService.class);
+        org.springframework.beans.factory.ObjectProvider<com.ses.service.DocumentService> provider =
+                Mockito.mock(org.springframework.beans.factory.ObjectProvider.class);
+        Mockito.when(provider.getIfAvailable()).thenReturn(docService);
+        InvoicePdfServiceImpl service = new InvoicePdfServiceImpl(systemConfigService(),
+                new com.ses.common.util.PdfFontUtils(new PdfProperties()), provider);
+
+        InvoiceDetailDto detail = sampleDetail();
+        detail.setStatus("未送付");
+        service.generate(detail);
+        Mockito.verifyNoInteractions(docService);
+
+        String before = InvoicePdfServiceImpl.contentFingerprint(detail);
+        detail.setStatus("送付済");
+        assertEquals(before, InvoicePdfServiceImpl.contentFingerprint(detail), "状態だけの変化は内容の変更ではない");
+        detail.getItems().get(0).setAmount(new BigDecimal("1234000"));
+        detail.setTotal(new BigDecimal("1357400"));
+        detail.setEffectiveTotal(new BigDecimal("1357400"));
+        service.archiveSent(detail);
+
+        org.mockito.ArgumentCaptor<com.ses.dto.document.DocumentRegisterRequest> request =
+                org.mockito.ArgumentCaptor.forClass(com.ses.dto.document.DocumentRegisterRequest.class);
+        org.mockito.ArgumentCaptor<String> fingerprint = org.mockito.ArgumentCaptor.forClass(String.class);
+        Mockito.verify(docService).registerGeneratedRevision(request.capture(), fingerprint.capture(), any());
+        assertEquals(0, new BigDecimal("1357400").compareTo(request.getValue().getAmount()));
+        org.junit.jupiter.api.Assertions.assertNotEquals(before, fingerprint.getValue());
     }
 
     @Test
