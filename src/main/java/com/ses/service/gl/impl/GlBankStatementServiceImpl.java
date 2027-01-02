@@ -763,6 +763,20 @@ public class GlBankStatementServiceImpl implements GlBankStatementService {
         return messageSource.getMessage("gl.bank.candidate." + kind, args, LocaleContextHolder.getLocale());
     }
 
+    /** 経費の種別を、経費の画面と同じ文言で出す（#1910）。知らない種別は保存値のまま。 */
+    private String expenseCategoryLabel(String category) {
+        if (category == null) {
+            return "";
+        }
+        String key = switch (category) {
+            case ExpenseRequestService.CATEGORY_TRANSPORT -> "my.expense.category.transport";
+            case ExpenseRequestService.CATEGORY_REIMBURSEMENT -> "my.expense.category.reimbursement";
+            case ExpenseRequestService.CATEGORY_TRAINING -> "my.expense.category.training";
+            default -> null;
+        };
+        return key == null ? category : messageSource.getMessage(key, null, category, LocaleContextHolder.getLocale());
+    }
+
     /**
      * 対応づけ候補。入金は未入金請求書（金額・名前カナ・日付）、出金は未払BP・経費、
      * どちらも摘要規則と口座間振替の相手明細を出す。候補は提示だけで自動確定しない。
@@ -928,7 +942,7 @@ public class GlBankStatementServiceImpl implements GlBankStatementService {
                 c.setType("EXPENSE_REQUEST");
                 c.setTargetId(expenseId);
                 String counterpartyName = (String) row.get("counterpartyname");
-                c.setLabel(candidateLabel("expense", nzText((String) row.get("expenseno")) + " " + nzText((String) row.get("category"))
+                c.setLabel(candidateLabel("expense", nzText((String) row.get("expenseno")) + " " + expenseCategoryLabel((String) row.get("category"))
                         + (counterpartyName == null || counterpartyName.isBlank() ? "" : " " + counterpartyName)));
                 c.setAmount(exAmt);
                 LocalDate paidDate = toLocalDate(row.get("paiddate"));

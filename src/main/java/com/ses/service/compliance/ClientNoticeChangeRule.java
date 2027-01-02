@@ -74,7 +74,8 @@ public class ClientNoticeChangeRule extends AbstractComplianceRule {
         String labels = changes.stream()
                 .map(change -> messageSource.getMessage("compliance.finding.clientNoticeChange." + change,
                         null, change, LocaleContextHolder.getLocale()))
-                .collect(Collectors.joining("、"));
+                .collect(Collectors.joining(messageSource.getMessage(
+                        "compliance.finding.itemSeparator", null, "、", LocaleContextHolder.getLocale())));
         return List.of(finding(context, CODE, contract.getId(), String.join(",", changes), null, labels));
     }
 

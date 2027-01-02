@@ -34,7 +34,8 @@ class MissingWorkerEmploymentRuleTest {
         MessageSource messages = mock(MessageSource.class);
         when(messages.getMessage(any(), any(), any(), any(Locale.class)))
                 .thenAnswer(invocation -> {
-                    if (invocation.<String>getArgument(0).startsWith("compliance.finding.missingWorkerItem.")) {
+                    if (invocation.<String>getArgument(0).startsWith("compliance.finding.missingWorkerItem.")
+                            || "compliance.finding.itemSeparator".equals(invocation.getArgument(0))) {
                         return invocation.getArgument(2);
                     }
                     Object[] args = invocation.getArgument(1);
@@ -59,7 +60,7 @@ class MissingWorkerEmploymentRuleTest {
             String message = new MissingWorkerEmploymentRule(config, bundle)
                     .evaluate(dispatchContract(), context(engineer, List.of())).get(0).getMessage();
             org.assertj.core.api.Assertions.assertThat(message).contains("gender", "employment terms")
-                    .doesNotContain("性別", "雇用条件");
+                    .doesNotContain("性別", "雇用条件", "、").contains("gender, ");
         } finally {
             org.springframework.context.i18n.LocaleContextHolder.resetLocaleContext();
         }

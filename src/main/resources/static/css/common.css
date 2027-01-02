@@ -3361,6 +3361,11 @@ input[data-ses-picker-type="datetime-local"] {
         color: #000000 !important;
         box-shadow: none !important;
     }
+    /* 表の中の案内（#953）は画面の枠の幅を px で持つため、紙より広い表にならないよう外す（#1908） */
+    .ses-table-message {
+        position: static;
+        width: auto;
+    }
     .sidebar, .top-header, .no-print {
         display: none !important;
     }

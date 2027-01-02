@@ -540,7 +540,7 @@ const ContractCompliance = (function () {
             return fingerprint.split(',').filter(Boolean).map(function (itemCode) {
                 return SES.i18n.t('compliance.finding.missingWorkerItem.' + itemCode,
                     itemFallbacks[itemCode] || itemCode);
-            }).join('、');
+            }).join(SES.i18n.t('compliance.finding.itemSeparator', '、'));
         }
         // 一般賃金の指摘（#1519）は fingerprint の末尾の年度を出す。
         if (finding.code === 'LABOR_AGREEMENT_WAGE_YEAR_STALE' || finding.code === 'LABOR_AGREEMENT_WAGE_BELOW') {
@@ -552,7 +552,7 @@ const ContractCompliance = (function () {
             return fingerprint.split(',').filter(Boolean).map(function (itemCode) {
                 return SES.i18n.t('compliance.finding.clientNoticeChange.' + itemCode,
                     changeFallbacks[itemCode] || itemCode);
-            }).join('、');
+            }).join(SES.i18n.t('compliance.finding.itemSeparator', '、'));
         }
         return '';
     }

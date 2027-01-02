@@ -166,7 +166,7 @@ $(function () {
                     .map(function (l) { return GL.esc(l.accountCode + ' ' + l.accountName + ' ' + GL.yen(l.amount)); }).join('<br>');
                 $b.append('<tr><td>' + GL.entryLink(e.id, e.entryNumber, e.legalEntityId || entityId) + '</td><td>' + GL.esc(e.transactionDate) + '</td>'
                     + '<td>' + GL.esc(GL.label('entryType', e.entryType)) + '</td><td class="small">' + debits + '</td>'
-                    + '<td class="small">' + credits + '</td><td>' + GL.esc(e.summary) + GL.sourceLink(e.sourceType, e.sourceId) + '</td>'
+                    + '<td class="small">' + credits + '</td><td><span>' + GL.esc(e.summary) + GL.sourceLink(e.sourceType, e.sourceId) + '</span></td>'
                     + '<td>' + GL.entryBadges(e) + '</td></tr>');
             });
             const total = Number(page.total || 0);
@@ -200,7 +200,7 @@ $(function () {
             (gl.rows || []).forEach(function (r) {
                 const srcLink = GL.sourceLink(r.sourceType, r.sourceId);
                 $b.append('<tr><td>' + GL.esc(r.transactionDate) + '</td><td>' + GL.entryLink(r.entryId, r.entryNumber, entityId) + '</td>'
-                    + '<td>' + GL.esc(r.counterpartAccount) + '</td><td>' + GL.esc(r.summary) + srcLink + '</td>'
+                    + '<td>' + GL.esc(r.counterpartAccount) + '</td><td><span>' + GL.esc(r.summary) + srcLink + '</span></td>'
                     + '<td class="text-end">' + (Number(r.debit) ? GL.yen(r.debit) : '') + '</td>'
                     + '<td class="text-end">' + (Number(r.credit) ? GL.yen(r.credit) : '') + '</td>'
                     + '<td class="text-end">' + GL.yen(r.balance) + '</td></tr>');
