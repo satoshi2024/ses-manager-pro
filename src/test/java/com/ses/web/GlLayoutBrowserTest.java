@@ -106,12 +106,14 @@ class GlLayoutBrowserTest {
         String body = "<div class=\"card\"><table class=\"table table-sm gl-stack\"><tbody><tr><td data-label=\"摘要\"><span>"
                 + "請求書 INV-202604-0001 架空商事株式会社 4月分のシステム開発支援"
                 + " <a href=\"/invoice?highlight=1\" class=\"small\">[請求書]</a></span></td></tr></tbody></table></div>";
-        String height = "document.querySelector('td').getBoundingClientRect().height";
+        // リンクの左端 - 文の右端。リンクが文の横の別の列に分かれると正、文の続きなら負になる
+        String gap = "(function(){var a=document.querySelector('td a'),r=document.createRange();r.selectNode(a.previousSibling);"
+                + "return a.getBoundingClientRect().left-r.getBoundingClientRect().right;})()";
         try (CdpBrowser browser = open(page(body), 360, 740)) {
-            double fixed = browser.evaluateStrict(height).asDouble();
+            assertThat(browser.evaluateStrict(gap).asDouble()).isLessThan(0);
             browser.evaluateStrict("(function(){var s=document.querySelector('td > span');"
                     + "s.replaceWith.apply(s,Array.from(s.childNodes));return true;})()");
-            assertThat(browser.evaluateStrict(height).asDouble()).as("直す前の形は縦に長くなる").isGreaterThan(fixed);
+            assertThat(browser.evaluateStrict(gap).asDouble()).as("直す前の形は別の列に分かれる").isGreaterThan(0);
         }
     }
 
