@@ -108,7 +108,7 @@ function renderEngineerDetail(eng) {
     $('#det-status').html(`<span class="${statusColor}"><i class="bi ${statusIcon} me-1"></i>${SES.escapeHtml(eng.status ? SES.i18n.e('engineerStatus', eng.status) : SES.i18n.t('common.notSet'))}</span>${resignedBadge}`);
     
     // Experience
-    $('#det-experience').text(eng.experienceYears ? eng.experienceYears + SES.i18n.t('engineer.experience.unit') : '-');
+    $('#det-experience').text(eng.experienceYears != null ? eng.experienceYears + SES.i18n.t('engineer.experience.unit') : '-');
     
     // Price
     const priceStr = eng.expectedUnitPrice ? '¥' + eng.expectedUnitPrice.toLocaleString() + ' / ' + SES.i18n.t('engineer.expectedPrice.month') : '-';
@@ -281,7 +281,7 @@ function renderSkills(skills) {
         if (skill.proficiency === '上級') badgeClass = 'bg-info';
         if (skill.proficiency === '中級') badgeClass = 'bg-primary';
         
-        let expText = skill.experienceYears ? ` (${skill.experienceYears}${SES.i18n.t('engineer.experience.unit')})` : '';
+        let expText = skill.experienceYears != null ? ` (${skill.experienceYears}${SES.i18n.t('engineer.experience.unit')})` : '';
         html += `<span class="badge ${badgeClass} border border-dark text-white">${SES.escapeHtml(name)}${expText}</span> `;
     });
     if (!html) {
@@ -402,7 +402,7 @@ function addSkillRow(skill = null) {
     
     // Experience Years Input
     const expInput = $(`<input type="number" class="form-control form-control-sm form-control-dark bg-secondary text-white border-dark skill-exp-input" min="0" step="1" placeholder="${SES.i18n.t('engineer.experience.unit')}">`);
-    if (skill && skill.experienceYears) expInput.val(skill.experienceYears);
+    if (skill && skill.experienceYears != null) expInput.val(skill.experienceYears);
     
     // Delete Button
     const delBtn = $('<button type="button" class="btn btn-sm btn-outline-danger border-danger"><i class="bi bi-trash"></i></button>');

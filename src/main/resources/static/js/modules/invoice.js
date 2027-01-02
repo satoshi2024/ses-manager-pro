@@ -917,12 +917,15 @@ function showAgingDetail(customerId, bucket) {
         const rows = data.data || [];
         const today = asOf ? new Date(asOf) : new Date();
         let html = '<div class="table-responsive"><table class="table table-sm table-dark table-bordered"><thead><tr>'
-            + '<th>請求番号</th><th class="text-end">残高</th><th>期限</th><th class="text-end">経過日数</th></tr></thead><tbody>';
+            + '<th>' + SES.escapeHtml(SES.i18n.t('invoice.agingDetail.invoiceNo')) + '</th>'
+            + '<th class="text-end">' + SES.escapeHtml(SES.i18n.t('invoice.payment.balance')) + '</th>'
+            + '<th>' + SES.escapeHtml(SES.i18n.t('invoice.table.dueDate')) + '</th>'
+            + '<th class="text-end">' + SES.escapeHtml(SES.i18n.t('invoice.agingDetail.overdueDays')) + '</th></tr></thead><tbody>';
         rows.forEach(r => {
             let days = '';
             if (r.dueDate) {
                 const d = Math.floor((today - new Date(r.dueDate)) / 86400000);
-                days = d > 0 ? d + '日' : '-';
+                days = d > 0 ? SES.escapeHtml(SES.i18n.t('invoice.agingDetail.days', [d])) : '-';
             }
             html += `<tr><td>${SES.escapeHtml(r.invoiceNo || '')}</td>`
                 + `<td class="text-end">￥${Number(r.balance || 0).toLocaleString()}</td>`
@@ -931,7 +934,7 @@ function showAgingDetail(customerId, bucket) {
         });
         html += '</tbody></table></div>';
         if (rows.length === 0) html = '<div class="text-muted">' + SES.escapeHtml(SES.i18n.t('invoice.empty')) + '</div>';
-        Swal.fire({ title: '請求明細', html: html, width: 640, ...(SES.swal && typeof SES.swal.themeConfig === 'function' ? SES.swal.themeConfig() : {}) });
+        Swal.fire({ title: SES.i18n.t('invoice.agingDetail.title'), html: html, width: 640, ...(SES.swal && typeof SES.swal.themeConfig === 'function' ? SES.swal.themeConfig() : {}) });
     }).catch(err => SES.toast.error(SES.errorText(err)));
 }
 

@@ -333,9 +333,11 @@ function openQuotationModalById(id) {
 
 // 編集開始時に取得した版（#1691）。保存時に送り、開いた後に他の人が保存していたら409になる。
 let editingQuotationVersion = null;
+let quotationValidUntilBefore = '';
 
 function openQuotationModal(q) {
     editingQuotationVersion = q && q.version != null ? q.version : null;
+    quotationValidUntilBefore = q && q.id && q.validUntil ? q.validUntil : '';
     // 見出しは新規/編集/閲覧（受注・失注済み）で切り替える（#183）。
     const modalTitle = document.getElementById('quotationModalTitle');
     if (modalTitle) {
@@ -490,6 +492,12 @@ function saveQuotation() {
         return;
     }
     const q = collectForm();
+    SES.pastDate.confirm([{
+        label: SES.i18n.t('quotation.modal.validUntil'), value: q.validUntil, before: quotationValidUntilBefore
+    }], () => submitQuotation(q));
+}
+
+function submitQuotation(q) {
     const isUpdate = !!q.id;
     const url = isUpdate ? `/api/quotations/${q.id}` : '/api/quotations';
     fetch(url, {

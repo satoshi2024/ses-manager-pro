@@ -55,6 +55,20 @@ class DocumentApiControllerTest {
         SecurityContextHolder.clearContext();
     }
 
+    /** #1820: 前後が逆の期間・金額は、0件ではなく理由を返す。 */
+    @Test
+    void list_reversedRange_returns400() throws Exception {
+        mockMvc.perform(get("/api/documents").param("startDate", "2027-02-01").param("endDate", "2027-01-01"))
+                .andExpect(status().isBadRequest())
+                .andExpect(jsonPath("$.message").value("終了日は開始日以降を指定してください"));
+        mockMvc.perform(get("/api/documents").param("minAmount", "1000").param("maxAmount", "10"))
+                .andExpect(status().isBadRequest())
+                .andExpect(jsonPath("$.message").value("金額の上限は下限以上にしてください"));
+        mockMvc.perform(get("/api/documents/export/zip").param("minAmount", "1000").param("maxAmount", "10"))
+                .andExpect(status().isBadRequest());
+        verify(documentService, org.mockito.Mockito.never()).searchDocuments(any());
+    }
+
     @Test
     void list_returns200AndPageResult() throws Exception {
         DocumentListDTO dto = DocumentListDTO.builder()

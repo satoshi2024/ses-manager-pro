@@ -197,7 +197,7 @@ function renderProjects(records) {
                 <td>${statusBadge}</td>
                 <td class="text-end pe-4">
 <div class="d-flex flex-wrap justify-content-end align-items-center gap-1"><div class="btn-group btn-group-sm" role="group">
-                        <a href="/project/detail?id=${proj.id}" class="btn btn-outline-secondary" title="詳細"><i class="bi bi-eye"></i></a>
+                        <a href="/project/detail?id=${proj.id}" class="btn btn-outline-secondary" title="${SES.escapeHtml(SES.i18n.t('common.detail'))}" aria-label="${SES.escapeHtml(SES.i18n.t('common.detail'))}"><i class="bi bi-eye"></i></a>
                         <button type="button" class="btn btn-outline-success text-success border-success" title="${SES.i18n.t('js.project.search_candidate')}" onclick="findMatchingEngineers(${proj.id})"><i class="bi bi-robot"></i></button>
                         ${proj.operable && canWriteProject('update') ? `<button type="button" class="btn btn-outline-info text-info border-info" title="${SES.i18n.t('common.edit')}" onclick="editProject(${proj.id})"><i class="bi bi-pencil"></i></button>` : ''}
                         ${proj.operable && canWriteProject('delete') ? `<button type="button" class="btn btn-outline-danger text-danger border-danger" title="${SES.i18n.t('common.delete')}" onclick="deleteProject(${proj.id})"><i class="bi bi-trash"></i></button>` : ''}
@@ -334,6 +334,11 @@ function saveProject() {
         Toast.error(SES.i18n.t('js.project.error.unit_price_negative'));
         return;
     }
+    // 桁が多い数は送る時に丸められて別の金額になり、小数は黙って切り捨てられるため、送る前に止める（#1819）
+    if ([unitPriceMinVal, unitPriceMaxVal].some(v => v && !/^\d{1,10}$/.test(String(v).trim()))) {
+        Toast.error(SES.i18n.t('js.project.error.unit_price_integer'));
+        return;
+    }
     const requiredCountVal = $('#proj-requiredCount').val();
     if (requiredCountVal !== '' && Number(requiredCountVal) < 1) {
         Toast.error(SES.i18n.t('js.project.error.required_count_positive'));
@@ -396,7 +401,8 @@ function saveProject() {
 
     data.skills = skills;
 
-    $.ajax({
+    // 連打の2回目が、1回目で進んだ版と食い違って「ほかの人が更新」と出るのを防ぐ（#1819）
+    SES.once('project.save', () => $.ajax({
         url: '/api/projects',
         method: id ? 'PUT' : 'POST',
         contentType: 'application/json',
@@ -416,7 +422,7 @@ function saveProject() {
                 ? err.responseJSON.message : SES.i18n.t('js.common.error_network');
             Toast.error(msg);
         }
-    });
+    }));
 }
 
 function finishSave() {

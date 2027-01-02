@@ -20,6 +20,14 @@ $(document).ready(function () {
     }
 });
 
+function documentRangeError(query) {
+    if (query.startDate && query.endDate && query.endDate < query.startDate) return 'validation.dateRange';
+    if (query.minAmount && query.maxAmount && Number(query.maxAmount) < Number(query.minAmount)) {
+        return 'error.document.amountRange';
+    }
+    return null;
+}
+
 function loadDocuments(page) {
     const formData = $('#searchForm').serializeArray();
     let queryParams = { page: page, pageSize: 20 };
@@ -28,6 +36,13 @@ function loadDocuments(page) {
             queryParams[item.name] = item.value;
         }
     });
+
+    // 期間・金額の前後が逆だと必ず0件になるため、0件と見分けられるように理由を出す（#1820）
+    const rangeError = documentRangeError(queryParams);
+    if (rangeError) {
+        SES.toast.error(SES.i18n.t(rangeError));
+        return;
+    }
 
     $.ajax({
         url: '/api/documents',

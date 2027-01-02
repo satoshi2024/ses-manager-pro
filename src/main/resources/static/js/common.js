@@ -3141,6 +3141,64 @@ SES.doubleSubmit = {
 };
 SES.doubleSubmit.init();
 
+// ================== 開く途中のモーダルを閉じる（#1816） ==================
+// Bootstrap は、開くアニメーションの間に呼ばれた hide() を黙って捨てる。保存の応答がその間に届くと、
+// 「保存しました」と出たのに窓だけが残る。開き終わってから閉じる。
+SES.modalHide = {
+    install: function(Modal) {
+        if (!Modal || !Modal.prototype || Modal.prototype._sesHide) return;
+        const hide = Modal.prototype.hide;
+        Modal.prototype._sesHide = hide;
+        Modal.prototype.hide = function() {
+            if (!this._isShown || !this._isTransitioning) return hide.call(this);
+            if (this._sesHidePending) return undefined;
+            this._sesHidePending = true;
+            const self = this;
+            this._element.addEventListener('shown.bs.modal', function() {
+                self._sesHidePending = false;
+                hide.call(self);
+            }, { once: true });
+            return undefined;
+        };
+    },
+    init: function() {
+        if (window.bootstrap) this.install(window.bootstrap.Modal);
+    }
+};
+SES.modalHide.init();
+
+// ================== 過去の日付の確認（#1820） ==================
+// 期限・次回対応日などは過去でも記録として残せるが、入力の間違いと区別するため保存の前に確かめる。
+// 前から入っていた過去の日付は、ほかの項目を直すたびに聞かない。
+SES.pastDate = {
+    today: function() {
+        return new Date().toLocaleDateString('sv-SE');
+    },
+
+    /** entries: [{ label, value, before }]。確かめる日付が無ければすぐに proceed を呼ぶ。 */
+    confirm: function(entries, proceed, cancelled) {
+        const today = this.today();
+        const past = entries.filter(function(e) {
+            return e.value && e.value < today && e.value !== (e.before || '');
+        });
+        if (!past.length) { proceed(); return; }
+        Swal.fire({
+            icon: 'warning',
+            title: SES.i18n.t('common.pastDate.title'),
+            text: past.map(function(e) { return SES.i18n.t('common.pastDate.text', [e.label, e.value]); }).join('\n'),
+            showCancelButton: true,
+            confirmButtonText: SES.i18n.t('common.pastDate.continue'),
+            cancelButtonText: SES.i18n.t('common.cancel')
+        }).then(function(result) {
+            if (result.isConfirmed) proceed();
+            else if (cancelled) cancelled();
+        });
+    },
+
+    init: function() {}
+};
+SES.pastDate.init();
+
 // ================== 文字数の上限の案内（#1804） ==================
 // maxlength を超えた分はブラウザーが黙って捨てるため、全文が保存されたと誤解される。
 // 超えた分が入らなかったとき、または長い欄（50文字以上）が上限に達したときに、欄の下へ理由を出す。

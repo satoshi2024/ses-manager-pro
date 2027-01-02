@@ -125,8 +125,10 @@ public class OneOnOneRequestServiceImpl implements OneOnOneRequestService {
         List<LocalDate> normalized = candidateDates.stream().sorted().distinct().toList();
         LocalDate today = LocalDate.now(clock);
         // decision table §6.1: 候補日は翌日以降（todayを含む当日は拒否）。
-        if (normalized.size() != candidateDates.size()
-                || normalized.stream().anyMatch(d -> d.isBefore(today.plusDays(1)))) {
+        if (normalized.size() != candidateDates.size()) {
+            throw BusinessException.of(400, "error.oneOnOne.duplicateDates");
+        }
+        if (normalized.stream().anyMatch(d -> d.isBefore(today.plusDays(1)))) {
             throw BusinessException.of(400, "error.oneOnOne.invalidDates");
         }
         OneOnOneRequest request = OneOnOneRequest.builder()

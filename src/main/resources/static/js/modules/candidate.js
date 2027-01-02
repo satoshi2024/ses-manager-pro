@@ -6,6 +6,7 @@
 let candidateId = null;
 let candidateVersion = null;
 let candidateCurrentStage = null;
+let candidateNextActionBefore = '';
 let candidateSaving = false;
 
 $(document).ready(function() {
@@ -209,6 +210,7 @@ function editCandidate(id) {
                 $('#cand-desiredRate').val(c.desiredRate ?? '');
                 $('#cand-source').val(c.source || '');
                 $('#cand-nextActionDate').val(c.nextActionDate || '');
+                candidateNextActionBefore = c.nextActionDate || '';
                 $('#cand-remarks').val(c.remarks || '');
                 bootstrap.Modal.getOrCreateInstance(document.getElementById('candidateModal')).show();
             } else {
@@ -260,7 +262,13 @@ function saveCandidate() {
         data.expectedVersion = candidateVersion;
     }
 
-    checkCandidateDuplicateThenSave(data, isUpdate, id, url, method);
+    SES.pastDate.confirm([{
+        label: SES.i18n.t('candidate.nextActionDate'), value: data.nextActionDate,
+        before: isUpdate ? candidateNextActionBefore : ''
+    }], () => checkCandidateDuplicateThenSave(data, isUpdate, id, url, method), () => {
+        candidateSaving = false;
+        $('#candidateSaveBtn').prop('disabled', false);
+    });
 }
 
 /**
