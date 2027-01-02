@@ -1496,6 +1496,24 @@ public class GlFixedAssetServiceImpl implements GlFixedAssetService, GlDraftLife
         return res;
     }
 
+    /** 画面と同じ名前。帳票は日本語で固定し、知らない値はそのまま出す（#1884）。 */
+    private String label(String group, String code) {
+        return code == null ? "" : messageSource.getMessage("gl.fa.js." + group + "." + code, null, code,
+                java.util.Locale.JAPANESE);
+    }
+
+    private static String categoryLabel(String code) {
+        return switch (code == null ? "" : code) {
+            case "TOOLS_EQUIPMENT" -> "工具器具備品";
+            case "SOFTWARE" -> "ソフトウェア";
+            case "FACILITIES" -> "建物附属設備";
+            case "FOUNDING_COST" -> "創立費";
+            case "OPENING_COST" -> "開業費";
+            case "OTHER" -> "その他";
+            default -> code == null ? "" : code;
+        };
+    }
+
     @Override
     public void writeFixedAssetCsv(Long legalEntityId, Long periodId, String encoding, OutputStream out) throws IOException {
         List<FixedAssetView> assets = listAssets(legalEntityId);
@@ -1505,15 +1523,15 @@ public class GlFixedAssetServiceImpl implements GlFixedAssetService, GlDraftLife
         CsvUtils.appendLine(w, "管理番号", "資産名", "区分", "種類", "取得日", "供用開始日",
                 "取得価額", "累計償却額", "現在簿価", "償却扱い", "償却方法", "耐用年数", "状態", "設置場所");
         for (FixedAssetView a : assets) {
-            CsvUtils.appendLine(w, a.getAssetCode(), a.getName(), a.getAssetKind(), a.getAssetCategory(),
+            CsvUtils.appendLine(w, a.getAssetCode(), a.getName(), label("kind", a.getAssetKind()), categoryLabel(a.getAssetCategory()),
                     a.getAcquisitionDate() == null ? "" : a.getAcquisitionDate().toString(),
                     a.getInServiceDate() == null ? "" : a.getInServiceDate().toString(),
                     nz(a.getAcquisitionCost()).toPlainString(),
                     nz(a.getAccumulatedDepreciation()).toPlainString(),
                     nz(a.getCurrentBookValue()).toPlainString(),
-                    a.getDepreciationTreatment(), a.getDepreciationMethod(),
+                    label("treatment", a.getDepreciationTreatment()), label("method", a.getDepreciationMethod()),
                     a.getUsefulLifeYears() == null ? "" : String.valueOf(a.getUsefulLifeYears()),
-                    a.getStatus(), a.getLocation() == null ? "" : a.getLocation());
+                    label("status", a.getStatus()), a.getLocation() == null ? "" : a.getLocation());
         }
         w.flush();
     }
@@ -1530,7 +1548,8 @@ public class GlFixedAssetServiceImpl implements GlFixedAssetService, GlDraftLife
             Font hdrFont = new Font(bf, 8, Font.BOLD);
             Font cellFont = new Font(bf, 7.5f, Font.NORMAL);
             Document doc = new Document(PageSize.A4.rotate(), 24, 24, 28, 28);
-            PdfWriter.getInstance(doc, baos);
+            PdfWriter.getInstance(doc, baos).setPageEvent(new com.ses.service.gl.GlPdfPageNumber(bf,
+                    entityName + " / 固定資産・繰延資産台帳"));
             doc.open();
             Paragraph title = new Paragraph("固定資産・繰延資産台帳（" + entityName + "）", titleFont);
             title.setAlignment(Element.ALIGN_CENTER);
@@ -1538,6 +1557,7 @@ public class GlFixedAssetServiceImpl implements GlFixedAssetService, GlDraftLife
             doc.add(title);
             PdfPTable t = new PdfPTable(new float[]{1.1f, 2.2f, 1.0f, 1.1f, 1.1f, 1.1f, 1.1f, 1.1f, 1.2f, 0.8f, 0.9f});
             t.setWidthPercentage(100);
+            t.setHeaderRows(1);
             for (String h : new String[]{"番号", "資産名", "区分", "取得日", "供用日", "取得価額", "累計償却額", "期末簿価", "償却方法", "年数", "状態"}) {
                 PdfPCell c = new PdfPCell(new Phrase(h, hdrFont));
                 c.setBackgroundColor(new Color(235, 238, 242));
@@ -1548,15 +1568,15 @@ public class GlFixedAssetServiceImpl implements GlFixedAssetService, GlDraftLife
             for (FixedAssetView a : assets) {
                 addCell(t, cellFont, a.getAssetCode(), Element.ALIGN_LEFT);
                 addCell(t, cellFont, a.getName(), Element.ALIGN_LEFT);
-                addCell(t, cellFont, a.getAssetKind(), Element.ALIGN_CENTER);
+                addCell(t, cellFont, label("kind", a.getAssetKind()), Element.ALIGN_CENTER);
                 addCell(t, cellFont, String.valueOf(a.getAcquisitionDate()), Element.ALIGN_CENTER);
                 addCell(t, cellFont, String.valueOf(a.getInServiceDate()), Element.ALIGN_CENTER);
                 addCell(t, cellFont, yen(a.getAcquisitionCost()), Element.ALIGN_RIGHT);
                 addCell(t, cellFont, yen(a.getAccumulatedDepreciation()), Element.ALIGN_RIGHT);
                 addCell(t, cellFont, yen(a.getCurrentBookValue()), Element.ALIGN_RIGHT);
-                addCell(t, cellFont, a.getDepreciationMethod(), Element.ALIGN_CENTER);
+                addCell(t, cellFont, label("method", a.getDepreciationMethod()), Element.ALIGN_CENTER);
                 addCell(t, cellFont, a.getUsefulLifeYears() == null ? "—" : a.getUsefulLifeYears() + "年", Element.ALIGN_CENTER);
-                addCell(t, cellFont, a.getStatus(), Element.ALIGN_CENTER);
+                addCell(t, cellFont, label("status", a.getStatus()), Element.ALIGN_CENTER);
             }
             doc.add(t);
             doc.close();

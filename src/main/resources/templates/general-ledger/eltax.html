@@ -59,7 +59,7 @@
             <span class="fw-bold" th:text="#{gl.eltax.localTax}">法人住民税・事業税の入力用一覧</span>
             <div class="d-flex flex-wrap align-items-center gap-2">
                 <label for="eltaxPeriod" class="form-label mb-0 small fw-bold text-nowrap" th:text="#{gl.closing.period}">会計期間</label>
-                <select id="eltaxPeriod" class="form-select form-select-sm" style="width: auto; min-width: 200px;"></select>
+                <select id="eltaxPeriod" class="form-select form-select-sm" style="width: auto; min-width: min(200px, 100%); max-width: 100%;"></select>
                 <button type="button" class="btn btn-sm btn-outline-secondary" id="btnEltaxLocalTaxPdf" disabled>
                     <i class="bi bi-file-earmark-pdf me-1"></i><span th:text="#{gl.eltax.localTaxPdf}">入力用一覧PDF</span>
                 </button>

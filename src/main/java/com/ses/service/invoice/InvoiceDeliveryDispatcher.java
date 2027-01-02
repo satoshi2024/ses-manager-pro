@@ -14,6 +14,7 @@ import com.ses.service.security.LegalEntityContextService;
 import lombok.RequiredArgsConstructor;
 import org.springframework.stereotype.Service;
 
+@lombok.extern.slf4j.Slf4j
 @Service
 @RequiredArgsConstructor
 public class InvoiceDeliveryDispatcher {
@@ -107,8 +108,15 @@ public class InvoiceDeliveryDispatcher {
                     new MailAttachment(fileName, "application/pdf", pdf),
                     com.ses.entity.MailDelivery.PURPOSE_INVOICE_DELIVERY);
         } else {
-            // PDF (手動送付等)
-            // 何もしない、もしくはPDF生成タスクキューに積む
+            // 手動の送付（手渡し・郵送など）はメールを送らず、送った内容の控えだけを台帳へ残す（#1879）。
+            // 控えを作れなくても送付の記録は止めない。次にPDFを開いた時に登録される。
+            try {
+                invoicePdfService.archiveSent(invoiceService.detail(invoiceId));
+            } catch (RuntimeException e) {
+                log.warn("送付済み請求書の控えを作れませんでした: invoiceId={} exceptionClass={} detail={}", invoiceId,
+                        com.ses.common.util.LogRedaction.exceptionType(e),
+                        com.ses.common.util.LogRedaction.safeThrowableSummary(e));
+            }
         }
     }
 

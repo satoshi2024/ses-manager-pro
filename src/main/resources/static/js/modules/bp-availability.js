@@ -162,12 +162,20 @@
             success: function (res) {
                 if (res.code !== 200) {
                     Toast.error(res.message || t('mailIngestion.msg.fetchFailed', '取得に失敗しました。'));
+                    showListError(page, res.message);
                     return;
                 }
                 renderTable(res.data.records);
                 renderPagination(res.data, loadList);
-            }
+            },
+            // 通信の失敗と「データなし」を見分けられるようにする（#1881）。
+            error: function () { showListError(page); }
         });
+    }
+
+    function showListError(page, reason) {
+        $('#bpa-pagination').empty();
+        SES.listLoadError.show('#bpa-table-body', 6, function () { loadList(page); }, reason);
     }
 
     function renderTable(rows) {

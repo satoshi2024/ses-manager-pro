@@ -19,4 +19,11 @@ public interface InvoicePdfService {
     default byte[] generate(InvoiceDetailDto detail, Locale locale) {
         return generate(detail);
     }
+
+    /**
+     * 送付した請求書の控えを文書台帳へ残す。発行回数は数えず、PDFも返さない（#1879）。
+     * メールで送らない請求書は、誰もPDFを開かないと控えが残らないため、送付済にした時に呼ぶ。
+     */
+    default void archiveSent(InvoiceDetailDto detail) {
+    }
 }

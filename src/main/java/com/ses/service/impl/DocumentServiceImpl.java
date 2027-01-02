@@ -200,6 +200,12 @@ private final com.ses.mapper.SalesOrderMapper salesOrderMapper;
                 || (latestKey != null && latestKey.startsWith(contentFingerprint + "#"))) {
             return current;
         }
+        // 以前の固定の識別子で登録した版は、内容が固まった後に作られたものだけをそのまま使う（#1879）。
+        if (latestKey != null && latestKey.equals(request.getVersionDiscriminator())
+                && request.getLegacyVersionValidSince() != null && latest.getCreatedAt() != null
+                && !latest.getCreatedAt().isBefore(request.getLegacyVersionValidSince())) {
+            return current;
+        }
         // A→B→A と元の内容に戻った場合も版として残すため、直前の版IDを識別子に含める。
         request.setVersionDiscriminator(contentFingerprint + "#" + latest.getId());
         // 台帳の検索項目も最新版の値にする（版の内容と検索金額が食い違わないように）。

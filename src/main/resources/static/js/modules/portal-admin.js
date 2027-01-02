@@ -49,9 +49,9 @@
         const rows = orgs.map(function (org) {
             const typeLabel = portalTypeLabel(org.type);
             const actions = '<div class="d-flex flex-wrap justify-content-end align-items-center gap-1">'
-                + '<button type="button" class="btn btn-sm btn-outline-info" data-org-id="' + org.id + '" title="' + esc(t('portalAdmin.orgs.showUsers')) + '" aria-label="' + esc(t('portalAdmin.orgs.showUsers')) + '">'
+                + '<button type="button" class="btn btn-sm btn-outline-info" data-org-id="' + org.id + '" title="' + esc(t('portalAdmin.orgs.showUsers')) + '">'
                 + t('portalAdmin.orgs.users') + '</button>'
-                + (canAdminPortal() ? '<button type="button" class="btn btn-sm btn-outline-warning" data-org-status="' + org.id + '" title="' + esc(t('portalAdmin.orgs.changeStatus')) + '" aria-label="' + esc(t('portalAdmin.orgs.changeStatus')) + '">'
+                + (canAdminPortal() ? '<button type="button" class="btn btn-sm btn-outline-warning" data-org-status="' + org.id + '" title="' + esc(t('portalAdmin.orgs.changeStatus')) + '">'
                 + (org.status === 'ACTIVE' ? t('portalAdmin.orgs.suspend') : t('portalAdmin.orgs.resume')) + '</button>' : '') + '</div>';
             return '<tr><td>' + org.id + '</td><td>' + esc(org.organizationName || '—')
                 + '</td><td class="text-nowrap">' + typeLabel + '</td><td class="text-nowrap">' + portalStatusBadge(org.status)
@@ -122,16 +122,16 @@
             const rows = (data.records || []).map(function (user) {
                 const mfa = user.mfaEnabledAt ? t('portalAdmin.users.mfaEnabled') : t('portalAdmin.users.mfaNotConfigured');
                 const actions = '<div class="d-flex flex-wrap justify-content-end align-items-center gap-1">'
-                    + (canAdminPortal() ? '<button type="button" class="btn btn-sm btn-outline-warning" data-user-status="' + user.id + '" title="' + esc(t('portalAdmin.users.changeStatus')) + '" aria-label="' + esc(t('portalAdmin.users.changeStatus')) + '">'
+                    + (canAdminPortal() ? '<button type="button" class="btn btn-sm btn-outline-warning" data-user-status="' + user.id + '" title="' + esc(t('portalAdmin.users.changeStatus')) + '">'
                     + (user.status === 'ACTIVE' ? t('portalAdmin.users.suspend') : t('portalAdmin.users.resume'))
                     + '</button>'
-                    + '<button type="button" class="btn btn-sm btn-outline-danger" data-user-mfa="' + user.id + '" title="' + esc(t('portalAdmin.users.mfaResetTitle')) + '" aria-label="' + esc(t('portalAdmin.users.mfaResetTitle')) + '">'
+                    + '<button type="button" class="btn btn-sm btn-outline-danger" data-user-mfa="' + user.id + '" title="' + esc(t('portalAdmin.users.mfaResetTitle')) + '">'
                     + t('portalAdmin.users.mfaReset') + '</button>'
-                    + '<button type="button" class="btn btn-sm btn-outline-info" data-user-password-reset="' + user.id + '" title="' + esc(t('portalAdmin.users.passwordResetTitle')) + '" aria-label="' + esc(t('portalAdmin.users.passwordResetTitle')) + '">'
+                    + '<button type="button" class="btn btn-sm btn-outline-info" data-user-password-reset="' + user.id + '" title="' + esc(t('portalAdmin.users.passwordResetTitle')) + '">'
                     + t('portalAdmin.users.passwordReset') + '</button>' : '')
                     + (canLinkEngineer()
                         ? '<button type="button" class="btn btn-sm btn-outline-info" data-user-engineer-link="' + user.id
-                            + '" data-user-email="' + esc(user.email) + '" title="' + esc(t('portalAdmin.engineerLink.manage')) + '" aria-label="' + esc(t('portalAdmin.engineerLink.manage')) + '">'
+                            + '" data-user-email="' + esc(user.email) + '" title="' + esc(t('portalAdmin.engineerLink.manage')) + '">'
                             + t('portalAdmin.engineerLink.open') + '</button>'
                         : '')
                     + '</div>';

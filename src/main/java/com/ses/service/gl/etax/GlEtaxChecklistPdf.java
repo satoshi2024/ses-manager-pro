@@ -46,7 +46,8 @@ class GlEtaxChecklistPdf {
             Font head = new Font(base, 8, Font.BOLD);
             Font body = new Font(base, 8, Font.NORMAL);
             Document doc = new Document(PageSize.A4.rotate(), 28, 28, 30, 30);
-            PdfWriter.getInstance(doc, out);
+            PdfWriter.getInstance(doc, out).setPageEvent(
+                    new com.ses.service.gl.GlPdfPageNumber(base, "勘定科目内訳明細書の確認表"));
             doc.open();
             doc.add(new Paragraph("勘定科目内訳明細書の確認表", title));
             doc.add(new Paragraph(p.period().getName() + "（" + p.period().getStartDate() + " 〜 " + p.period().getEndDate()
