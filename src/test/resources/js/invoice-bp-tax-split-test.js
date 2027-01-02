@@ -23,6 +23,7 @@ function el(id) {
 
 const ready = [];
 const puts = [];
+const errors = [];
 const context = {
   console: { log() {}, error() {} }, setTimeout, URLSearchParams, Intl,
   document: {
@@ -34,7 +35,7 @@ const context = {
     if (options && options.method === 'PUT') puts.push({ url, body: JSON.parse(options.body) });
     return new Promise(() => {});
   },
-  SES: { escapeHtml: String, csrf: { header: () => ({}) }, toast: { error() {}, success() {} }, i18n: { t: key => key } }
+  SES: { escapeHtml: String, csrf: { header: () => ({}) }, toast: { error: m => errors.push(m), success() {} }, i18n: { t: key => key } }
 };
 context.window = context;
 context.location = { search: '' };
@@ -85,4 +86,15 @@ el('bpTaxExclusiveAmount').fire('input');
 assert.strictEqual(el('bpTaxInclusiveAmount').textContent, 'invoice.bpTax.autoCalc');
 const manual = save();
 assert.deepStrictEqual([manual.amount, manual.taxAmount], [400000, null]);
+
+// 空欄・0・円未満は、分けることも保存もせずに知らせる
+for (const invalid of ['', '0', '100.5']) {
+  open({ amount: 500000, taxAmount: 50000 });
+  el('bpTaxExclusiveAmount').value = invalid;
+  errors.length = 0;
+  el('btnBpTaxSplit').fire('click');
+  el('btnSaveBpTax').fire('click');
+  assert.strictEqual(errors.length, 2, invalid);
+  assert.strictEqual(puts.length, 0, invalid);
+}
 console.log('OK');

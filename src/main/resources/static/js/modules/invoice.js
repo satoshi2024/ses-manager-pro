@@ -569,15 +569,22 @@ function onBpTaxExclusiveInput() {
     refreshBpTaxInclusive();
 }
 
+/** 1円以上の整数でなければ知らせる。空欄のまま「変えない」として保存しない（#1906）。 */
+function isBpTaxAmountValid(amount) {
+    if (Number.isInteger(amount) && amount > 0) return true;
+    SES.toast.error(SES.i18n.t('error.bpPayment.amountInvalid', '金額は1円以上999,999,999,999円以下の整数で入力してください'));
+    return false;
+}
+
 /** 税込で入っている金額を、合計を変えずに税抜と消費税へ分ける。請求書から転記した税額はそのまま使う（#1906）。 */
 function splitBpTaxInclusive() {
     const gross = Number(document.getElementById('bpTaxExclusiveAmount').value);
-    if (!Number.isInteger(gross) || gross <= 0) return;
+    if (!isBpTaxAmountValid(gross)) return;
     const rate = Math.round(Number(document.getElementById('bpTaxRate').value) * 10000);
     const taxInput = document.getElementById('bpTaxAmount');
     const keepTax = document.getElementById('bpTaxFromInvoice').checked && taxInput.value !== '';
     const tax = keepTax ? Number(taxInput.value) : Math.floor(gross * rate / (10000 + rate));
-    if (tax >= gross) return;
+    if (!isBpTaxAmountValid(gross - tax)) return;
     document.getElementById('bpTaxExclusiveAmount').value = String(gross - tax);
     taxInput.value = String(tax);
     // 続けて押して、二度引かないようにする。開き直すか、金額を入れ直すと押せる。
@@ -616,10 +623,12 @@ document.addEventListener('DOMContentLoaded', () => {
     document.getElementById('btnSaveBpTax')?.addEventListener('click', () => {
         const id = document.getElementById('bpTaxPaymentId').value;
         const shownVersion = document.getElementById('bpTaxPaymentId').dataset.version;
+        const amount = Number(document.getElementById('bpTaxExclusiveAmount').value);
+        if (!isBpTaxAmountValid(amount)) return;
         const body = {
             version: shownVersion ? Number(shownVersion) : null,
             serviceEndDate: document.getElementById('bpTaxServiceEndDate').value || null,
-            amount: document.getElementById('bpTaxExclusiveAmount').value === '' ? null : Number(document.getElementById('bpTaxExclusiveAmount').value),
+            amount: amount,
             taxRate: Number(document.getElementById('bpTaxRate').value),
             taxAmount: document.getElementById('bpTaxAmount').value === '' ? null : Number(document.getElementById('bpTaxAmount').value),
             taxAmountFromInvoice: document.getElementById('bpTaxFromInvoice').checked,

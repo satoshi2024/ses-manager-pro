@@ -830,9 +830,6 @@ public class GlAutoPostingServiceImpl implements GlAutoPostingService {
     @Transactional(rollbackFor = Exception.class)
     public BpPayment updateBpPaymentTax(Long id, BpPaymentTaxUpdateRequest req) {
         String tenantId = scopeService.requireTenantId();
-        // #1906: 税抜金額を変える時は月次締めも確かめる。lock はほかの金額変更と同じく「月次締め → BP支払」の順に取る。
-        // この後 lock するまでに金額が変わった時は、版が合わず 409 になる。
-        assertMonthOpenForAmountChange(id, req, tenantId);
         // 中5: tenant境界をSQL条件に付け、勤務実績・契約・法人が解決できない場合は404にする
         BpPayment bp = bpPaymentMapper.selectByIdForTenantForUpdate(id, tenantId);
         if (bp == null) {
@@ -858,9 +855,14 @@ public class GlAutoPostingServiceImpl implements GlAutoPostingService {
         }
         // #1906: 原価を税込で入れた行は、税抜金額をここで直す。直さないと、税込の金額へさらに税を足して freee へ送る。
         boolean amountChanged = isAmountChanged(bp, req);
-        if (amountChanged && (req.getAmount().signum() <= 0 || req.getAmount().compareTo(MAX_BP_AMOUNT) > 0
-                || req.getAmount().stripTrailingZeros().scale() > 0)) {
-            throw BusinessException.of(400, "error.bpPayment.amountInvalid");
+        if (amountChanged) {
+            if (req.getAmount().signum() <= 0 || req.getAmount().compareTo(MAX_BP_AMOUNT) > 0
+                    || req.getAmount().stripTrailingZeros().scale() > 0) {
+                throw BusinessException.of(400, "error.bpPayment.amountInvalid");
+            }
+            // lock は支払確定（InvoiceServiceImpl.changeBpPaymentStatus）と同じ「BP支払 → 月次締め」の順に取る。
+            // BP支払の lock より前に普通の読取りをすると、lock を待つ間に増えた仕訳が見えなくなる。
+            monthlyClosingService.assertOpenForUpdate(tenantId, wr.getWorkMonth());
         }
         // 低4: 振込元口座が指定された場合は法人の所属を検証し、未指定時は既存値を維持する
         Long nextBankAccountId = bp.getPaidBankAccountId();
@@ -983,17 +985,6 @@ public class GlAutoPostingServiceImpl implements GlAutoPostingService {
                 && (req.getPaidBankAccountId() == null || req.getPaidBankAccountId().equals(bp.getPaidBankAccountId()))
                 && (req.getBankTransferFee() == null
                 || req.getBankTransferFee().setScale(0, RoundingMode.DOWN).compareTo(savedFee) == 0);
-    }
-
-    private void assertMonthOpenForAmountChange(Long id, BpPaymentTaxUpdateRequest req, String tenantId) {
-        BpPayment current = req.getAmount() == null ? null : bpPaymentMapper.selectByIdForTenant(id, tenantId);
-        if (current == null || !isAmountChanged(current, req) || current.getWorkRecordId() == null) {
-            return;
-        }
-        WorkRecord wr = workRecordMapper.selectByIdForTenant(current.getWorkRecordId(), tenantId);
-        if (wr != null && wr.getWorkMonth() != null) {
-            monthlyClosingService.assertOpenForUpdate(tenantId, wr.getWorkMonth());
-        }
     }
 
     /** 税抜金額が送られ、今の金額と違うか（#1906）。 */
