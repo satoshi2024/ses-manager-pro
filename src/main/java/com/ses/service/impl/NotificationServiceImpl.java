@@ -326,6 +326,15 @@ public class NotificationServiceImpl implements NotificationService {
     }
 
     @Override
+    public Notification findVisible(Long notificationId, Long userId) {
+        List<Long> ids = scopedIds();
+        // 組織スコープが未配線の時は、一覧と同じく組織の条件を付けない。
+        boolean fullAccess = ids == null || organizationScopeService.hasFullAccess();
+        return notificationMapper.selectVisibleScopedByTenant(
+                explicitTenantId(), notificationId, userId, fullAccess, ids);
+    }
+
+    @Override
     public void markRead(Long notificationId, Long userId) {
         List<Long> ids = scopedIds();
         String tenantId = explicitTenantId();

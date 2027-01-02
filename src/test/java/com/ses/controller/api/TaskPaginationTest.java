@@ -2,7 +2,7 @@ package com.ses.controller.api;
 
 import com.baomidou.mybatisplus.extension.plugins.pagination.Page;
 import com.ses.dto.task.TaskListDto;
-import com.ses.mapper.NotificationMapper;
+import com.ses.service.NotificationService;
 import com.ses.service.TaskService;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
@@ -33,7 +33,7 @@ class TaskPaginationTest {
     private TaskService taskService;
 
     @MockitoBean
-    private NotificationMapper notificationMapper;
+    private NotificationService notificationService;
 
     @Test
     @WithMockUser(username = "1", roles = "営業")

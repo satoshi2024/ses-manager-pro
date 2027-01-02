@@ -198,6 +198,19 @@ public interface NotificationMapper extends BaseMapper<Notification> {
     long countVisibleByTenant(@Param("tenantId") String tenantId, @Param("notificationId") Long notificationId,
                               @Param("userId") Long userId);
 
+    /**
+     * 一覧に出る通知を 1 件だけ引く。見えない通知（他人宛・menu の権限なし・組織の範囲外・他 tenant）は null。
+     * 条件は一覧（{@code selectPageForUserScopedByTenant}）と同じ定数を使い、番号の直接指定で一覧より広く読めないようにする。
+     */
+    @Select("<script>SELECT n.* FROM t_notification n LEFT JOIN sys_user u ON u.id = #{userId} "
+            + "WHERE n.tenant_id = #{tenantId} AND n.id = #{notificationId} AND ("
+            + "(n.recipient_user_id = #{userId} AND " + SELF_VISIBLE + ") OR "
+            + "(n.recipient_user_id IS NULL AND " + BROADCAST_VISIBLE + ORG_SCOPE_BROADCAST + "))</script>")
+    Notification selectVisibleScopedByTenant(@Param("tenantId") String tenantId,
+                                             @Param("notificationId") Long notificationId,
+                                             @Param("userId") Long userId, @Param("fullAccess") boolean fullAccess,
+                                             @Param("organizationIds") List<Long> organizationIds);
+
     @Insert("<script>INSERT INTO t_notification_read (notification_id, user_id, read_at) " + "SELECT n.id, CAST(#{userId} AS DECIMAL(19,0)), CURRENT_TIMESTAMP FROM t_notification n LEFT JOIN sys_user u ON u.id = #{userId} WHERE n.tenant_id = #{tenantId} AND n.recipient_user_id = #{userId} AND " + SELF_VISIBLE + " AND NOT EXISTS (SELECT 1 FROM t_notification_read r WHERE r.notification_id = n.id AND r.user_id = #{userId})"
             + " UNION ALL " + "SELECT n.id, CAST(#{userId} AS DECIMAL(19,0)), CURRENT_TIMESTAMP FROM t_notification n LEFT JOIN sys_user u ON u.id = #{userId} WHERE n.tenant_id = #{tenantId} AND n.recipient_user_id IS NULL AND " + BROADCAST_VISIBLE + " AND NOT EXISTS (SELECT 1 FROM t_notification_read r WHERE r.notification_id = n.id AND r.user_id = #{userId})" + "</script>")
     int markAllReadForUserByTenant(@Param("tenantId") String tenantId, @Param("userId") Long userId);
