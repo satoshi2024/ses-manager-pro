@@ -31,6 +31,9 @@ class BpCompanyApiControllerTest {
     @Autowired
     private BpCompanyService bpCompanyService;
 
+    @Autowired
+    private com.ses.mapper.BpBankAccountMapper bankAccountMapper;
+
     @Test
     @WithMockUser(roles = "管理者")
     @DisplayName("取引停止(SUSPENDED)のBP会社がAutocomplete候補APIの検索結果からSQLレベルで除外されることの検証")
@@ -126,6 +129,17 @@ class BpCompanyApiControllerTest {
                 company.getId(), "みずほ銀行", "本店", "ORDINARY", "1234567890", "テストタロウ",
                 java.time.LocalDate.of(2026, 1, 1), null);
 
+        mockMvc.perform(put("/api/bp-companies/{id}/bank-accounts/{accountId}/approval",
+                        company.getId(), account.getId())
+                        .with(csrf())
+                        .contentType("application/json")
+                        .content("{\"approved\":true}"))
+                .andExpect(status().isForbidden());
+
+        // #1630: 登録した本人は承認できない。別の人が登録した口座なら承認できる
+        com.ses.entity.BpBankAccount registered = bankAccountMapper.selectById(account.getId());
+        registered.setRegisteredBy(registered.getRegisteredBy() + 1);
+        bankAccountMapper.updateById(registered);
         mockMvc.perform(put("/api/bp-companies/{id}/bank-accounts/{accountId}/approval",
                         company.getId(), account.getId())
                         .with(csrf())

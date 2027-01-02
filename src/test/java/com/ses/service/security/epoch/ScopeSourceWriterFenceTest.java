@@ -74,6 +74,9 @@ class ScopeSourceWriterFenceTest {
             ENGINEER_ACCOUNT_LINK_SERVICE_IMPL, "EngineerAccountLinkMapper#deleteByIdForTenant", 1,
             // #697: 解除した紐付けは履歴表へ移してから外す（同じlock下・同じtransaction）。
             ENGINEER_ACCOUNT_LINK_SERVICE_IMPL, "EngineerAccountLinkMapper#insertHistoryByIdForTenant", 1,
+            // #1757: 利用者の削除・ロール変更で、社内の利用者本人の行を終わりにする（resigned_at。述語外の列）。
+            // lockした行をversionのCASで書き、epochは先に行う紐付けの解除が進める。
+            ENGINEER_ACCOUNT_LINK_SERVICE_IMPL, "EngineerMapper#updateResignedAtForTenant", 1,
             // 会計履歴（rank 11）は呼出元の要員行X lock配下で書く。
             ENGINEER_SERVICE_IMPL, "EngineerAccountingHistoryMapper#updateById", 1,
             ENGINEER_SERVICE_IMPL, "EngineerAccountingHistoryMapper#closeCurrent", 1,
@@ -87,6 +90,10 @@ class ScopeSourceWriterFenceTest {
             // 提案作成 Bench→提案中、契約有効化 →稼動中、idle解除 →Bench、
             // idle解除で進行中提案が残る場合 稼動中→提案中（#1219。稼動契約が無いのに稼動中のままにしない）。
             "com/ses/service/impl/EngineerStatusServiceImpl.java", "EngineerMapper#updateById", 4,
+            // 社内の利用者本人の申請用の行の新規追加（#1757）。organization_id は空で、既存の行は書かない。
+            // 利用者行（rank 3）をlockした後に追加し、同じtransactionの紐付け（EngineerAccountLinkServiceImpl#link）が
+            // 要員行（rank 7）をlockしてepochを進め、scopeを無効化する。
+            "com/ses/service/selfservice/StaffEmployeeRecordService.java", "EngineerMapper#insert", 1,
             // 36協定の適用区分の一括登録（#1131）。overtime_exempt_flag（述語外の列）と version だけを、tenant条件付きの
             // 列限定更新で書く。organization_id 等には触れないためepochは進めない。
             "com/ses/service/attendance/overtime/OvertimeAgreementAdminService.java", "EngineerMapper#update", 1,
