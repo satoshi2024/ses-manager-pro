@@ -236,6 +236,89 @@ class LinkedDocumentAccessIntegrationTest extends BaseIntegrationTest {
     }
 
     /** 一覧・詳細・ダウンロード・一括ZIPの可否が一致し、管理者以外は操作できない。 */
+    @ParameterizedTest
+    @CsvSource({"管理者, true", "営業, true", "HR, false", "マネージャー, true"})
+    void BP向けがある契約の契約書は原価を見られる人にだけ見える(String role, boolean visible) throws Exception {
+        target("BP_ORDER");
+        Long id = document("CONTRACT", "CONTRACT", contractId);
+        contractDocument(contractId, "CUSTOMER");
+        assertContractVisibility(id, role, true);
+
+        contractDocument(contractId, "BP");
+
+        assertContractVisibility(id, role, visible);
+    }
+
+    @ParameterizedTest
+    @CsvSource({"管理者, 200", "営業, 200", "HR, 403", "マネージャー, 200"})
+    void 契約書のPDFもBP向けは原価を見られる人だけが開ける(String role, int expected) throws Exception {
+        menu("contract-document", "/contract", "/api/contract-documents", "管理者", "営業", "HR", "マネージャー");
+        menuCacheService.invalidate();
+        contractWithEngineer();
+        Long customerDocument = contractDocument(contractId, "CUSTOMER");
+        Long bpDocument = contractDocument(contractId, "BP");
+
+        // PDFの実体は無いので、許可された人は権限のエラー以外になる。
+        assertThat(perform(get("/api/contract-documents/" + customerDocument + "/artifacts/source"), role).getStatus())
+                .isNotEqualTo(403);
+        for (String kind : List.of("source", "signed")) {
+            var response = perform(get("/api/contract-documents/" + bpDocument + "/artifacts/" + kind), role);
+            assertThat(response.getStatus() == 403).as(kind + response.getContentAsString(StandardCharsets.UTF_8))
+                    .isEqualTo(expected == 403);
+        }
+    }
+
+    /** #1869: 勤怠配下のBP支払は、勤怠だけを開けるHRへ原価（支払額）を出さない。 */
+    @ParameterizedTest
+    @CsvSource({"管理者, 200", "営業, 200", "HR, 403", "マネージャー, 200"})
+    void BP支払の階層は請求と原価を見られる人だけが開ける(String role, int expected) throws Exception {
+        contractWithEngineer();
+        Long workRecordId = workRecord();
+        String url = "/api/work-records/" + workRecordId + "/bp-payments";
+
+        var opened = perform(get(url), role);
+        assertThat(opened.getStatus()).as(opened.getContentAsString(StandardCharsets.UTF_8)).isEqualTo(expected);
+        int posted = perform(post(url).with(csrf()).contentType("application/json")
+                .content("{\"amount\":1000}"), role).getStatus();
+        // 許可された人は、BP会社が無いことの入力エラーまで進む。
+        assertThat(posted).isEqualTo(expected == 403 ? 403 : 400);
+    }
+
+    private void assertContractVisibility(Long documentId, String role, boolean visible) throws Exception {
+        List<Long> listed = new ArrayList<>();
+        json("/api/documents?pageSize=1000", role).get("data").get("records")
+                .forEach(row -> listed.add(row.get("id").asLong()));
+        assertThat(listed.contains(documentId)).as(role + "の一覧").isEqualTo(visible);
+        String detail = "/api/documents/" + documentId;
+        assertThat(perform(get(detail), role).getStatus()).as(role + "の詳細").isEqualTo(visible ? 200 : 403);
+        assertThat(perform(get(detail + "/versions/1/download"), role).getStatus())
+                .as(role + "のダウンロード").isEqualTo(visible ? 200 : 403);
+        assertThat(manifest(role).contains("files/" + documentId + "_v1_")).as(role + "の一括ZIP").isEqualTo(visible);
+        SecurityContextHolder.getContext().setAuthentication(user(role));
+        AccountingTenantContextHolder.setTenantId("default");
+        assertThat(documentService.findAccessibleDocumentIds(List.of(documentId)).contains(documentId))
+                .as(role + "の一括判定").isEqualTo(visible);
+    }
+
+    /** 契約の範囲の判定は、同じtenantの要員・案件・顧客が揃った契約だけを認める。 */
+    private void contractWithEngineer() {
+        Long engineerId = insert("INSERT INTO t_engineer (tenant_id, full_name, status, legal_entity_id) "
+                + "VALUES ('default', '確認要員', '稼動中', 1)");
+        Long projectId = insert("INSERT INTO t_project (project_name, customer_id, legal_entity_id) "
+                + "VALUES ('確認案件', " + customerId + ", 1)");
+        contractId = insert("INSERT INTO t_contract (contract_no, customer_id, engineer_id, project_id, status, tenant_id, "
+                + "start_date) VALUES ('C-" + System.nanoTime() + "', " + customerId + ", " + engineerId + ", " + projectId
+                + ", '稼動中', 'default', DATE '2026-04-01')");
+    }
+
+    private Long contractDocument(Long contractId, String audience) {
+        Long templateId = insert("INSERT INTO m_contract_template (name, contract_type, html_content, version, active_flag, "
+                + "audience) VALUES ('確認', '準委任', '<p>x</p>', 1, 1, '" + audience + "')");
+        return insert("INSERT INTO t_contract_document (contract_id, template_id, template_version, rendered_html, status, "
+                + "recipient_name, recipient_email) VALUES (" + contractId + ", " + templateId
+                + ", 1, '<p>x</p>', '下書き', '確認', 'a@example.invalid')");
+    }
+
     private void assertVisibility(Long documentId, String role, boolean visible) throws Exception {
         // 番号の前方一致（1 と 13 など）で別の文書を拾わないよう、区切りまで含めて探す。
         String zipEntry = "files/" + documentId + "_v1_";

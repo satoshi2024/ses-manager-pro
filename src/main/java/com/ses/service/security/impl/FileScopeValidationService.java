@@ -394,6 +394,13 @@ public class FileScopeValidationService {
                 if (documentType != null && hiddenTypes.contains(documentType)) {
                     throw BusinessException.of(403, "error.forbidden");
                 }
+                // #1869: BP向けの契約書は委託料（原価）を載せるため、原価を見られない利用者へは渡さない。
+                if (linkedDocumentAccess != null
+                        && com.ses.service.document.LinkedDocumentAccess.CONTRACT_TYPE.equals(documentType)
+                        && !linkedDocumentAccess.hiddenBpContractIds(
+                                List.of(documentVersion.getDocumentId())).isEmpty()) {
+                    throw BusinessException.of(403, "error.forbidden");
+                }
                 DocumentLinkMapper linkMapper = documentLinkMapperProvider.getIfAvailable();
                 if (linkMapper != null) {
                     List<DocumentLink> links = linkMapper.selectList(

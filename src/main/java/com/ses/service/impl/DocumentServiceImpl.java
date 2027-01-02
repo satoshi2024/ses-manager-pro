@@ -2026,6 +2026,13 @@ private final com.ses.mapper.SalesOrderMapper salesOrderMapper;
     @org.springframework.beans.factory.annotation.Autowired(required = false)
     private com.ses.service.document.LinkedDocumentAccess linkedDocumentAccess;
 
+    /** 原価を見られない利用者へ見せない契約書か（#1869）。 */
+    private boolean isHiddenBpContract(Document doc) {
+        return linkedDocumentAccess != null
+                && com.ses.service.document.LinkedDocumentAccess.CONTRACT_TYPE.equals(doc.getDocumentType())
+                && !linkedDocumentAccess.hiddenBpContractIds(List.of(doc.getId())).isEmpty();
+    }
+
     private Set<String> hiddenLinkedDocumentTypes() {
         return linkedDocumentAccess == null
                 ? com.ses.service.document.LinkedDocumentAccess.allRuledDocumentTypes()
@@ -2131,6 +2138,15 @@ private final com.ses.mapper.SalesOrderMapper salesOrderMapper;
         }
         if (linkCheckedDocs.isEmpty()) {
             return accessible;
+        }
+        if (linkedDocumentAccess != null) {
+            Set<Long> hiddenBpContracts = linkedDocumentAccess.hiddenBpContractIds(linkCheckedDocs.stream()
+                    .filter(doc -> com.ses.service.document.LinkedDocumentAccess.CONTRACT_TYPE.equals(doc.getDocumentType()))
+                    .map(Document::getId).toList());
+            linkCheckedDocs.removeIf(doc -> hiddenBpContracts.contains(doc.getId()));
+            if (linkCheckedDocs.isEmpty()) {
+                return accessible;
+            }
         }
         List<Long> linkDocIds = linkCheckedDocs.stream().map(Document::getId).toList();
         List<DocumentLink> allLinks = documentLinkMapper.selectList(new LambdaQueryWrapper<DocumentLink>()
@@ -2248,6 +2264,9 @@ private final com.ses.mapper.SalesOrderMapper salesOrderMapper;
         // NF01 二者確認の可視性（DocumentEvidenceEligibility#visibleEvidenceCandidate。ENGINEER link の data scope だけを見る）も
         // 同じ規則へ合わせ直す。DocumentEvidenceEligibilityTest が source を読んで SKILL_SHEET が無いことを固定している（RB-NF01 D-P3-1）。
         boolean isHr = com.ses.common.util.SecurityUtils.isHrRole();
+        if (isHiddenBpContract(doc)) {
+            throw BusinessException.of(403, "error.forbidden");
+        }
         if (isHr) {
             if (Set.of("ORDER_RECEIVED", "ORDER_ACKNOWLEDGEMENT", "ACCEPTANCE").contains(doc.getDocumentType())) {
                 throw BusinessException.of(403, "error.forbidden");
@@ -2668,6 +2687,9 @@ private final com.ses.mapper.SalesOrderMapper salesOrderMapper;
         Set<String> hiddenLinkedTypes = hiddenLinkedDocumentTypes();
         if (!hiddenLinkedTypes.isEmpty()) {
             wrapper.notIn(Document::getDocumentType, hiddenLinkedTypes);
+        }
+        if (linkedDocumentAccess != null) {
+            linkedDocumentAccess.excludeBpContracts(wrapper);
         }
         if (linkedDocumentAccess != null && !dataScopeService.isScoped()) {
             linkedDocumentAccess.excludeOrphans(wrapper, currentTenant(null));
