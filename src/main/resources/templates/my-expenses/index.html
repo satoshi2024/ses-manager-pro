@@ -246,6 +246,11 @@
                 </div>
                 <div class="modal-body p-4">
                     <p class="text-muted small mb-3" th:text="#{my.expense.receipt.help}">領収書はウイルススキャン後に登録されます。安全確認ができないファイルは登録できません。</p>
+                    <!-- カメラの直接起動（#1878）。対応するブラウザーだけで my-expenses.js が表示する -->
+                    <button type="button" id="receipt-camera-btn" class="btn btn-outline-primary w-100 mb-3 d-none">
+                        <i class="bi bi-camera me-1"></i><th:block th:text="#{my.expense.receipt.takePhoto}">写真を撮る</th:block>
+                    </button>
+                    <input type="file" id="receipt-camera" class="d-none" accept="image/*" capture="environment" th:aria-label="#{my.expense.receipt.takePhoto}">
                     <input type="file" id="receipt-file" class="form-control form-control-dark bg-secondary text-white border-dark" accept=".pdf,.png,.jpg,.jpeg" th:aria-label="#{my.expense.receipt.attach}">
                     <div id="receipt-progress" class="d-none mt-3">
                         <div class="spinner-border spinner-border-sm text-primary me-2" role="status"></div>

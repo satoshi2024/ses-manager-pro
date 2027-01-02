@@ -16,6 +16,7 @@ document.addEventListener('DOMContentLoaded', () => {
         document.getElementById('receipt-progress').classList.add('d-none');
         document.getElementById('receipt-upload-btn').disabled = false;
     });
+    initReceiptCamera();
     // #640: 経費日は当日まで（サーバーでも同じ検証を行う）。サーバーの今日は Asia/Tokyo
     // 基準のため、ブラウザの現地日付ではなく Asia/Tokyo の今日で max を決める。
     const tokyo = Object.fromEntries(new Intl.DateTimeFormat('en-US', {
@@ -357,6 +358,45 @@ function openReceiptModal(id) {
     new bootstrap.Modal(document.getElementById('receiptModal')).show();
 }
 
+// #1878: スマートフォンではカメラを直接起動して撮れるようにする。capture に対応しないブラウザー（PC）では
+// 同じファイル選択の画面が開くだけなので、ボタンは隠したままにする。
+function initReceiptCamera() {
+    if (!('capture' in HTMLInputElement.prototype)) return;
+    const camera = document.getElementById('receipt-camera');
+    const button = document.getElementById('receipt-camera-btn');
+    button.classList.remove('d-none');
+    button.addEventListener('click', () => camera.click());
+    camera.addEventListener('change', () => {
+        const photo = camera.files && camera.files[0];
+        if (!photo) return; // 撮らずに戻った時は、選択済みのファイルを残す
+        const error = receiptFileError(photo, SES.i18n.t('my.expense.receipt.photoTooLarge',
+            '写真が10MBを超えています。カメラの設定で写真のサイズ（画素数）を小さくして、撮り直してください'));
+        if (error) {
+            SES.toast.error(error);
+        } else {
+            // 送るファイルは #receipt-file の1つだけにし、撮った写真の名前もその欄に出す。FileList をそのまま渡すと
+            // 下の value = '' で両方の欄が空になるブラウザーがあるため、新しい FileList に入れ直す。
+            const selected = new DataTransfer();
+            selected.items.add(photo);
+            document.getElementById('receipt-file').files = selected.files;
+        }
+        camera.value = ''; // 続けて撮り直しても change が起きるようにする
+    });
+}
+
+// 送る前の検査。問題が無ければ null。サーバー側でも同じ検証を行う。
+function receiptFileError(file, tooLargeMessage) {
+    // 許可形式（PDF/PNG/JPEG）以外を弾く（#474）。
+    const receiptTypes = { pdf: 'application/pdf', png: 'image/png', jpg: 'image/jpeg', jpeg: 'image/jpeg' };
+    const extension = (file.name.split('.').pop() || '').toLowerCase();
+    if (!receiptTypes[extension] || (file.type && file.type !== receiptTypes[extension])) {
+        return SES.i18n.t('my.expense.receipt.invalidType', '領収書はPDF・PNG・JPEG形式のファイルを選択してください');
+    }
+    // #1135: 上限（サーバーの max-file-size=10MB）超過は送る前に理由と上限を示す。
+    if (file.size > 10 * 1024 * 1024) return tooLargeMessage;
+    return null;
+}
+
 function uploadReceipt() {
     const id = document.getElementById('receiptModal').dataset.expenseId;
     const fileInput = document.getElementById('receipt-file');
@@ -365,16 +405,9 @@ function uploadReceipt() {
         SES.toast.error(SES.i18n.t('my.expense.receipt.selectFile', 'ファイルを選択してください'));
         return;
     }
-    // 画面側でも許可形式（PDF/PNG/JPEG）以外を送る前に弾く（サーバー側でも同じ検証を行う。#474）。
-    const receiptTypes = { pdf: 'application/pdf', png: 'image/png', jpg: 'image/jpeg', jpeg: 'image/jpeg' };
-    const extension = (file.name.split('.').pop() || '').toLowerCase();
-    if (!receiptTypes[extension] || (file.type && file.type !== receiptTypes[extension])) {
-        SES.toast.error(SES.i18n.t('my.expense.receipt.invalidType', '領収書はPDF・PNG・JPEG形式のファイルを選択してください'));
-        return;
-    }
-    // #1135: 上限（サーバーの max-file-size=10MB）超過は送る前に理由と上限を示す。
-    if (file.size > 10 * 1024 * 1024) {
-        SES.toast.error(SES.i18n.t('my.expense.receipt.tooLarge', 'ファイルは10MB以下にしてください'));
+    const error = receiptFileError(file, SES.i18n.t('my.expense.receipt.tooLarge', 'ファイルは10MB以下にしてください'));
+    if (error) {
+        SES.toast.error(error);
         return;
     }
     document.getElementById('receipt-progress').classList.remove('d-none');
