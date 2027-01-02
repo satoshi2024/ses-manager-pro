@@ -78,6 +78,15 @@ class TrainingCourseMasterServiceImplTest {
     }
 
     @Test
+    void 前後の空白を除いて保存し重複を比べる() {
+        var created = service.create(new TrainingCourseMasterService.TrainingCourseCommand("default", " AWS社　", "AWS研修 ",
+                null, new BigDecimal("1000"), null, null, 1, null, List.of()), 7L);
+
+        assertEquals("AWS社", created.provider());
+        assertEquals("AWS研修", created.name());
+    }
+
+    @Test
     void 名前を変えて他のコースと重なる更新は拒否し変えない更新は通す() {
         TrainingCourse renamed = course(11L, 1);
         renamed.setName("別の名前");

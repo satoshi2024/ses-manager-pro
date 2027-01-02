@@ -91,6 +91,28 @@ const tick = () => new Promise(resolve => setImmediate(resolve));
     assert.strictEqual(await found('tana', ''), false, '一部が同じだけでは重複にしない');
     assert.strictEqual(await duplicate({ ajax: o => o.error() })('tanaka', ''), false, '調べられない時は止めない');
 
+    // --- 取込の経験年数0（#1819） ---
+    const resume = read('modules/resume-ingestion.js').replace(/\r\n/g, '\n');
+    const yearsAt = resume.indexOf('    function yearsValue(');
+    const years = new Function(resume.slice(yearsAt, resume.indexOf('\n    }\n', yearsAt) + 6) + 'return yearsValue;')();
+    assert.deepStrictEqual(['0', '5', '', undefined].map(years), [0, 5, null, null]);
+    assert.ok(!/experienceYears \|\| ''/.test(resume) && !/xperienceYears[^\n]*\|\| null/.test(resume));
+
+    // --- 文書の期間が逆の時、前の結果を表に残さない（#1820） ---
+    {
+        const shown = {};
+        let requests = 0;
+        const $ = selector => ({ serializeArray: () => [{ name: 'startDate', value: '2027-02-01' }, { name: 'endDate', value: '2027-01-01' }],
+            html: v => { shown[selector] = v; }, text: v => { shown[selector] = v; }, empty: () => { shown[selector] = ''; } });
+        $.each = (list, f) => list.forEach((v, i) => f(i, v));
+        $.ajax = () => { requests++; };
+        new Function('$', 'SES', 'escapeHtml', 'documentRangeError', fn('document.js', 'loadDocuments') + 'loadDocuments(1);')(
+            $, { i18n: { t }, toast: { error: () => {} } }, v => v, rangeError);
+        assert.strictEqual(requests, 0);
+        assert.ok(shown['#documentTableBody'].includes('validation.dateRange'));
+        assert.strictEqual(shown['#paginationNav'], '');
+    }
+
     // --- 帳簿の範囲の前後（#1820） ---
     const books = read('modules/gl-books.js').replace(/\r\n/g, '\n');
     const from = books.indexOf('    function rangeErrorKey(');

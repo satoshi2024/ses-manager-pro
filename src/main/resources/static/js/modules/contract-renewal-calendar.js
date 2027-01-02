@@ -289,14 +289,14 @@ $(document).ready(function() {
 
         let healthHtml = '<span class="text-muted">-</span>';
         if (item.healthStatus === 'HEALTHY') {
-            healthHtml = `<span class="badge bg-success">健全 (${item.healthScore || 0}点)</span>`;
+            healthHtml = `<span class="badge bg-success">${SES.escapeHtml(SES.i18n.t('contract.renewalCalendar.health.healthy', [item.healthScore || 0]))}</span>`;
         } else if (item.healthStatus === 'WARNING') {
-            healthHtml = `<span class="badge bg-warning text-dark">注意 (${item.healthScore || 0}点)</span>`;
+            healthHtml = `<span class="badge bg-warning text-dark">${SES.escapeHtml(SES.i18n.t('contract.renewalCalendar.health.warning', [item.healthScore || 0]))}</span>`;
         } else if (item.healthStatus === 'CRITICAL') {
-            healthHtml = `<span class="badge bg-danger">危険 (${item.healthScore || 0}点)</span>`;
+            healthHtml = `<span class="badge bg-danger">${SES.escapeHtml(SES.i18n.t('contract.renewalCalendar.health.critical', [item.healthScore || 0]))}</span>`;
         }
         if (item.openCriticalIssuesCount !== undefined && item.openCriticalIssuesCount > 0) {
-            healthHtml += ` <span class="badge bg-danger">未解決P0/P1: ${item.openCriticalIssuesCount}件</span>`;
+            healthHtml += ` <span class="badge bg-danger">${SES.escapeHtml(SES.i18n.t('contract.renewalCalendar.health.openIssues', [item.openCriticalIssuesCount]))}</span>`;
         }
         if (item.avgCsatScore) {
             healthHtml += ` <span class="badge bg-info text-dark">CSAT: ${item.avgCsatScore}</span>`;

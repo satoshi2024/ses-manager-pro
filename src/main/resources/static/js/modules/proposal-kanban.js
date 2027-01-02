@@ -548,7 +548,7 @@ function openSkillSheetModal(proposalId) {
             res.data.forEach(t => $template.append(`<option value="${t.id}">${SES.escapeHtml(t.name)}</option>`));
         }
     }).fail(function() {
-        $template.html(`<option value="STANDARD">自社標準</option>`);
+        $template.html(`<option value="STANDARD">${SES.escapeHtml(SES.i18n.t('kanban.proposal.skillsheet.template.standard'))}</option>`);
     });
 
     $('#skillsheet-format').val('PDF');

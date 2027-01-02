@@ -268,6 +268,7 @@ class DispatchOfficeServiceImplTest {
         DispatchOfficeSaveRequest fullWidth = request("全角番号事業所", LEGAL_ENTITY_ID, false);
         fullWidth.setLicenseNumber("派１３－１２３４５６");
         DispatchOffice office = dispatchOfficeService.createOffice(fullWidth);
+        assertThat(office.getLicenseNumber()).isEqualTo("派13-123456");
 
         jdbcTemplate.update("UPDATE m_dispatch_office SET license_number = ? WHERE id = ?", "旧番号", office.getId());
         DispatchOfficeSaveRequest keep = request("全角番号事業所", LEGAL_ENTITY_ID, false);

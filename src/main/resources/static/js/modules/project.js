@@ -571,7 +571,7 @@ function runProjectMatching(projectId) {
                                     <div>
                                         <h6 class="text-white fw-bold mb-1">
                                             ${match.isExternalBp ? 
-                                                `<span class="text-light">${SES.escapeHtml(match.engineerName)} (外部BP)</span>` : 
+                                                `<span class="text-light">${SES.escapeHtml(match.engineerName)} (${SES.escapeHtml(SES.i18n.t('search.type.bpAvailability'))})</span>` : 
                                                 !SES.menu.can('engineer') ? `<span class="text-light">${SES.escapeHtml(match.engineerName)}</span>` :
                                                 `<a href="/engineer/detail?id=${match.engineerId}" target="_blank" class="text-decoration-none text-light">${SES.escapeHtml(match.engineerName)}</a>`
                                             }
@@ -650,7 +650,7 @@ function promoteAndProposeBp(btnElement, bpAvailabilityId, projectId, score, pri
     // Disable the button to prevent multiple clicks
     const btn = $(btnElement);
     const originalHtml = btn.html();
-    btn.html('<span class="spinner-border spinner-border-sm" role="status" aria-hidden="true"></span> 処理中...').prop('disabled', true);
+    btn.html('<span class="spinner-border spinner-border-sm" role="status" aria-hidden="true"></span> ' + SES.escapeHtml(SES.i18n.t('common.processing'))).prop('disabled', true);
     
     // First, promote the BP to an Engineer
     $.ajax({

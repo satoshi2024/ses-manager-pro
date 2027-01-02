@@ -56,6 +56,7 @@ public class TrainingCourseMasterServiceImpl implements TrainingCourseMasterServ
     @Transactional(rollbackFor = Exception.class)
     public TrainingCourseMasterView create(TrainingCourseCommand command, Long actorUserId) {
         validate(command);
+        command = trimmed(command);
         List<Long> skillIds = validateSkillIds(command.requiredSkillIds());
         TrainingCourse course = new TrainingCourse();
         course.setTenantId(tenantFor(command.tenantId()));
@@ -74,6 +75,7 @@ public class TrainingCourseMasterServiceImpl implements TrainingCourseMasterServ
     @Transactional(rollbackFor = Exception.class)
     public TrainingCourseMasterView update(Long id, TrainingCourseCommand command, Long actorUserId) {
         validate(command);
+        command = trimmed(command);
         requireExpectedVersion(command.version());
         List<Long> skillIds = validateSkillIds(command.requiredSkillIds());
         String tenantId = currentTenant();
@@ -82,7 +84,8 @@ public class TrainingCourseMasterServiceImpl implements TrainingCourseMasterServ
             throw BusinessException.of(409, "training.course.optimisticLock");
         }
         // 以前から重複している行も、提供元と名前を変えない限り直せるようにする。
-        if (!sameText(command.provider(), course.getProvider()) || !sameText(command.name(), course.getName())) {
+        if (!Objects.equals(command.provider(), course.getProvider())
+                || !Objects.equals(command.name(), course.getName())) {
             assertNotDuplicate(tenantId, command, id);
         }
         Integer activeFlag = command.activeFlag() == null ? course.getActiveFlag() : command.activeFlag();
@@ -130,8 +133,10 @@ public class TrainingCourseMasterServiceImpl implements TrainingCourseMasterServ
         }
     }
 
-    private static boolean sameText(String a, String b) {
-        return Objects.equals(a, b);
+    /** 前後の空白（全角を含む）だけが違うコースを別物として登録させない。 */
+    private static TrainingCourseCommand trimmed(TrainingCourseCommand c) {
+        return new TrainingCourseCommand(c.tenantId(), c.provider().strip(), c.name().strip(), c.description(),
+                c.costJpy(), c.periodDays(), c.capacity(), c.activeFlag(), c.version(), c.requiredSkillIds());
     }
 
     private TrainingCourse requireCourse(Long id) {

@@ -559,7 +559,7 @@ function generateAckPdf(id, btn) {
         method: 'POST',
         headers: { 'X-XSRF-TOKEN': SES.csrf.token() }
     }).then(res => {
-        if (!res.ok) return res.json().then(r => { throw new Error(r.message || 'PDF生成失敗'); });
+        if (!res.ok) return res.json().then(r => { throw new Error(r.message || SES.i18n.t('error.order.pdfGenerateFailed')); });
         return res.blob();
     }).then(() => {
         SES.toast.success(SES.i18n.t('salesOrder.msg.ackIssued'));
