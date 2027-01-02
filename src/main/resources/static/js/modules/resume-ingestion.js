@@ -235,6 +235,12 @@
         INFERRED: ['resumeIngestion.js.note.inferred', '推定', 'bg-warning text-dark'],
         CORRECTED: ['resumeIngestion.js.note.corrected', '補正', 'bg-info text-dark']
     };
+    /** 経験年数。0年は未入力と区別して保存する（#1819）。 */
+    function yearsValue(raw) {
+        const years = parseInt(raw, 10);
+        return Number.isNaN(years) ? null : years;
+    }
+
     const SKILL_INPUTS = { name: '.skill-name', proficiency: '.skill-prof', experienceYears: '.skill-years' };
     const CAREER_INPUTS = {
         periodFrom: '.career-from', periodTo: '.career-to', projectName: '.career-project', clientIndustry: '.career-industry',
@@ -514,7 +520,7 @@
         $('#rv-japaneseLevel').val(eng.japaneseLevel || '');
         // 雇用形態はスキルシートに無い。既定値を入れず、確認者が選ぶ
         $('#rv-employmentType').val(eng.employmentType || '');
-        $('#rv-experienceYears').val(eng.experienceYears || '');
+        $('#rv-experienceYears').val(eng.experienceYears ?? '');
         $('#rv-expectedUnitPrice').val(eng.expectedUnitPrice || '');
         $('#rv-resumeSummary').val(eng.resumeSummary || '');
         $('#rv-birthDate').val(eng.birthDate || '');
@@ -571,7 +577,7 @@
                         <option value="中級"${s.proficiency === '中級' ? ' selected' : ''}>${SES.escapeHtml(t('enum.proficiency.intermediate', '中級'))}</option>
                         <option value="上級"${s.proficiency === '上級' ? ' selected' : ''}>${SES.escapeHtml(t('enum.proficiency.advanced', '上級'))}</option>
                     </select>
-                    <input type="number" class="form-control form-control-sm bg-dark border-secondary text-light skill-years" value="${s.experienceYears || ''}" min="0" style="max-width:80px;" placeholder="${SES.escapeHtml(t('resumeIngestion.js.skill.years', '年数'))}">
+                    <input type="number" class="form-control form-control-sm bg-dark border-secondary text-light skill-years" value="${s.experienceYears ?? ''}" min="0" style="max-width:80px;" placeholder="${SES.escapeHtml(t('resumeIngestion.js.skill.years', '年数'))}">
                     <button type="button" class="btn btn-sm btn-outline-danger text-nowrap" onclick="$(this).closest('.skill-row').remove(); window.riRefreshCheckSummary && window.riRefreshCheckSummary();">${SES.escapeHtml(t('resumeIngestion.js.skill.delete', '削除'))}</button>
                 </div>
                 <div class="ri-notes"></div>
@@ -637,7 +643,7 @@
                 skills.push({
                     name: name,
                     proficiency: $(this).find('.skill-prof').val() || null,
-                    experienceYears: parseInt($(this).find('.skill-years').val()) || null,
+                    experienceYears: yearsValue($(this).find('.skill-years').val()),
                     notes: collectNotes($(this))
                 });
             }
@@ -667,7 +673,7 @@
                 gender: $('#rv-gender').val() || null,
                 japaneseLevel: $('#rv-japaneseLevel').val() || null,
                 employmentType: $('#rv-employmentType').val() || null,
-                experienceYears: parseInt($('#rv-experienceYears').val()) || null,
+                experienceYears: yearsValue($('#rv-experienceYears').val()),
                 expectedUnitPrice: parseFloat($('#rv-expectedUnitPrice').val()) || null,
                 resumeSummary: $('#rv-resumeSummary').val().trim() || null,
                 birthDate: $('#rv-birthDate').val() || null,

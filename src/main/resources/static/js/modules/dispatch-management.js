@@ -75,6 +75,10 @@ function renderDispatchOffices(list) {
             ? ' <span class="status-badge status-primary">' + SES.i18n.t('dispatchMgmt.badge.default') + '</span>' : '';
         const legalEntity = office.legalEntityId != null
             ? '<div class="text-muted small">' + SES.i18n.t('dispatchMgmt.field.legalEntityId') + ': ' + SES.escapeHtml(dispatchLegalEntityName(office.legalEntityId)) + '</div>' : '';
+        const expired = !inactive && office.licenseValidTo
+            && office.licenseValidTo < new Date().toLocaleDateString('sv-SE');
+        const expiredBadge = expired
+            ? ' <span class="status-badge status-danger">' + SES.escapeHtml(SES.i18n.t('dispatchMgmt.license.expiredBadge')) + '</span>' : '';
         const statusBadge = inactive
             ? '<span class="status-badge status-secondary">' + SES.i18n.t('dispatchMgmt.status.inactive') + '</span>'
             : '<span class="status-badge status-success">' + SES.i18n.t('dispatchMgmt.status.active') + '</span>';
@@ -87,7 +91,7 @@ function renderDispatchOffices(list) {
                 <td class="py-3 text-muted">${SES.escapeHtml(office.address || '-')}</td>
                 <td class="py-3 text-muted text-nowrap">${SES.escapeHtml(office.phone || '-')}</td>
                 <td class="py-3 text-muted text-nowrap">${SES.escapeHtml(office.licenseNumber || '-')}</td>
-                <td class="py-3 text-muted text-nowrap">${SES.escapeHtml(office.licenseValidTo || '-')}</td>
+                <td class="py-3 text-muted text-nowrap">${SES.escapeHtml(office.licenseValidTo || '-')}${expiredBadge}</td>
                 <td class="py-3 text-muted text-nowrap">${office.fiscalYearEndMonth != null ? SES.escapeHtml(String(office.fiscalYearEndMonth)) : '-'}</td>
                 <td class="py-3 text-nowrap">${statusBadge}</td>
                 <td class="px-4 py-3 text-end"><div class="d-flex flex-wrap justify-content-end align-items-center gap-1">

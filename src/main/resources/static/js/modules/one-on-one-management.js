@@ -55,7 +55,7 @@ function render(rows) {
         body.innerHTML = `<tr><td colspan="7" class="text-center py-4 text-muted">${SES.escapeHtml(SES.i18n.t('oneOnOne.noData', '該当する1on1はありません'))}</td></tr>`;
     } else {
     body.innerHTML = rows.map(r => `<tr>
-        <td class="text-nowrap">${SES.escapeHtml(r.engineerName || '')}</td>
+        <td class="text-nowrap">${SES.escapeHtml(r.engineerName || SES.i18n.t('oneOnOne.engineerDeleted'))}</td>
         <td class="text-nowrap">${SES.escapeHtml(r.counterpartName || '')}</td>
         <td style="min-width: 120px;">${(r.candidateDates || []).map(d => `<span class="text-nowrap">${SES.escapeHtml(d)}</span>`).join(', ')}</td>
         <td class="text-nowrap">${SES.escapeHtml(r.scheduledAt ? String(r.scheduledAt).replace('T', ' ').substring(0, 16) : '—')}</td>
@@ -86,7 +86,7 @@ function openDetail(id) {
         // 取消は申請・日程確定のみ（取消済・実施済には出さない。#519）
         const canCancel = r.status === '申請' || r.status === '日程確定';
         let html = `<dl class="row mb-2">
-            <dt class="col-3">${SES.escapeHtml(SES.i18n.t('oneOnOne.engineerName', '要員名'))}</dt><dd class="col-9">${SES.escapeHtml(r.engineerName || '')}</dd>
+            <dt class="col-3">${SES.escapeHtml(SES.i18n.t('oneOnOne.engineerName', '要員名'))}</dt><dd class="col-9">${SES.escapeHtml(r.engineerName || SES.i18n.t('oneOnOne.engineerDeleted'))}</dd>
             <dt class="col-3">${SES.escapeHtml(SES.i18n.t('oneOnOne.counterpart', '相手'))}</dt><dd class="col-9">${SES.escapeHtml(r.counterpartName || '')}</dd>
             <dt class="col-3">${SES.escapeHtml(SES.i18n.t('oneOnOne.dates', '候補日'))}</dt><dd class="col-9">${SES.escapeHtml((r.candidateDates || []).join(', '))}</dd>
             <dt class="col-3">${SES.escapeHtml(SES.i18n.t('oneOnOne.status', '状態'))}</dt><dd class="col-9">${oneOnOneStatusBadge(r.status)}</dd>
@@ -247,6 +247,10 @@ function initCreateOneOnOne() {
             .map(input => input.value).filter(Boolean);
         if (!engineer.value || !counterpart.value || !dates.length) {
             SES.toast.error(SES.i18n.t('oneOnOne.new.required'));
+            return;
+        }
+        if (new Set(dates).size !== dates.length) {
+            SES.toast.error(SES.i18n.t('error.oneOnOne.duplicateDates'));
             return;
         }
         submit.disabled = true;

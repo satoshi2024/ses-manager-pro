@@ -17,6 +17,8 @@ function focusWorkRecord() {
 // 表に表示中の対象月。対象月欄だけ変えて検索していない状態で、表示中の行を別の月へ
 // 保存・確定しないための正本（#619）。
 let workRecordDisplayedMonth = null;
+// 絞り込み無しで0件だった月（確定する実績が無い。#1821）
+let workRecordMonthEmpty = false;
 
 $(document).ready(function() {
     const query = new URLSearchParams(window.location.search);
@@ -82,6 +84,7 @@ function loadWorkRecords(requestedPage) {
                 }
 
                 workRecordDisplayedMonth = month;
+                workRecordMonthEmpty = total === 0 && !keyword && !status;
                 renderWorkRecords(records, month);
                 renderWorkRecordPagination(pageData);
                 focusWorkRecord();
@@ -473,6 +476,10 @@ function confirmMonth() {
     // 取得中・取得失敗で表示中の月が無い時は、対象月欄へ落とさず確定させない。
     const month = workRecordDisplayedMonth;
     if (!month) return;
+    if (workRecordMonthEmpty) {
+        Toast.info(SES.i18n.t('workRecord.confirm.empty', { month }));
+        return;
+    }
 
     Swal.fire({
         title: SES.i18n.t('workRecord.confirm.title'),

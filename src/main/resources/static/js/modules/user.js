@@ -227,6 +227,7 @@ $(document).on('change', '#user-role', function () {
     toggleUserOrganization();
 });
 
+let userSaving = false; // 確認の途中の押し直しで二重に送らない（#1820）
 let editingUserVersion = null; // 編集画面を開いた時の版（#1696）
 
 function editUser(id) {
@@ -255,6 +256,26 @@ function editUser(id) {
                 Toast.error(SES.i18n.t('common.msg.fetchFail'));
             }
         }
+    });
+}
+
+/**
+ * 登録の前に、同じログインIDが使われていないかを調べる（#1820）。
+ * 確認コードを入れた後で重複と分かるのを避けるための案内で、最終の判定はサーバーが行う。
+ */
+function findDuplicateUsername(username, id) {
+    return new Promise(function (resolve) {
+        $.ajax({
+            url: '/api/users', method: 'GET', data: { username: username, current: 1, size: 100 },
+            success: function (res) {
+                const rows = res && res.code === 200 && res.data ? res.data.records || [] : [];
+                resolve(rows.some(function (u) {
+                    return String(u.id) !== String(id || '')
+                        && String(u.username).toLowerCase() === username.toLowerCase();
+                }));
+            },
+            error: function () { resolve(false); }
+        });
     });
 }
 
@@ -311,7 +332,20 @@ function saveUser() {
         data.organizationId = Number(organizationId);
     }
 
-    adminOperation(function (reason) {
+    if (userSaving) return;
+    userSaving = true;
+    findDuplicateUsername(username, id).then(function (duplicate) {
+        if (duplicate) {
+            Toast.error(SES.i18n.t('user.msg.usernameDuplicate'));
+            $('#user-username').focus();
+            return;
+        }
+        return submitUser(id, data, role, !!engineerId || affiliated);
+    }).finally(function () { userSaving = false; });
+}
+
+function submitUser(id, data, role, linked) {
+    return adminOperation(function (reason) {
         return $.ajax({
             url: id ? '/api/users/' + id : '/api/users',
             method: id ? 'PUT' : 'POST',
@@ -331,7 +365,7 @@ function saveUser() {
             toggleUserOrganization();
             loadUsers(1);
             if (!id) {
-                showNextStepAfterCreate(role, !!engineerId || affiliated);
+                showNextStepAfterCreate(role, linked);
             }
         } else {
             Toast.error(res.message || SES.i18n.t('common.msg.saveFail'));
@@ -395,17 +429,20 @@ function mfaResetButton(user) {
         return '';
     }
     const label = SES.escapeHtml(SES.i18n.t('user.mfaReset.button'));
-    return `<button type="button" class="btn btn-outline-secondary" title="${label}" aria-label="${label}" data-username="${SES.escapeHtml(user.username)}" onclick="openMfaReset(${user.id}, this.dataset.username)"><i class="bi bi-shield-x"></i></button>`;
+    return `<button type="button" class="btn btn-outline-secondary" title="${label}" aria-label="${label}" data-username="${SES.escapeHtml(user.username)}" data-self="${user.selfAccount === true}" onclick="openMfaReset(${user.id}, this.dataset.username, this.dataset.self === 'true')"><i class="bi bi-shield-x"></i></button>`;
 }
 
 let mfaResetConfigured = false;
+// 自分の登録の解除は許すが、間違えて押した人が気づけるように窓の中で知らせる（#1818）
+let mfaResetSelf = false;
 // 解除すると緊急用の管理者の条件を割る時の「解除した後の数」（割らない時は null）。管理者が画面で確かめて再入力する
 let mfaResetRemaining = null;
 // 緊急用の管理者の最後の1名で、解除すると誰も緊急の口座でログインできなくなる時（server は必ず拒む: error.mfaReset.lastBreakGlass）。
 // 先に「解除できない」と示して入力と送信を止め、「緊急の手続」の登録し直しへ案内する
 let mfaResetBlocked = false;
 
-function openMfaReset(id, username) {
+function openMfaReset(id, username, self) {
+    mfaResetSelf = self === true;
     mfaResetConfigured = false;
     mfaResetBlocked = false;
     $('#mfa-reset-form')[0].reset();
@@ -439,6 +476,9 @@ function renderMfaResetImpact(impact) {
     $('#mfa-reset-remaining').val('');
     $('#mfa-reset-remaining-group').toggleClass('d-none', mfaResetRemaining === null);
     const state = [];
+    if (mfaResetSelf) {
+        state.push(SES.i18n.t('user.mfaReset.self'));
+    }
     if (!impact.configured) {
         state.push(SES.i18n.t('user.mfaReset.notConfigured'));
     }

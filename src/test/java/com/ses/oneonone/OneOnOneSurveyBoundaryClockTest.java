@@ -107,6 +107,11 @@ class OneOnOneSurveyBoundaryClockTest {
                 oneOnOneService.create(engineerId, hrUser, List.of(TODAY)));
         assertEquals(400, today.getCode(), "当日は400であるべき（翌日以降のみ有効）");
 
+        // 同じ日を2回入れた時は、何が悪いかが分かる理由で断る（#1820）
+        BusinessException duplicate = assertThrows(BusinessException.class, () ->
+                oneOnOneService.create(engineerId, hrUser, List.of(TODAY.plusDays(2), TODAY.plusDays(2))));
+        assertEquals("error.oneOnOne.duplicateDates", duplicate.getMessageKey());
+
         // 翌日（today+1）は許可
         OneOnOneRequestService.OneOnOneDto ok = oneOnOneService.create(engineerId, hrUser, List.of(TODAY.plusDays(1)));
         assertNotNull(ok);

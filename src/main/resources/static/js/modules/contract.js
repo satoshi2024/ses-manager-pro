@@ -5,8 +5,10 @@ let contractLastPage = 1;
 
 // 権限の無い操作のボタンは出さない（#1782）。サーバー側の403は変えない。
 function canWriteContract(operation) {
-    const actions = $('#contract-write-permission').attr('data-actions');
-    return actions === undefined || actions.split(',').includes(operation);
+    const permission = $('#contract-write-permission');
+    if (!permission.length) return true;
+    // 許可が1つも無い時、Thymeleaf は値が空の属性ごと出さない。属性が無いのは「全て不可」（#1822）。
+    return (permission.attr('data-actions') || '').split(',').includes(operation);
 }
 
 $(document).ready(function() {
@@ -105,6 +107,17 @@ function loadContracts(page = contractCurrentPage) {
     const requestedPage = Math.max(1, Number(page) || 1);
     $('#contract-table-body').html('<tr><td colspan="8" class="text-center text-muted py-4"><div class="spinner-border spinner-border-sm me-2"></div>' + SES.i18n.t('js.common.loading') + '</td></tr>');
 
+    // 期間が逆のときは、通信エラーではなく理由を表に出す（#1819）
+    const endFrom = $('#searchForm [name="endDateFrom"]').val();
+    const endTo = $('#searchForm [name="endDateTo"]').val();
+    if (endFrom && endTo && endTo < endFrom) {
+        const reason = SES.i18n.t('validation.dateRange');
+        Toast.error(reason);
+        $('#contract-table-body').html(`<tr><td colspan="8" class="text-center text-muted py-4">${SES.escapeHtml(reason)}</td></tr>`);
+        $('#contract-pagination').empty();
+        return;
+    }
+
     const salesVal = $('#search-salesUserId').val();
     const params = {
         current: requestedPage,
@@ -153,7 +166,10 @@ function loadContracts(page = contractCurrentPage) {
             if (!err || !err.status) {
                 Toast.error(SES.i18n.t('js.common.error_network'));
             }
-            $('#contract-table-body').html(`<tr><td colspan="8" class="text-center text-muted py-4">${SES.i18n.t('js.common.error_network')}</td></tr>`);
+            // 応答がある失敗はサーバーの理由を出し、通信が切れた時だけ通信エラーにする
+            const message = err && err.responseJSON && err.responseJSON.message
+                ? err.responseJSON.message : SES.i18n.t('js.common.error_network');
+            $('#contract-table-body').html(`<tr><td colspan="8" class="text-center text-muted py-4">${SES.escapeHtml(message)}</td></tr>`);
         }
     });
 }

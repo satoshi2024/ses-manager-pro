@@ -344,7 +344,8 @@ public class CandidateServiceImpl extends ServiceImpl<CandidateMapper, Candidate
         if (!StatusConstants.CANDIDATE_STAGE_HIRED.equals(candidate.getCurrentStage())) {
             throw BusinessException.of("error.candidate.notHiredStage");
         }
-        return new CandidateEngineerInitialDto(candidate.getId(), candidate.getName(), candidate.getSkillSummary());
+        return new CandidateEngineerInitialDto(candidate.getId(), candidate.getName(), candidate.getSkillSummary(),
+                candidate.getDesiredRate());
     }
 
     @Override

@@ -132,6 +132,10 @@ async function create() {
         Toast.error(SES.i18n.t('my.oneOnOne.required', '相手と候補日を指定してください'));
         return;
     }
+    if (new Set(dates).size !== dates.length) {
+        Toast.error(SES.i18n.t('error.oneOnOne.duplicateDates'));
+        return;
+    }
     try {
         await SES.api.post('/api/my/one-on-ones', { counterpartUserId: Number(counterpartUserId), candidateDates: dates });
         Toast.success(SES.i18n.t('my.oneOnOne.created', '1on1を申請しました'));

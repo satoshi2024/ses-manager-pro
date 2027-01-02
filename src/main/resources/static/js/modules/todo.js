@@ -167,6 +167,7 @@ function renderTaskTablePagination(pageData) {
 }
 
 let editingTaskVersion = null; // 編集画面を開いた時の版（#1696）
+let editingTaskDueDate = ''; // 編集画面を開いた時の期限（#1820）
 
 function openNewTaskModal() {
     editingTaskVersion = null;
@@ -185,6 +186,7 @@ async function openEditTaskModal(el) {
     const id = ds.id || ds.taskId;
     const assigneeUserId = ds.assignee || ds.assigneeUserId;
     const dueDate = ds.dueDate || ds.due;
+    editingTaskDueDate = dueDate || '';
     const title = ds.title;
     const description = ds.description;
     const priority = ds.priority;
@@ -233,6 +235,13 @@ function loadUserOptions(selectedUserId) {
     });
 }
 
+/** 過去の期限を確かめてから保存する（#1820） */
+function confirmTaskDueDate(dueDate, before) {
+    return new Promise(resolve => SES.pastDate.confirm(
+        [{ label: SES.i18n.t('todo.task.form.due'), value: dueDate, before: before }],
+        () => resolve(true), () => resolve(false)));
+}
+
 async function saveTask() {
     const taskId = document.getElementById('task-id').value;
     const title = document.getElementById('task-title').value.trim();
@@ -250,6 +259,7 @@ async function saveTask() {
     const dueDateVal = document.getElementById('task-due-date').value;
     const dueDate = dueDateVal ? dueDateVal : null;
     const clearDueDate = taskId && !dueDateVal;
+    if (!await confirmTaskDueDate(dueDate, taskId ? editingTaskDueDate : '')) return;
 
     try {
         let res;

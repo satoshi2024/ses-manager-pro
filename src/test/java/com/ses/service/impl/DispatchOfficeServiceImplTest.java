@@ -253,6 +253,31 @@ class DispatchOfficeServiceImplTest {
                 .isEqualTo("INACTIVE");
     }
 
+    /** #1817: 許可番号の形式。以前から別の形で入っている行は、番号を変えない限り直せる。 */
+    @Test
+    void 許可番号の形が違う登録を断り_前から入っている番号は妨げない() {
+        TenantTestSecurity.bindAs("default", "HR");
+        DispatchOfficeSaveRequest invalid = request("形式違い事業所", LEGAL_ENTITY_ID, false);
+        invalid.setLicenseNumber("invalid");
+        assertThatThrownBy(() -> dispatchOfficeService.createOffice(invalid))
+                .isInstanceOfSatisfying(BusinessException.class, e -> {
+                    assertThat(e.getCode()).isEqualTo(400);
+                    assertThat(e.getMessageKey()).isEqualTo("dispatchMgmt.validation.licenseNumberFormat");
+                });
+
+        DispatchOfficeSaveRequest fullWidth = request("全角番号事業所", LEGAL_ENTITY_ID, false);
+        fullWidth.setLicenseNumber("派１３－１２３４５６");
+        DispatchOffice office = dispatchOfficeService.createOffice(fullWidth);
+        assertThat(office.getLicenseNumber()).isEqualTo("派13-123456");
+
+        jdbcTemplate.update("UPDATE m_dispatch_office SET license_number = ? WHERE id = ?", "旧番号", office.getId());
+        DispatchOfficeSaveRequest keep = request("全角番号事業所", LEGAL_ENTITY_ID, false);
+        keep.setLicenseNumber("旧番号");
+        keep.setStatus("INACTIVE");
+        keep.setVersion(office.getVersion());
+        assertThat(dispatchOfficeService.updateOffice(office.getId(), keep).getStatus()).isEqualTo("INACTIVE");
+    }
+
     private DispatchOfficeSaveRequest request(String name, Long legalEntityId, boolean defaultFlag) {
         DispatchOfficeSaveRequest request = new DispatchOfficeSaveRequest();
         request.setLegalEntityId(legalEntityId);

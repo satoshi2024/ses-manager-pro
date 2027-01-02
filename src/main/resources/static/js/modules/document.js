@@ -20,6 +20,14 @@ $(document).ready(function () {
     }
 });
 
+function documentRangeError(query) {
+    if (query.startDate && query.endDate && query.endDate < query.startDate) return 'validation.dateRange';
+    if (query.minAmount && query.maxAmount && Number(query.maxAmount) < Number(query.minAmount)) {
+        return 'error.document.amountRange';
+    }
+    return null;
+}
+
 function loadDocuments(page) {
     const formData = $('#searchForm').serializeArray();
     let queryParams = { page: page, pageSize: 20 };
@@ -28,6 +36,18 @@ function loadDocuments(page) {
             queryParams[item.name] = item.value;
         }
     });
+
+    // 期間・金額の前後が逆だと必ず0件になるため、0件と見分けられるように理由を出す（#1820）
+    const rangeError = documentRangeError(queryParams);
+    if (rangeError) {
+        const reason = SES.i18n.t(rangeError);
+        SES.toast.error(reason);
+        // 前の条件の結果を、今の条件の結果と見誤らせない
+        $('#documentTableBody').html('<tr><td colspan="10" class="text-center py-4 text-warning">' + escapeHtml(reason) + '</td></tr>');
+        $('#paginationInfo').text('');
+        $('#paginationNav').empty();
+        return;
+    }
 
     $.ajax({
         url: '/api/documents',

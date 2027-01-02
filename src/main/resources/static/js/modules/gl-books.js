@@ -272,12 +272,25 @@ $(function () {
         }).fail(GL.notifyError);
     }
 
-    /** 開始日が終了日より後なら理由を出し、前の結果を残さない（#1808）。 */
+    /** 取引日・入力日・金額の範囲が逆なら、その理由の文言keyを返す（#1808・#1820）。 */
+    function rangeErrorKey(v) {
+        if ((v.from && v.to && v.from > v.to) || (v.enteredFrom && v.enteredTo && v.enteredFrom > v.enteredTo)) {
+            return 'error.gl.validation.dateOrder';
+        }
+        if (v.min && v.max && Number(v.min) > Number(v.max)) return 'error.document.amountRange';
+        return null;
+    }
+
+    /** 範囲が逆なら理由を出し、前の結果を残さない（#1808）。入力日と金額は仕訳帳だけの条件。 */
     function periodReversed() {
-        const from = $('#bkFrom').val();
-        const to = $('#bkTo').val();
-        if (!from || !to || from <= to) return false;
-        const text = t('error.gl.validation.dateOrder');
+        const journal = currentBook === 'journal';
+        const key = rangeErrorKey({
+            from: $('#bkFrom').val(), to: $('#bkTo').val(),
+            enteredFrom: journal && $('#bkEnteredFrom').val(), enteredTo: journal && $('#bkEnteredTo').val(),
+            min: journal && $('#bkMinAmt').val(), max: journal && $('#bkMaxAmt').val()
+        });
+        if (!key) return false;
+        const text = t(key);
         GL.notifyWarn(text);
         $('#bkJournalBody, #bkLedgerBody, #bkTbBody').html(
             '<tr><td colspan="12" class="text-center text-warning py-3">' + GL.esc(text) + '</td></tr>');

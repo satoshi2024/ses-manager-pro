@@ -273,6 +273,7 @@ function loadInvoices(page = window.invoiceCurrentPage) {
                         ${inv.status === '未送付' ? `<button type="button" class="btn btn-sm btn-outline-primary text-nowrap" onclick="openDigitalInvoiceModal(${inv.id})">${SES.escapeHtml(SES.i18n.t('invoice.digital.send', '請求書送付'))}</button>` : ''}
                         ${['送付済', '一部入金', '入金済', '一部返還'].includes(inv.status) && inv.invoiceType !== 'RETURN' ? `<button type="button" class="btn btn-sm btn-outline-warning text-nowrap" onclick="createReturnInvoice(${inv.id}, '${SES.escapeHtml(inv.invoiceNo)}')">${SES.escapeHtml(SES.i18n.t('invoice.btn.return', '返還請求書'))}</button>` : ''}
                         ${['送付済', '一部入金', '入金済', '一部返還'].includes(inv.status) ? `<button type="button" class="btn btn-sm btn-outline-success text-nowrap invoice-action-payment" data-invoice-id="${inv.id}" data-invoice-no="${SES.escapeHtml(inv.invoiceNo)}" data-invoice-total="${inv.effectiveTotal != null ? inv.effectiveTotal : inv.total}">${SES.escapeHtml(inv.status === '入金済' ? SES.i18n.t('invoice.btn.paymentHistory') : SES.i18n.t('invoice.btn.payment'))}</button>` : ''}
+                        ${inv.status === '送付済' ? `<button type="button" class="btn btn-sm btn-outline-secondary text-nowrap" onclick="unsendInvoice(${inv.id}, '${SES.escapeHtml(inv.invoiceNo)}')">${SES.escapeHtml(SES.i18n.t('invoice.btn.unsendRequest', '未送付へ戻す申請'))}</button>` : ''}
                         ${isGlLedgerVisible() && inv.glEntryExists ? `<a href="/general-ledger/entries?invoiceId=${inv.id}" class="btn btn-sm btn-outline-info text-nowrap">${SES.escapeHtml(SES.i18n.t('invoice.btn.viewJournal', '仕訳'))}</a>` : ''}
                         ${invoiceDeliveryFailed(inv) ? `<button type="button" class="btn btn-sm btn-outline-danger text-nowrap invoice-action-resend">${SES.escapeHtml(SES.i18n.t('invoice.delivery.resend'))}</button>` : ''}
                         ${overdue && ['送付済', '一部入金', '一部返還'].includes(inv.status) ? `<button type="button" class="btn btn-sm btn-outline-warning text-nowrap invoice-action-reminder" data-invoice-id="${inv.id}" data-invoice-no="${SES.escapeHtml(inv.invoiceNo)}">${SES.escapeHtml(SES.i18n.t('invoice.btn.reminder'))}</button>` : ''}
@@ -362,6 +363,25 @@ function updateInvoiceStatus(id, status, requireDate = false) {
                 SES.toast.error(data.message);
             }
         });
+    });
+}
+
+// 金額を誤って送付済にした請求書を取り下げ、直して送り直せるようにする（#1825）。入金・返還のある行では出さない。
+function unsendInvoice(id, invoiceNo) {
+    Swal.fire({
+        title: SES.i18n.t('common.title.confirm'),
+        text: SES.i18n.t('invoice.confirm.unsend', { invoiceNo }),
+        icon: 'warning',
+        showCancelButton: true,
+        confirmButtonText: SES.i18n.t('invoice.btn.unsendRequest', '未送付へ戻す申請'),
+        cancelButtonText: SES.i18n.t('common.btn.cancel')
+    }).then(result => {
+        if (!result.isConfirmed) return;
+        SES.once('invoice.unsend.' + id, () =>
+            SES.api.put(`/api/invoices/${encodeURIComponent(id)}/status`, { status: '未送付', paidDate: null }).then(() => {
+                SES.toast.success(SES.i18n.t('approval.requestSubmitted', '申請を受け付けました。承認完了後に反映されます。'));
+                return loadInvoices();
+            }).catch(error => console.error(error)));
     });
 }
 
@@ -917,12 +937,15 @@ function showAgingDetail(customerId, bucket) {
         const rows = data.data || [];
         const today = asOf ? new Date(asOf) : new Date();
         let html = '<div class="table-responsive"><table class="table table-sm table-dark table-bordered"><thead><tr>'
-            + '<th>請求番号</th><th class="text-end">残高</th><th>期限</th><th class="text-end">経過日数</th></tr></thead><tbody>';
+            + '<th>' + SES.escapeHtml(SES.i18n.t('invoice.agingDetail.invoiceNo')) + '</th>'
+            + '<th class="text-end">' + SES.escapeHtml(SES.i18n.t('invoice.payment.balance')) + '</th>'
+            + '<th>' + SES.escapeHtml(SES.i18n.t('invoice.table.dueDate')) + '</th>'
+            + '<th class="text-end">' + SES.escapeHtml(SES.i18n.t('invoice.agingDetail.overdueDays')) + '</th></tr></thead><tbody>';
         rows.forEach(r => {
             let days = '';
             if (r.dueDate) {
                 const d = Math.floor((today - new Date(r.dueDate)) / 86400000);
-                days = d > 0 ? d + '日' : '-';
+                days = d > 0 ? SES.escapeHtml(SES.i18n.t('invoice.agingDetail.days', [d])) : '-';
             }
             html += `<tr><td>${SES.escapeHtml(r.invoiceNo || '')}</td>`
                 + `<td class="text-end">￥${Number(r.balance || 0).toLocaleString()}</td>`
@@ -931,7 +954,7 @@ function showAgingDetail(customerId, bucket) {
         });
         html += '</tbody></table></div>';
         if (rows.length === 0) html = '<div class="text-muted">' + SES.escapeHtml(SES.i18n.t('invoice.empty')) + '</div>';
-        Swal.fire({ title: '請求明細', html: html, width: 640, ...(SES.swal && typeof SES.swal.themeConfig === 'function' ? SES.swal.themeConfig() : {}) });
+        Swal.fire({ title: SES.i18n.t('invoice.agingDetail.title'), html: html, width: 640, ...(SES.swal && typeof SES.swal.themeConfig === 'function' ? SES.swal.themeConfig() : {}) });
     }).catch(err => SES.toast.error(SES.errorText(err)));
 }
 

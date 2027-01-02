@@ -249,6 +249,7 @@ function applyCandidateConversionPrefill() {
             if (res.code === 200 && res.data) {
                 $('#eng-fullName').val(res.data.fullName || '');
                 $('#eng-resumeSummary').val(res.data.resumeSummary || '');
+                $('#eng-expectedUnitPrice').val(res.data.expectedUnitPrice == null ? '' : Number(res.data.expectedUnitPrice));
                 bootstrap.Modal.getOrCreateInstance(document.getElementById('engineerModal')).show();
             } else {
                 prefillCandidateId = null;
@@ -549,7 +550,7 @@ function renderEngineers(records) {
         const statusBadge = `<span class="status-badge ${statusClass}">${SES.escapeHtml(statusLabel)}</span>${onLeaveBadge}${resignedBadge}`;
 
         const priceStr = eng.expectedUnitPrice ? eng.expectedUnitPrice.toLocaleString() + SES.i18n.t('engineer.expectedPrice.currency') : '-';
-        const expStr = eng.experienceYears ? eng.experienceYears + SES.i18n.t('engineer.experience.unit') : '-';
+        const expStr = eng.experienceYears != null ? eng.experienceYears + SES.i18n.t('engineer.experience.unit') : '-';
 
         const tr = `
             <tr>
@@ -622,7 +623,7 @@ function editEngineer(id) {
                 $('#eng-employmentType').val(eng.employmentType);
                 loadEngineerBpAffiliation(eng.id);
                 $('#eng-status').val(eng.status);
-                $('#eng-experienceYears').val(eng.experienceYears);
+                $('#eng-experienceYears').val(eng.experienceYears ?? '');
                 $('#eng-expectedUnitPrice').val(eng.expectedUnitPrice);
                 // 選択肢に無い現在値（無効化・期間終了・スコープ外・未読込）でも
                 // 保存でNULLに消えないよう、現在値optionを補って保持する（#268）

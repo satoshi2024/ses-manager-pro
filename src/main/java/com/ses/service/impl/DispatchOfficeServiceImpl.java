@@ -34,6 +34,9 @@ import java.util.Objects;
 @RequiredArgsConstructor
 public class DispatchOfficeServiceImpl implements DispatchOfficeService {
 
+    private static final java.util.regex.Pattern LICENSE_NUMBER =
+            java.util.regex.Pattern.compile("(派|般)\\d{2}-\\d{6}");
+
     static final String STATUS_ACTIVE = "ACTIVE";
     static final String STATUS_INACTIVE = "INACTIVE";
     /** 事業所の登録・変更を直列にするための行。法人が未設定でも必ずある、派遣の設定行（V249）を使う。 */
@@ -72,6 +75,7 @@ public class DispatchOfficeServiceImpl implements DispatchOfficeService {
         office.setTenantId(tenantId());
         assertLegalEntity(request.getLegalEntityId(), null);
         applyRequest(office, request, false);
+        office.setLicenseNumber(normalizeLicenseNumber(office.getLicenseNumber(), null));
         assertNoDuplicateOffice(office, null);
         office.setVersion(0);
         dispatchOfficeMapper.insert(office);
@@ -94,7 +98,9 @@ public class DispatchOfficeServiceImpl implements DispatchOfficeService {
         assertLegalEntity(request.getLegalEntityId(), office.getLegalEntityId());
         String previousName = office.getName();
         Long previousLegalEntityId = office.getLegalEntityId();
+        String previousLicenseNumber = office.getLicenseNumber();
         applyRequest(office, request, true);
+        office.setLicenseNumber(normalizeLicenseNumber(office.getLicenseNumber(), previousLicenseNumber));
         // 名前か法人を変えたときだけ調べる。以前から重複している行も、他の項目は直せるようにする。
         if (!Objects.equals(previousName, office.getName())
                 || !Objects.equals(previousLegalEntityId, office.getLegalEntityId())) {
@@ -107,6 +113,23 @@ public class DispatchOfficeServiceImpl implements DispatchOfficeService {
             clearOtherDefaults(office);
         }
         return dispatchOfficeMapper.selectById(office.getId());
+    }
+
+    /**
+     * 許可番号は「派13-123456」（都道府県の2桁と6桁。旧い一般派遣の「般」も可）だけを受け付ける（#1817）。
+     * 全角で入力された番号は半角にそろえて返す。
+     * 以前から別の形で入っている行も、番号を変えない限りほかの項目の変更と無効化はできる。
+     */
+    private static String normalizeLicenseNumber(String licenseNumber, String previous) {
+        if (licenseNumber == null || licenseNumber.isBlank() || licenseNumber.equals(previous)) {
+            return licenseNumber;
+        }
+        String normalized = java.text.Normalizer.normalize(licenseNumber, java.text.Normalizer.Form.NFKC)
+                .replaceAll("[\\u2010-\\u2015\\u2212\\u30FC]", "-").replaceAll("\\s", "");
+        if (!LICENSE_NUMBER.matcher(normalized).matches()) {
+            throw BusinessException.of(400, "dispatchMgmt.validation.licenseNumberFormat");
+        }
+        return normalized;
     }
 
     @Override

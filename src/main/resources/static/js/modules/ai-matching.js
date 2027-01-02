@@ -220,7 +220,7 @@ function renderSkillSummary(loadingId) {
     if (skills.length > 0) {
         html += '<ul class="mb-2 ps-3">';
         skills.slice(0, 5).forEach(s => {
-            const years = s.experienceYears
+            const years = s.experienceYears != null
                 ? ' / ' + s.experienceYears + SES.i18n.t('engineer.experience.unit') : '';
             const prof = s.proficiency ? ' (' + SES.escapeHtml(s.proficiency) + ')' : '';
             html += '<li>' + SES.escapeHtml(s.skillName) + prof + SES.escapeHtml(years) + '</li>';

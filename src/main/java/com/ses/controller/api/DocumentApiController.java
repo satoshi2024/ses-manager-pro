@@ -31,8 +31,21 @@ public class DocumentApiController {
     private final com.ses.service.DocumentExportService documentExportService;
     private final FileScopeValidationService fileScopeValidationService;
 
+    /** 期間・金額の前後が逆の検索は必ず0件になるため、0件と見分けられるよう断る（#1820）。 */
+    private static void requireRangeOrder(DocumentSearchQuery query) {
+        if (query.getStartDate() != null && query.getEndDate() != null
+                && query.getEndDate().isBefore(query.getStartDate())) {
+            throw com.ses.common.exception.BusinessException.of(400, "validation.dateRange");
+        }
+        if (query.getMinAmount() != null && query.getMaxAmount() != null
+                && query.getMaxAmount().compareTo(query.getMinAmount()) < 0) {
+            throw com.ses.common.exception.BusinessException.of(400, "error.document.amountRange");
+        }
+    }
+
     @GetMapping("/export/zip")
     public void exportZip(DocumentSearchQuery query, jakarta.servlet.http.HttpServletResponse response) throws java.io.IOException {
+        requireRangeOrder(query);
         // 他のエクスポートと同じ同時実行制限に含める（#309）。上限超過（429）はZIPヘッダを書く前に返す。
         com.ses.service.export.ExportConcurrencyLimiter.acquire();
         try {
@@ -46,6 +59,7 @@ public class DocumentApiController {
 
     @GetMapping
     public ApiResult<Page<DocumentListDTO>> list(DocumentSearchQuery query) {
+        requireRangeOrder(query);
         Page<DocumentListDTO> result = documentService.searchDocuments(query);
         return ApiResult.success(result);
     }

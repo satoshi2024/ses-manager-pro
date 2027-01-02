@@ -55,9 +55,12 @@ function extractFunction(source, name) {
 // --- #1782: 権限の無い操作のボタンを出さない
 {
     let attribute;
-    const $ = () => ({ attr: () => attribute });
+    const $ = () => ({ length: 1, attr: () => attribute });
     const can = new Function('$', extractFunction(read('contract.js'), 'canWriteContract') + 'return canWriteContract;')($);
     attribute = '';
+    assert.ok(!can('create') && !can('update') && !can('delete'));
+    // 許可が無い時は属性ごと出ない（#1822）
+    attribute = undefined;
     assert.ok(!can('create') && !can('update') && !can('delete'));
     attribute = 'create,update';
     assert.ok(can('create') && can('update') && !can('delete'));

@@ -42,6 +42,7 @@
         add('status', 'iv-filter-status');
         add('subjectName', 'iv-filter-subject-name');
         add('organizerUserId', 'iv-filter-organizer');
+        if (pendingOrganizer) params.organizerUserId = pendingOrganizer;
         const from = byId('iv-filter-from').value;
         const to = byId('iv-filter-to').value;
         // 期間を指定したときは、上のボタンより指定した期間を使う。
@@ -49,6 +50,50 @@
         if (from) params.from = from + 'T00:00:00';
         if (to) params.to = to + 'T23:59:59';
         return params;
+    }
+
+    // 検索条件をURLに残し、再読込や「戻る」で消えないようにする（#1820）。
+    // 対象の名前は個人情報なので、URL（履歴・アクセスログ）には載せない。
+    const URL_FILTERS = { subjectType: 'iv-filter-subject-type', kind: 'iv-filter-kind', status: 'iv-filter-status',
+        organizer: 'iv-filter-organizer', from: 'iv-filter-from', to: 'iv-filter-to' };
+    let pendingOrganizer = '';
+
+    function saveFiltersToUrl() {
+        const params = new URLSearchParams(window.location.search);
+        const put = (key, value) => value ? params.set(key, value) : params.delete(key);
+        Object.keys(URL_FILTERS).forEach(key => put('f.' + key, byId(URL_FILTERS[key]).value
+            || (key === 'organizer' ? pendingOrganizer : '')));
+        put('f.range', range === 'upcoming' ? '' : range);
+        const query = params.toString();
+        window.history.replaceState(window.history.state, '', window.location.pathname + (query ? '?' + query : ''));
+    }
+
+    function restoreFiltersFromUrl(params) {
+        Object.keys(URL_FILTERS).forEach(key => {
+            const value = params.get('f.' + key);
+            if (!value) return;
+            if (key === 'organizer') pendingOrganizer = /^\d+$/.test(value) ? value : '';
+            else byId(URL_FILTERS[key]).value = value;
+        });
+        const button = Array.from(document.querySelectorAll('#interview-range [data-range]'))
+            .find(b => b.dataset.range === params.get('f.range'));
+        if (button) selectRange(button);
+    }
+
+    function selectRange(button) {
+        range = button.dataset.range;
+        document.querySelectorAll('#interview-range [data-range]')
+            .forEach(b => b.classList.toggle('active', b === button));
+    }
+
+    /** 利用者の検索。期間が逆なら、0件と見せずに理由を出す。 */
+    function search() {
+        const from = byId('iv-filter-from').value;
+        const to = byId('iv-filter-to').value;
+        if (from && to && to < from) { Toast.error(t('validation.dateRange')); return; }
+        page = 1;
+        saveFiltersToUrl();
+        load();
     }
 
     function load() {
@@ -303,7 +348,8 @@
             const filter = byId('iv-filter-organizer');
             const keepFilter = filter.value;
             filter.innerHTML = options.replace('></option>', '>' + esc(SES.i18n.t('common.all', 'すべて')) + '</option>');
-            filter.value = keepFilter;
+            filter.value = pendingOrganizer || keepFilter;
+            pendingOrganizer = '';
         }).catch(report);
     }
 
@@ -671,17 +717,15 @@
         const params = new URLSearchParams(window.location.search);
         document.querySelectorAll('#interview-range [data-range]').forEach(btn =>
             btn.addEventListener('click', () => {
-                range = btn.dataset.range;
-                document.querySelectorAll('#interview-range [data-range]')
-                    .forEach(b => b.classList.toggle('active', b === btn));
-                page = 1;
-                load();
+                selectRange(btn);
+                search();
             }));
+        restoreFiltersFromUrl(params);
         loadParticipantOptions();
         loadOrganizers();
         byId('iv-subject-type').addEventListener('change', () => selectSubject('', ''));
-        byId('interview-filter').addEventListener('submit', e => { e.preventDefault(); page = 1; load(); });
-        byId('interview-filter').addEventListener('reset', () => setTimeout(() => { page = 1; load(); }, 0));
+        byId('interview-filter').addEventListener('submit', e => { e.preventDefault(); search(); });
+        byId('interview-filter').addEventListener('reset', () => { pendingOrganizer = ''; setTimeout(search, 0); });
         byId('btn-mail-refresh').addEventListener('click', loadMailHistory);
         byId('btn-delete-interview').addEventListener('click', deleteInterview);
         renderParticipants([]);
