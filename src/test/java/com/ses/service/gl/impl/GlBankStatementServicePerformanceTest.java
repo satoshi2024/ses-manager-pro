@@ -75,7 +75,8 @@ class GlBankStatementServicePerformanceTest {
         GlBankStatementServiceImpl service = new GlBankStatementServiceImpl(
                 props, scopeService, List.of(parser), importMapper, lineMapper, linkMapper, ruleMapper,
                 bankAccountMapper, accountMapper, foundationService, entryService, invoiceService,
-                expenseRequestService, invoiceMapper, bankDepositMapper, fileStorageService, clock);
+                expenseRequestService, invoiceMapper, bankDepositMapper, fileStorageService, clock,
+                mock(org.springframework.context.MessageSource.class));
 
         IssuerBankAccount account = new IssuerBankAccount();
         account.setId(10L);
@@ -157,7 +158,8 @@ class GlBankStatementServicePerformanceTest {
         GlBankStatementServiceImpl service2 = new GlBankStatementServiceImpl(
                 props, scopeService, List.of(parser), importMapper, lineMapper2, linkMapper, ruleMapper2,
                 bankAccountMapper, accountMapper, foundationService, entryService2, invoiceService,
-                expenseRequestService, invoiceMapper2, bankDepositMapper, fileStorageService, clock);
+                expenseRequestService, invoiceMapper2, bankDepositMapper, fileStorageService, clock,
+                mock(org.springframework.context.MessageSource.class));
 
         MockMultipartFile file = new MockMultipartFile("file", "sep.csv", "text/csv",
                 "dummy".getBytes(StandardCharsets.UTF_8));

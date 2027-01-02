@@ -34,10 +34,35 @@ class MissingWorkerEmploymentRuleTest {
         MessageSource messages = mock(MessageSource.class);
         when(messages.getMessage(any(), any(), any(), any(Locale.class)))
                 .thenAnswer(invocation -> {
+                    if (invocation.<String>getArgument(0).startsWith("compliance.finding.missingWorkerItem.")) {
+                        return invocation.getArgument(2);
+                    }
                     Object[] args = invocation.getArgument(1);
                     return "不足: " + (args == null || args.length == 0 ? "" : args[0]);
                 });
         rule = new MissingWorkerEmploymentRule(config, messages);
+    }
+
+    @org.junit.jupiter.api.Test
+    void 不足項目の名前も表示言語で出す_1900() {
+        org.springframework.context.support.ResourceBundleMessageSource bundle =
+                new org.springframework.context.support.ResourceBundleMessageSource();
+        bundle.setBasename("messages");
+        bundle.setDefaultEncoding("UTF-8");
+        bundle.setFallbackToSystemLocale(false);
+        SystemConfigService config = mock(SystemConfigService.class);
+        when(config.getString(any(), eq("true"))).thenReturn("true");
+        Engineer engineer = engineer();
+        engineer.setGender(null);
+        org.springframework.context.i18n.LocaleContextHolder.setLocale(Locale.ENGLISH);
+        try {
+            String message = new MissingWorkerEmploymentRule(config, bundle)
+                    .evaluate(dispatchContract(), context(engineer, List.of())).get(0).getMessage();
+            org.assertj.core.api.Assertions.assertThat(message).contains("gender", "employment terms")
+                    .doesNotContain("性別", "雇用条件");
+        } finally {
+            org.springframework.context.i18n.LocaleContextHolder.resetLocaleContext();
+        }
     }
 
     private Contract dispatchContract() {

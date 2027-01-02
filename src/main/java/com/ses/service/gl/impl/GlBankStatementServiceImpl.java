@@ -98,6 +98,8 @@ import java.util.List;
 import java.util.Map;
 import java.util.Objects;
 import java.util.Set;
+import org.springframework.context.MessageSource;
+import org.springframework.context.i18n.LocaleContextHolder;
 
 /**
  * 銀行明細CSVの取込・対応づけ・残高照合の実装（#1573）。
@@ -134,6 +136,7 @@ public class GlBankStatementServiceImpl implements GlBankStatementService {
     private final BankDepositMapper bankDepositMapper;
     private final FileStorageService fileStorageService;
     private final Clock clock;
+    private final MessageSource messageSource;
 
     /** 仕訳規則（BANK_STATEMENT_FEE / BANK_FEE_REFUND、#1573）。テスト互換のため任意注入。 */
     @org.springframework.beans.factory.annotation.Autowired(required = false)
@@ -755,6 +758,11 @@ public class GlBankStatementServiceImpl implements GlBankStatementService {
         }
     }
 
+    /** 候補の区分を付けた見出し。区分は画面の表示言語で出す（#1900）。 */
+    private String candidateLabel(String kind, Object... args) {
+        return messageSource.getMessage("gl.bank.candidate." + kind, args, LocaleContextHolder.getLocale());
+    }
+
     /**
      * 対応づけ候補。入金は未入金請求書（金額・名前カナ・日付）、出金は未払BP・経費、
      * どちらも摘要規則と口座間振替の相手明細を出す。候補は提示だけで自動確定しない。
@@ -778,7 +786,7 @@ public class GlBankStatementServiceImpl implements GlBankStatementService {
             c.setAccountCode(refundAccountCode);
             c.setAccountName(ctx.cachedAccountName(refundAccountCode));
             c.setTaxCode(refundTaxCode);
-            c.setLabel("振込手数料の戻り（" + c.getAccountName() + "の減額）");
+            c.setLabel(candidateLabel("feeRefund", c.getAccountName()));
             c.setAmount(amount);
             c.setDate(txDate);
             c.setScore(100);
@@ -795,7 +803,7 @@ public class GlBankStatementServiceImpl implements GlBankStatementService {
             c.setAccountCode(rule.getAccountCode());
             c.setAccountName(ctx.cachedAccountName(rule.getAccountCode()));
             c.setTaxCode(rule.getTaxCode());
-            c.setLabel("規則「" + rule.getPattern() + "」→ " + c.getAccountName());
+            c.setLabel(candidateLabel("rule", rule.getPattern(), c.getAccountName()));
             c.setAmount(amount);
             c.setDate(txDate);
             c.setScore(90);
@@ -849,7 +857,7 @@ public class GlBankStatementServiceImpl implements GlBankStatementService {
                 CandidateView c = new CandidateView();
                 c.setType(BankStatementLineLink.INVOICE_PAYMENT);
                 c.setTargetId(paymentId);
-                c.setLabel("既存入金 " + nzText((String) row.get("invoiceno")) + " " + nzText(custName));
+                c.setLabel(candidateLabel("existingPayment", nzText((String) row.get("invoiceno")), nzText(custName)));
                 c.setAmount(payAmt);
                 c.setDate(toLocalDate(row.get("paiddate")));
                 c.setTargetMonth((String) row.get("billingmonth"));
@@ -886,7 +894,7 @@ public class GlBankStatementServiceImpl implements GlBankStatementService {
                 CandidateView c = new CandidateView();
                 c.setType("BP_PAYMENT");
                 c.setTargetId(bpId);
-                c.setLabel("BP支払 " + (bpName == null ? "#" + bpId : bpName));
+                c.setLabel(candidateLabel("bpPayment", bpName == null ? "#" + bpId : bpName));
                 c.setAmount(gross);
                 c.setDate(toLocalDate(row.get("paiddate")));
                 // 同BP・同額が複数あっても区別できるよう対象月・要員・案件を付ける（#1663）
@@ -920,8 +928,8 @@ public class GlBankStatementServiceImpl implements GlBankStatementService {
                 c.setType("EXPENSE_REQUEST");
                 c.setTargetId(expenseId);
                 String counterpartyName = (String) row.get("counterpartyname");
-                c.setLabel("経費 " + nzText((String) row.get("expenseno")) + " " + nzText((String) row.get("category"))
-                        + (counterpartyName == null || counterpartyName.isBlank() ? "" : " " + counterpartyName));
+                c.setLabel(candidateLabel("expense", nzText((String) row.get("expenseno")) + " " + nzText((String) row.get("category"))
+                        + (counterpartyName == null || counterpartyName.isBlank() ? "" : " " + counterpartyName)));
                 c.setAmount(exAmt);
                 LocalDate paidDate = toLocalDate(row.get("paiddate"));
                 c.setDate(paidDate != null ? paidDate : toLocalDate(row.get("expensedate")));
@@ -950,7 +958,7 @@ public class GlBankStatementServiceImpl implements GlBankStatementService {
             CandidateView c = new CandidateView();
             c.setType("TRANSFER");
             c.setTargetId(other.getId());
-            c.setLabel("口座間振替の相手明細（" + other.getTxDate() + " " + nzText(other.getDescription()) + "）");
+            c.setLabel(candidateLabel("transfer", String.valueOf(other.getTxDate()), nzText(other.getDescription())));
             c.setAmount(other.getAmount());
             c.setDate(other.getTxDate());
             c.setScore(80);
@@ -1040,8 +1048,9 @@ public class GlBankStatementServiceImpl implements GlBankStatementService {
             CandidateView c = new CandidateView();
             c.setType(BankStatementLineLink.GL_ENTRY);
             c.setTargetId(entryId);
-            c.setLabel("既存仕訳 #" + nzText(row.get("entrynumber") == null ? null : row.get("entrynumber").toString())
-                    + " " + nzText((String) row.get("summary")));
+            c.setLabel(candidateLabel("existingEntry",
+                    nzText(row.get("entrynumber") == null ? null : row.get("entrynumber").toString()),
+                    nzText((String) row.get("summary"))));
             c.setAmount(amount);
             c.setDate(entryDate);
             c.setScore(55 + (near ? 10 : 0));

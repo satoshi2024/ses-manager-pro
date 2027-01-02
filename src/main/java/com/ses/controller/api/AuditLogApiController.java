@@ -21,6 +21,12 @@ public class AuditLogApiController {
     /** CSV出力の1回あたりの取得件数。 */
     static final long EXPORT_PAGE_SIZE = 1000;
 
+    /** 画面とCSVだけで使う主体の区分。ログインしていない人の要求とログインの失敗（#1896）。 */
+    static final String ACTOR_UNAUTHENTICATED = "UNAUTHENTICATED";
+
+    private static final java.util.Set<String> HTTP_METHODS =
+            java.util.Set.of("GET", "HEAD", "POST", "PUT", "PATCH", "DELETE", "OPTIONS");
+
     private final AuditLogService auditLogService;
 
     @GetMapping
@@ -130,6 +136,21 @@ public class AuditLogApiController {
                 referenceType, referenceId, result);
     }
 
+    /**
+     * ログインしていない要求とログインの失敗の行か（#1896）。利用者が決まらないため記録は SYSTEM になるが、定時の処理ではない。
+     * 保存した行は変えず、画面とCSVに出す時だけ見分ける。業務の出来事の行（対象の種類を持つ）は含めない。
+     */
+    private static boolean isUnauthenticatedRequest(AuditLog log) {
+        if (!com.ses.common.audit.ActorType.SYSTEM.name().equals(log.getActorType()) || log.getReferenceType() != null) {
+            return false;
+        }
+        if ("AUTH".equals(log.getMethod())) {
+            return log.getStatus() != null && log.getStatus() >= 400;
+        }
+        return HTTP_METHODS.contains(String.valueOf(log.getMethod()))
+                && (log.getUsername() == null || log.getUsername().isBlank() || "anonymousUser".equals(log.getUsername()));
+    }
+
     private void normalizeAttribution(AuditLog log) {
         if (log == null) {
             return;
@@ -150,6 +171,10 @@ public class AuditLogApiController {
                         && log.getHumanUserId() == null;
             };
             if (validPair) {
+                if (isUnauthenticatedRequest(log)) {
+                    log.setActorType(ACTOR_UNAUTHENTICATED);
+                    log.setConfirmationSource(com.ses.common.audit.ConfirmationSource.MANUAL_API.name());
+                }
                 return;
             }
         } catch (RuntimeException ignored) {

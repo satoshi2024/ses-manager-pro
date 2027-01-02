@@ -5,10 +5,12 @@ import com.ses.entity.Contract;
 import com.ses.entity.EngineerDispatchEmployment;
 import com.ses.service.SystemConfigService;
 import org.springframework.context.MessageSource;
+import org.springframework.context.i18n.LocaleContextHolder;
 import org.springframework.stereotype.Component;
 
 import java.time.LocalDate;
 import java.util.List;
+import java.util.stream.Collectors;
 
 /**
  * #1021 HK-02 rule: 派遣契約の要員について、雇用条件（無期・有期の別、雇用契約期間）・
@@ -48,7 +50,12 @@ public class MissingWorkerEmploymentRule extends AbstractComplianceRule {
         if (assessment.complete()) {
             return List.of();
         }
+        // 項目名も指摘の文と同じ表示言語で出す（#1900）
+        String labels = assessment.missing().stream()
+                .map(item -> messageSource.getMessage("compliance.finding.missingWorkerItem." + item.code(),
+                        null, item.labelJa(), LocaleContextHolder.getLocale()))
+                .collect(Collectors.joining("、"));
         return List.of(finding(context, CODE, contract.getId(),
-                assessment.missingFingerprint(), null, assessment.missingLabelsJa()));
+                assessment.missingFingerprint(), null, labels));
     }
 }

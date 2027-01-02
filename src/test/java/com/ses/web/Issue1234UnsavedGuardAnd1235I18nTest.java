@@ -51,6 +51,10 @@ class Issue1234UnsavedGuardAnd1235I18nTest {
         // 日本語でも翻訳を優先する（DB説明の開発番号・列名を出さない）。
         assertFalse(js.contains("lang.indexOf('ja')"), "日本語だけDB説明を出す分岐を残さない");
         String[] keys = {
+                "systemConfig.desc.health.doctor-interview.implement-months",
+                "systemConfig.desc.health.doctor-interview.opinion-months",
+                "systemConfig.desc.health.stress-check.small-workplace-mandatory-from",
+                "systemConfig.desc.health.stress-check.reminder-limit",
                 "systemConfig.desc.compliance.template.DISPATCH_LEDGER.version",
                 "systemConfig.desc.compliance.template.DISPATCH_NOTICE.version",
                 "systemConfig.desc.compliance.template.EMPLOYMENT_CONDITIONS_STATEMENT.version",

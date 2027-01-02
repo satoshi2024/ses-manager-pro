@@ -101,6 +101,7 @@ function actorTypeLabel(value) {
         SYSTEM: 'auditLog.actorType.SYSTEM',
         SCHEDULER: 'auditLog.actorType.SCHEDULER',
         PROVIDER: 'auditLog.confirmationSource.WEBHOOK',
+        UNAUTHENTICATED: 'auditLog.actorType.UNAUTHENTICATED',
         LEGACY_UNRESOLVED: 'auditLog.actorType.LEGACY_UNRESOLVED'
     };
     return keys[value] ? SES.i18n.t(keys[value]) : (value || SES.i18n.t('auditLog.actorType.LEGACY_UNRESOLVED'));
