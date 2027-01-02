@@ -39,6 +39,18 @@ public class ContractDocumentApiController {
     private final CloudSignArtifactService cloudSignArtifactService;
     private final com.ses.mapper.ContractMapper contractMapper;
     private final com.ses.mapper.CustomerMapper customerMapper;
+    private final com.ses.service.security.AuthorizationService authorizationService;
+
+    /** BP向けの契約書は委託料（原価）を載せるため、本文のPDFは原価を見られる人だけへ渡す（#1869）。 */
+    private void assertCostVisible(ContractDocument doc) {
+        com.ses.entity.ContractTemplate template = doc.getTemplateId() == null ? null
+                : templates.selectById(doc.getTemplateId());
+        if (template != null && com.ses.common.contract.ContractTemplateFields.AUDIENCE_BP.equals(
+                com.ses.common.contract.ContractTemplateFields.normalizeAudience(template.getAudience()))
+                && !com.ses.service.security.ContractCostVisibility.canViewCurrent(authorizationService)) {
+            throw BusinessException.of(403, "error.forbidden");
+        }
+    }
 
     /** 書類IDから契約IDを解決し、親契約のスコープを検証する（R3R-31/32）。 */
     private void assertDocumentAllowed(Long documentId) {
@@ -321,6 +333,9 @@ public class ContractDocumentApiController {
             @PathVariable Long id, @PathVariable String kind) {
         assertDocumentAllowed(id);
         ContractDocument doc = service.getById(id);
+        if (!"certificate".equals(kind)) {
+            assertCostVisible(doc);
+        }
         switch (kind) {
             case "source" -> {
                 return attachment(new java.io.ByteArrayInputStream(service.download(id)),

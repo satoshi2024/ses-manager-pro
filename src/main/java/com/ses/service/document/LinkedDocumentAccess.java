@@ -21,6 +21,7 @@ import com.ses.mapper.InvoiceMapper;
 import com.ses.mapper.QuotationMapper;
 import com.ses.mapper.WorkRecordMapper;
 import com.ses.service.security.AuthorizationService;
+import com.ses.service.security.ContractCostVisibility;
 import com.ses.service.security.DataScopeService;
 import com.ses.service.security.MenuAccessService;
 import com.ses.service.security.OrganizationScopeService;
@@ -95,6 +96,12 @@ public class LinkedDocumentAccess {
             Set.of("ISSUER_IMAGE", "MANAGEMENT_REPORT", "CERTIFICATION_EVIDENCE", "GL_PERIOD_ARCHIVE");
     /** 台帳の規則を持たず、上の種別として一覧から隠す紐付け先。 */
     private static final Set<String> DEDICATED_ROUTE_TARGETS = Set.of("ISSUER_PROFILE", "CERTIFICATION_RECORD");
+
+    /** 生成した契約書・締結済みの契約書の種別。 */
+    public static final String CONTRACT_TYPE = "CONTRACT";
+    private static final String BP_CONTRACT_EXISTS = "EXISTS (SELECT 1 FROM t_contract_document cd"
+            + " JOIN m_contract_template t ON t.id = cd.template_id"
+            + " WHERE cd.contract_id = %s AND UPPER(TRIM(t.audience)) = 'BP')";
 
     private static final String ADMIN_ROLE = "管理者";
     private static final int CHUNK = 500;
@@ -193,6 +200,36 @@ public class LinkedDocumentAccess {
                             + " AND l.target_type = {0} AND x.id = l.target_id"
                             + " AND c.tenant_id = {1} AND c.deleted_flag = 0)", rule.targetType, tenantId));
         }
+    }
+
+    /**
+     * 原価を見られない利用者へ見せない契約書（#1869）。BP向けの契約書は委託料（原価）をそのまま載せる。
+     * 台帳は同じ契約の顧客向け・BP向けの契約書を1つの文書の版として持つため、BP向けが1件でもある契約の文書ごと外す。
+     */
+    public void excludeBpContracts(LambdaQueryWrapper<Document> wrapper) {
+        if (canViewCost()) {
+            return;
+        }
+        wrapper.and(w -> w.ne(Document::getDocumentType, CONTRACT_TYPE)
+                .or().apply("NOT EXISTS (SELECT 1 FROM t_document_link l WHERE l.document_id = t_document.id"
+                        + " AND l.target_type = 'CONTRACT' AND " + String.format(BP_CONTRACT_EXISTS, "l.target_id") + ")"));
+    }
+
+    /** {@link #excludeBpContracts} と同じ条件で、渡した文書のうち現在の利用者へ見せないもの。 */
+    public Set<Long> hiddenBpContractIds(Collection<Long> contractTypeDocumentIds) {
+        if (contractTypeDocumentIds.isEmpty() || canViewCost()) {
+            return Set.of();
+        }
+        return documentLinkMapper.selectList(new LambdaQueryWrapper<DocumentLink>()
+                        .select(DocumentLink::getDocumentId)
+                        .in(DocumentLink::getDocumentId, contractTypeDocumentIds)
+                        .eq(DocumentLink::getTargetType, "CONTRACT")
+                        .apply(String.format(BP_CONTRACT_EXISTS, "t_document_link.target_id")))
+                .stream().map(DocumentLink::getDocumentId).collect(Collectors.toSet());
+    }
+
+    private boolean canViewCost() {
+        return ADMIN_ROLE.equals(SecurityUtils.currentRole()) || ContractCostVisibility.canViewCurrent(authorizationService);
     }
 
     private boolean canOpenScreen(Rule rule) {
