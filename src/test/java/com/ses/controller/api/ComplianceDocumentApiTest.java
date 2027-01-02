@@ -982,6 +982,32 @@ class ComplianceDocumentApiTest {
                 .andExpect(status().isOk());
     }
 
+    /** #1860: 個別契約書の交付で差異の比較相手ができても、印字した値が今と同じなら知らせを出さない。 */
+    @Test
+    void 個別契約書を先に交付した通知書に交付直後から変更の知らせが出ない() throws Exception {
+        long contractId = insertContractWithProfile();
+        generate(contractId, "INDIVIDUAL_CONTRACT", "PAPER");
+        long noticeId = generate(contractId, "DISPATCH_NOTICE", "PAPER");
+        assertThat(contentChanged(contractId, noticeId)).isFalse();
+
+        // 印字した差異と今の差異が違えば、知らせを出す
+        jdbcTemplate.update("UPDATE t_document_delivery SET company_config_snapshot_hash=? WHERE id=?",
+                "0".repeat(64), noticeId);
+        assertThat(contentChanged(contractId, noticeId)).isTrue();
+    }
+
+    private boolean contentChanged(long contractId, long deliveryId) throws Exception {
+        String json = mockMvc.perform(get("/api/contracts/" + contractId + "/compliance-documents"))
+                .andExpect(status().isOk())
+                .andReturn().getResponse().getContentAsString();
+        for (com.fasterxml.jackson.databind.JsonNode node : objectMapper.readTree(json).path("data")) {
+            if (node.path("id").asLong() == deliveryId) {
+                return node.path("contentChangedAfterDelivery").asBoolean();
+            }
+        }
+        throw new AssertionError("交付記録が一覧に無い: " + deliveryId);
+    }
+
     @Test
     void 交付後に責任者が変わると一覧に知らせが出て作り直すと消え旧PDFは残る() throws Exception {
         long contractId = insertContractWithProfile();

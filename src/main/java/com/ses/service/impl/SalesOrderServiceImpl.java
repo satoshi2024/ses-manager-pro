@@ -442,16 +442,21 @@ public class SalesOrderServiceImpl extends ServiceImpl<SalesOrderMapper, SalesOr
 
     // ===== 採番 =====
 
+    /** 番号の採番（#1854）。テストslice等で無い場合は登録済みの最大値の次を使う。 */
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    private DocumentNumberSequence documentNumberSequence;
+
     @Override
+    @Transactional(rollbackFor = Exception.class)
     public String generateOrderNo(LocalDate baseDate) {
-        String prefix = "O-" + baseDate.format(DateTimeFormatter.ofPattern("yyyyMM")) + "-";
+        String month = baseDate.format(DateTimeFormatter.ofPattern("yyyyMM"));
+        String prefix = "O-" + month + "-";
         String maxNo = this.baseMapper.selectMaxOrderNo(prefix);
-        if (maxNo == null) {
-            return prefix + "0001";
-        }
-        String seqStr = maxNo.substring(prefix.length());
-        int nextSeq = Integer.parseInt(seqStr) + 1;
-        return prefix + String.format("%04d", nextSeq);
+        long max = maxNo == null ? 0 : Long.parseLong(maxNo.substring(prefix.length()));
+        // #1854: 同時の登録でも番号が重ならないよう、月ごとの採番の行から受け取る
+        long next = documentNumberSequence == null ? max + 1
+                : documentNumberSequence.next(DocumentNumberSequence.SALES_ORDER, month, max);
+        return prefix + String.format("%04d", next);
     }
 
     // ===== 見積→注文→契約 =====

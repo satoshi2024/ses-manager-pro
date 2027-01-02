@@ -37,6 +37,9 @@ class GlReviewPostingMySqlTest extends AbstractGlReviewMySqlTest {
 
     // ---------------------------------------------------------------- GL-R01
 
+    @org.springframework.beans.factory.annotation.Autowired
+    private com.ses.service.impl.DocumentNumberSequence documentNumberSequence;
+
     @Test
     void R01_依頼の登録でdeadlockになったら業務を成功にせず全部巻き戻す() throws Exception {
         long invoiceId = invoice("送付済");
@@ -234,6 +237,51 @@ class GlReviewPostingMySqlTest extends AbstractGlReviewMySqlTest {
         broken.getLines().get(0).setAmount(new java.math.BigDecimal("1000"));
         entryService.postDirect(broken);
         assertThat(count("SELECT COUNT(*) FROM t_gl_entry WHERE legal_entity_id = ?", entityId)).isEqualTo(2);
+    }
+
+    /** #1855: 3 つ以上が同時に届いても deadlock にならず、全員が同じ仕訳を受け取る。 */
+    @Test
+    void 同じ依頼番号の即時確定を5つ同時に送ると全部が同じ仕訳を返す() throws Exception {
+        DraftSaveRequest dr = journal(LocalDate.of(2026, 3, 11), "NORMAL", "1120", "4110", "1000");
+        dr.setRequestKey("11111111-aaaa-bbbb-cccc-000000001855");
+        java.util.concurrent.CountDownLatch go = new java.util.concurrent.CountDownLatch(1);
+        List<java.util.concurrent.Future<Long>> results = new java.util.ArrayList<>();
+        for (int i = 0; i < 5; i++) {
+            results.add(async(() -> {
+                go.await();
+                return entryService.postDirect(dr).getId();
+            }));
+        }
+        go.countDown();
+        java.util.Set<Long> entryIds = new java.util.HashSet<>();
+        for (java.util.concurrent.Future<Long> result : results) {
+            entryIds.add(result.get());
+        }
+        assertThat(entryIds).hasSize(1);
+        assertThat(count("SELECT COUNT(*) FROM t_gl_entry WHERE legal_entity_id = ?", entityId)).isEqualTo(1);
+    }
+
+    /** #1854: 見積番号・注文番号は、同時に採番しても待つだけで、重ならず deadlock にもならない。 */
+    @Test
+    void 番号の採番は6つ同時でも重ならない() throws Exception {
+        java.util.concurrent.CountDownLatch go = new java.util.concurrent.CountDownLatch(1);
+        List<java.util.concurrent.Future<Long>> results = new java.util.ArrayList<>();
+        for (int i = 0; i < 6; i++) {
+            results.add(async(() -> {
+                go.await();
+                return tx().execute(st -> {
+                    // 先に読んで、古い snapshot のまま採番する時の動きも確かめる
+                    jdbc.queryForList("SELECT MAX(quotation_no) FROM t_quotation");
+                    return documentNumberSequence.next("QUOTATION", "209912", 7);
+                });
+            }));
+        }
+        go.countDown();
+        List<Long> numbers = new java.util.ArrayList<>();
+        for (java.util.concurrent.Future<Long> result : results) {
+            numbers.add(result.get());
+        }
+        assertThat(numbers).containsExactlyInAnyOrder(8L, 9L, 10L, 11L, 12L, 13L);
     }
 
     @Test

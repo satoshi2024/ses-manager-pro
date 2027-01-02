@@ -89,6 +89,8 @@ public final class GlAutoPostingDtos {
         private Boolean taxAmountFromInvoice;
         private LocalDate serviceEndDate;
         private Boolean companyBearsPayment;
+        /** true の時だけ、取引先マスタの今の登録番号で登録の有無を判定し直す（#1857）。 */
+        private Boolean recheckRegistration;
         private Long paidBankAccountId;
         @Digits(integer = 18, fraction = 100, message = "error.gl.validation.amountTooLarge")
         private BigDecimal bankTransferFee;

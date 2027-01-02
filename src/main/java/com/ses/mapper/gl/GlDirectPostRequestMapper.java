@@ -10,9 +10,15 @@ import org.apache.ibatis.annotations.Update;
 @Mapper
 public interface GlDirectPostRequestMapper {
 
-    /** 依頼番号を取る。使用済みなら一意キー違反になる（先の計上が途中なら、その commit か rollback を待つ）。 */
+    /**
+     * 依頼番号の行を用意して lock する（先の計上が途中なら、その commit か rollback を待つ）。
+     * 一意キー違反で知らせる形だと、待っていた全員が共有 lock を持ったまま行 lock へ進み、
+     * 3 つ以上が重なった時に deadlock になる（#1855）。ON DUPLICATE KEY UPDATE は初めから排他 lock を取る。
+     * 使用済みかどうかは {@link #selectEntryIdForUpdate} で見る。
+     */
     @Insert("INSERT INTO t_gl_direct_post_request (tenant_id, legal_entity_id, request_key) "
-            + "VALUES (#{tenantId}, #{legalEntityId}, #{requestKey})")
+            + "VALUES (#{tenantId}, #{legalEntityId}, #{requestKey}) "
+            + "ON DUPLICATE KEY UPDATE request_key = request_key")
     int claim(@Param("tenantId") String tenantId, @Param("legalEntityId") Long legalEntityId,
               @Param("requestKey") String requestKey);
 

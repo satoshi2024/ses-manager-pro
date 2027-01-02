@@ -309,6 +309,9 @@ public final class SafeErrorPolicy {
             // 銀行明細CSV（#1573）。数値・日付・コード・行番号:理由コードのみ。
             Map.entry("error.gl.bank.accountMismatch", java.util.List.of(ARG_BANK_DIGITS, ARG_BANK_DIGITS)),
             Map.entry("error.gl.bank.amountMismatch", java.util.List.of(ARG_YEN, ARG_YEN, ARG_YEN)),
+            // 入金の分割と手数料の上限（#1856 / #1858）。円の数値だけ。
+            Map.entry("error.gl.bank.feeOverLimit", java.util.List.of(ARG_YEN)),
+            Map.entry("error.gl.bank.splitTotalMismatch", java.util.List.of(ARG_YEN, ARG_YEN)),
             Map.entry("error.gl.bank.openingBalanceMismatch", java.util.List.of(ARG_DATE_RANGE, ARG_YEN, ARG_YEN)),
             Map.entry("error.gl.bank.closingBalanceMismatch", java.util.List.of(ARG_DATE_RANGE, ARG_YEN, ARG_YEN)),
             // 自動仕訳の規則で選べない科目（#1828）。DBに実在する科目コードだけ。

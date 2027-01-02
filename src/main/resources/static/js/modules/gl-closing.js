@@ -36,6 +36,11 @@ $(function () {
         }).fail(GL.notifyError);
     }
 
+    /** 理由を書けば締められる差か（業務売掛・銀行の残高）。 */
+    function isOverridable(blocker) {
+        return blocker.code === 'BUSINESS_AR_MISMATCH' || blocker.code === 'BANK_BALANCE_MISMATCH';
+    }
+
     function loadPeriodDetail() {
         if (!currentPeriod) return;
         const filedText = currentPeriod.taxFiledDate ? (' / ' + GL.esc(t('gl.closing.js.filedDate', [currentPeriod.taxFiledDate]))) : '';
@@ -62,9 +67,9 @@ $(function () {
                     if (checks.length === 0) checks.push('<span class="text-success small">OK</span>');
                     let action = '';
                     if (m.glStatus === 'OPEN') {
-                        // 止める理由が残る月は押せないようにし、理由を示す。業務売掛の差だけは理由付きで締められる（#1727）
+                        // 止める理由が残る月は押せないようにし、理由を示す。業務売掛と銀行の残高の差は、理由付きで締められる（#1727 / #1859）
                         const blockers = m.blockers || [];
-                        const blocked = blockers.length > 0 && !(blockers.length === 1 && blockers[0].code === 'BUSINESS_AR_MISMATCH');
+                        const blocked = blockers.some(function (blk) { return !isOverridable(blk); });
                         action = '<button type="button" data-gl-write class="btn btn-sm ' + (blocked ? 'btn-outline-secondary' : 'btn-primary') + ' btn-close-month" data-month="' + m.workMonth + '"'
                             + (blocked ? ' disabled title="' + GL.esc(t('gl.closing.js.blockedHint')) + '"' : '') + '>' + GL.esc(t('gl.closing.js.closeMonth')) + '</button>';
                     } else if (m.glStatus === 'CLOSED') {
@@ -107,17 +112,30 @@ $(function () {
         const ym = $(this).data('month');
         const mObj = periodMonths.find(function (m) { return m.workMonth === ym; });
         const blockers = (mObj && mObj.blockers) ? mObj.blockers : [];
-        const onlyArMismatch = blockers.length === 1 && blockers[0].code === 'BUSINESS_AR_MISMATCH';
-        if (onlyArMismatch) {
+        if (blockers.length > 0 && blockers.every(isOverridable)) {
+            const arDiff = blockers.some(function (b) { return b.code === 'BUSINESS_AR_MISMATCH'; });
+            const bankDiff = blockers.some(function (b) { return b.code === 'BANK_BALANCE_MISMATCH'; });
+            const reasonField = function (id, label) {
+                return '<label class="form-label small mt-2 d-block text-start" for="' + id + '">' + GL.esc(label) + '</label>'
+                    + '<input type="text" class="form-control" id="' + id + '" maxlength="400">';
+            };
             Swal.fire({
                 title: t('gl.closing.js.closeArTitle', [ym]),
-                text: t('gl.closing.js.closeArText'),
-                input: 'text',
-                inputPlaceholder: t('gl.closing.js.closeArPlaceholder'),
+                html: blockers.map(function (b) { return '<div class="small text-start">' + GL.esc(b.message) + '</div>'; }).join('')
+                    + (arDiff ? reasonField('glCloseArReason', t('gl.closing.js.closeArPlaceholder')) : '')
+                    + (bankDiff ? reasonField('glCloseBankReason', t('gl.closing.js.bankDiffReason')) : ''),
                 showCancelButton: true,
                 confirmButtonText: t('gl.closing.js.closeWithReason'),
                 cancelButtonText: t('common.cancel'),
-                inputValidator: function (v) { if (!v || !v.trim()) return t('gl.closing.js.reasonRequired'); }
+                preConfirm: function () {
+                    const ar = arDiff ? String($('#glCloseArReason').val() || '').trim() : null;
+                    const bank = bankDiff ? String($('#glCloseBankReason').val() || '').trim() : null;
+                    if (ar === '' || bank === '') {
+                        Swal.showValidationMessage(GL.esc(t('gl.closing.js.reasonRequired')));
+                        return false;
+                    }
+                    return { ar: ar, bank: bank };
+                }
             }).then(function (r) {
                 if (!r.isConfirmed) return;
                 GL.api('/api/general-ledger/closing/months/close', {
@@ -126,7 +144,8 @@ $(function () {
                         legalEntityId: entityId,
                         workMonth: ym,
                         reason: '月次会計締め',
-                        businessArOverrideReason: r.value.trim()
+                        businessArOverrideReason: r.value.ar,
+                        bankDiffOverrideReason: r.value.bank
                     }
                 }).then(function () {
                     GL.notifyOk(t('gl.closing.js.closedMonth', [ym]));

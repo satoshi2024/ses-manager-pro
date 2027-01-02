@@ -848,6 +848,20 @@ public class GlAutoPostingServiceImpl implements GlAutoPostingService {
             nextBankAccountId = ba.getId();
         }
 
+        // #1857: 税の入力が前と同じなら、手数料と振込元の口座だけを保存する。
+        // 取引先マスタは登録番号を 1 組しか持たず、判定し直すと過去の登録の控えと仕訳が付け替わってしまう。
+        boolean recheckRegistration = Boolean.TRUE.equals(req.getRecheckRegistration());
+        if (!recheckRegistration && isTaxInputUnchanged(bp, req)) {
+            BigDecimal feeOnly = req.getBankTransferFee() != null
+                    ? req.getBankTransferFee().setScale(0, RoundingMode.DOWN) : bp.getBankTransferFee();
+            bpPaymentMapper.update(null, new UpdateWrapper<BpPayment>()
+                    .eq("id", id)
+                    .set("paid_bank_account_id", nextBankAccountId)
+                    .set("bank_transfer_fee", feeOnly == null ? BigDecimal.ZERO : feeOnly)
+                    .setSql("version = version + 1"));
+            return bpPaymentMapper.selectByIdForTenant(id, tenantId);
+        }
+
         LocalDate serviceEndDate = req.getServiceEndDate() != null ? req.getServiceEndDate()
                 : (bp.getServiceEndDate() != null ? bp.getServiceEndDate()
                 : revenueDateResolver.resolveFromWorkRecord(bp.getWorkRecordId(), tenantId));
@@ -887,7 +901,16 @@ public class GlAutoPostingServiceImpl implements GlAutoPostingService {
         BigDecimal gross = base.add(taxAmt);
 
         BpCompany company = bp.getBpCompanyId() == null ? null : bpCompanyMapper.selectById(bp.getBpCompanyId());
-        boolean registered = GlBpTaxCalculator.isInvoiceRegisteredAsOf(company, serviceEndDate);
+        // #1857: 一度確認した登録の有無と番号の控えは、役務提供終了日が同じなら引き継ぐ。
+        // 取引先マスタの今の登録で見直すのは、人が明示した時（recheckRegistration）だけ。
+        boolean keepRegistration = !recheckRegistration
+                && Integer.valueOf(1).equals(bp.getTaxConfirmedFlag())
+                && bp.getInvoiceRegisteredFlag() != null
+                && serviceEndDate.equals(bp.getServiceEndDate());
+        boolean registered = keepRegistration ? Integer.valueOf(1).equals(bp.getInvoiceRegisteredFlag())
+                : GlBpTaxCalculator.isInvoiceRegisteredAsOf(company, serviceEndDate);
+        String regNoSnapshot = keepRegistration ? bp.getInvoiceRegNoSnapshot()
+                : (company == null ? null : company.getInvoiceRegistrationNumber());
         BigDecimal deductibleRatio = BigDecimal.ONE;
         if (taxAmt.signum() > 0 && !registered) {
             GlTaxCode tc = foundationService.resolveTaxCode(tenantId, "PUR_10_NO_INV", serviceEndDate);
@@ -907,7 +930,7 @@ public class GlAutoPostingServiceImpl implements GlAutoPostingService {
                 .set("tax_confirmed_flag", 1)
                 .set("tax_amount_from_invoice", Boolean.TRUE.equals(req.getTaxAmountFromInvoice()) ? 1 : 0)
                 .set("service_end_date", serviceEndDate)
-                .set("invoice_reg_no_snapshot", company == null ? null : company.getInvoiceRegistrationNumber())
+                .set("invoice_reg_no_snapshot", regNoSnapshot)
                 .set("invoice_registered_flag", registered ? 1 : 0)
                 .set("deductible_ratio", deductibleRatio)
                 .set("transitional_measure_flag", (!registered && taxAmt.signum() > 0) ? 1 : 0)
@@ -925,6 +948,27 @@ public class GlAutoPostingServiceImpl implements GlAutoPostingService {
                     serviceEndDate, null, scopeService.currentUserId());
         }
         return bpPaymentMapper.selectByIdForTenant(id, tenantId);
+    }
+
+    /**
+     * 税の確認が済んでいて、今回の入力（役務提供終了日・税率・税額・請求書の税額か・自社負担）が保存済みの値と同じか（#1857）。
+     * 省略された項目は「変えない」とみなす。金額が変わって税込額が合わなくなった行は、もう一度計算する。
+     */
+    private static boolean isTaxInputUnchanged(BpPayment bp, BpPaymentTaxUpdateRequest req) {
+        if (!Integer.valueOf(1).equals(bp.getTaxConfirmedFlag())
+                || bp.getTaxRate() == null || bp.getTaxAmount() == null || bp.getServiceEndDate() == null) {
+            return false;
+        }
+        BigDecimal base = bp.getAmount() == null ? BigDecimal.ZERO : bp.getAmount();
+        boolean fromInvoice = Integer.valueOf(1).equals(bp.getTaxAmountFromInvoice());
+        boolean companyBears = !Integer.valueOf(0).equals(bp.getCompanyBearsPaymentFlag());
+        return (req.getServiceEndDate() == null || req.getServiceEndDate().equals(bp.getServiceEndDate()))
+                && req.getTaxRate() != null && req.getTaxRate().compareTo(bp.getTaxRate()) == 0
+                && req.getTaxAmount() != null && req.getTaxAmount().compareTo(bp.getTaxAmount()) == 0
+                && Boolean.TRUE.equals(req.getTaxAmountFromInvoice()) == fromInvoice
+                && (req.getCompanyBearsPayment() == null || req.getCompanyBearsPayment() == companyBears)
+                && bp.getTaxInclusiveAmount() != null
+                && base.add(bp.getTaxAmount()).compareTo(bp.getTaxInclusiveAmount()) == 0;
     }
 
     @Override

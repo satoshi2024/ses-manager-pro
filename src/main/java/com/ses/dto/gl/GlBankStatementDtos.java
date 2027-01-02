@@ -35,6 +35,8 @@ public final class GlBankStatementDtos {
         private BigDecimal glBalance;
         private BigDecimal balanceDiff;
         private Long unprocessedCount;
+        /** 差し引かれた振込手数料として認める上限（円。システム設定）。画面の手数料の初期値に使う（#1856）。 */
+        private BigDecimal feeLimit;
     }
 
     /** 口座の店番号・入金取込元の設定。 */
@@ -151,6 +153,27 @@ public final class GlBankStatementDtos {
         @NotNull(message = "error.gl.bank.validation.invoiceRequired")
         private Long invoiceId;
         /** 差し引かれた振込手数料（任意。入金額+手数料が請求残高と合う想定）。 */
+        @Digits(integer = 18, fraction = 100, message = "error.gl.validation.amountTooLarge")
+        private BigDecimal fee;
+    }
+
+    /** 1 つの入金を、複数の請求書・登録済みの入金へ分けて対応づける（#1858）。 */
+    @Data
+    public static class MatchInvoicesRequest {
+        @jakarta.validation.Valid
+        private List<InvoiceAllocation> invoices;
+        /** 登録済みで、まだ銀行明細につないでいない入金。金額は入金のまま使う。 */
+        private List<Long> paymentIds;
+    }
+
+    /** 請求書 1 件へ充てる金額と、差し引かれた振込手数料。 */
+    @Data
+    public static class InvoiceAllocation {
+        @NotNull(message = "error.gl.bank.validation.invoiceRequired")
+        private Long invoiceId;
+        @NotNull(message = "error.gl.bank.splitAmountInvalid")
+        @Digits(integer = 18, fraction = 100, message = "error.gl.validation.amountTooLarge")
+        private BigDecimal amount;
         @Digits(integer = 18, fraction = 100, message = "error.gl.validation.amountTooLarge")
         private BigDecimal fee;
     }

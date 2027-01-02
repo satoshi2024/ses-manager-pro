@@ -132,13 +132,40 @@ const PERIOD = { id: 1, name: 'P1', status: 'OPEN', startDate: '2026-04-01', end
     ['#glBankPreviewBody', '#glBankLinesBody', '#glBankImportsBody'].forEach(b => assert.ok(page.el(b)._html.includes('colspan'), b + ' の空表示'));
 })();
 
+// #1856 / #1858 入金の対応づけ: 上限を超える差は手数料の初期値にせず、候補が 2 つ以上なら分ける操作を出す
+(function deposit() {
+    const invoice = (id, amount) => ({ type: 'INVOICE', targetId: id, label: 'INV-' + id, amount, amountMatch: false });
+    const line = (lineId, candidates) => ({ lineId, txDate: '2026-09-10', direction: 'DEPOSIT', amount: 2255000, status: 'UNPROCESSED', candidates });
+    const page = load(['gl-bank-statements.js'], 'ja', url => url.includes('/accounts?legalEntityId=') && url.includes('bank-statements')
+        ? [{ bankAccountId: 1, bankName: 'B', feeLimit: 1000 }]
+        : url.includes('/lines?') ? [line(1, [invoice(10, 660000), invoice(11, 1595000)]), line(2, [invoice(12, 2255440)])] : [], ALL, { '#glBankAccountSelect': '1' });
+    const html = page.el('#glBankLinesBody')._html;
+    assert.strictEqual((html.match(/class="form-check-input me-1 bank-split-check"/g) || []).length, 2, html);
+    assert.ok(/btn-match-split" data-line="1"/.test(html) && !/btn-match-split" data-line="2"/.test(html));
+    const fees = [];
+    page.sandbox.Swal = { fire: o => { fees.push(o.inputValue); return sync({ isConfirmed: false }); } };
+    const press = (balance, paid) => page.delegated['click .btn-match-invoice'].call({ on: true, data: k => ({ line: 1, invoice: 9, balance, 'line-amount': paid })[k] });
+    press(2255440, 2255000); press(500000, 200000); press(100, 200);
+    assert.deepStrictEqual(fees, [440, 0, 0]);
+})();
+
 // #1727 月の締め: 止める理由がある月は押せない。業務売掛の差だけなら理由付きで締められる
 (function closing() {
     const month = (workMonth, codes) => ({ workMonth, glStatus: 'OPEN', blockers: codes.map(code => ({ code, message: code })), warnings: [] });
     const page = load(['gl-closing.js'], 'ja', url => url.includes('/periods?') ? [PERIOD]
-        : url.includes('/period-months') ? [month('2026-04', ['BUSINESS_NOT_CLOSED']), month('2026-05', ['BUSINESS_AR_MISMATCH']), month('2026-06', [])] : [], ALL);
+        : url.includes('/period-months') ? [month('2026-04', ['BUSINESS_NOT_CLOSED']), month('2026-05', ['BUSINESS_AR_MISMATCH']), month('2026-06', []),
+            month('2026-07', ['BANK_BALANCE_MISMATCH']), month('2026-08', ['BUSINESS_AR_MISMATCH', 'BANK_BALANCE_MISMATCH']), month('2026-09', ['BANK_BALANCE_MISMATCH', 'DRAFTS_REMAIN'])] : [], ALL);
     const buttons = [...page.el('#glClosingMonthsBody')._html.matchAll(/<button[^>]*data-month="([^"]+)"[^>]*>/g)];
-    assert.deepStrictEqual(buttons.map(b => / disabled/.test(b[0])), [true, false, false]);
+    assert.deepStrictEqual(buttons.map(b => / disabled/.test(b[0])), [true, false, false, false, false, true]);
+    // #1859: 差が 2 種類ある時は理由の欄を 2 つ出し、両方を送る
+    let dialog = null;
+    page.sandbox.Swal = { fire: o => { dialog = o; return sync({ isConfirmed: false }); }, showValidationMessage() {} };
+    page.delegated['click .btn-close-month'].call({ on: true, data: () => '2026-08' });
+    assert.ok(dialog.html.includes('glCloseArReason') && dialog.html.includes('glCloseBankReason'), dialog.html);
+    assert.strictEqual(dialog.preConfirm(), false, '理由が空なら進めない');
+    page.el('#glCloseArReason').val('a');
+    page.el('#glCloseBankReason').val('b');
+    assert.deepStrictEqual({ ...dialog.preConfirm() }, { ar: 'a', bank: 'b' });
     assert.ok(page.el('#glClosingMonthsBody')._html.includes('href="/monthly-closing"'));
     const none = load(['gl-closing.js'], 'ja', () => [], ALL);
     assert.ok(none.el('#btnReopenPeriod').props.disabled && none.el('#glPeriodSummary')._html.includes('/general-ledger/settings'));

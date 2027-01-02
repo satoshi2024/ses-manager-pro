@@ -173,6 +173,7 @@ spring:
         - classpath:sql/schema-proxy-application-h2.sql
         # V319（#1630）・V320（#1757）: 支払口座の登録者、社内の利用者本人の休暇・経費申請
         - classpath:sql/schema-staff-self-h2.sql
+        - classpath:sql/schema-document-number-sequence-h2.sql
       data-locations:
         - classpath:sql/dummy.sql
 

@@ -550,7 +550,11 @@ public class ComplianceDocumentServiceImpl implements ComplianceDocumentService 
                     .contains(name)) {
                 continue;
             }
-            if ("notificationDifferenceDetail".equals(name) && !notice) {
+            if ("notificationDifferenceDetail".equals(name)) {
+                // #1860: 差異は生成のたびに現在値で印字するため、版に残る値ではなく実際に印字した値と比べる
+                if (notice && printedDifferenceChanged(delivery, delivered, candidate)) {
+                    return true;
+                }
                 continue;
             }
             field.setAccessible(true);
@@ -570,6 +574,26 @@ public class ComplianceDocumentServiceImpl implements ComplianceDocumentService 
             }
         }
         return false;
+    }
+
+    /**
+     * 派遣先通知書に印字した「個別契約書と違う就業条件」が、今の差異と違うか（#1860）。
+     * 印字した差異の hash は交付記録の companyConfigSnapshotHash に入っている（{@link #noticeConfigHash}）。
+     * 差異を入れる前（#1089 より前）の交付記録は、印字した値が版の値と同じなので版の値と比べる。
+     */
+    private boolean printedDifferenceChanged(DocumentDelivery delivery, ContractComplianceSnapshot delivered,
+                                             ContractComplianceSnapshot candidate) {
+        String current = candidate.getNotificationDifferenceDetail();
+        String recorded = delivery.getCompanyConfigSnapshotHash();
+        if (recorded == null || recorded.equals(sha256Hex(companyConfigHash(delivered) + ":"))) {
+            return !java.util.Objects.equals(delivered.getNotificationDifferenceDetail(), current);
+        }
+        return !recorded.equals(noticeConfigHash(delivered, current));
+    }
+
+    /** 派遣先通知書の交付記録に残す hash（派遣元の情報 + 印字した差異）。 */
+    private String noticeConfigHash(ContractComplianceSnapshot snapshot, String printedDifference) {
+        return sha256Hex(companyConfigHash(snapshot) + "::" + sha256Hex(nullToEmpty(printedDifference)));
     }
 
     @Override
@@ -785,16 +809,17 @@ public class ComplianceDocumentServiceImpl implements ComplianceDocumentService 
         // 比較結果であり snapshot の内容そのものではない（#1089）。snapshot の
         // 内容hashからは外し、生成のたびに現在値で組み立て直して印字し、
         // 差異が変われば別の交付として区別できるよう configHash に入れる。
-        String noticeDifferenceHash = "";
-        if (ComplianceDocumentGenerator.TYPE_DISPATCH_NOTICE.equals(request.getDocumentType())) {
-            String difference = snapshotWriter.resolvePrintedValues(contract, profile)
-                    .notificationDifferenceDetail();
-            snapshot.setNotificationDifferenceDetail(difference);
-            noticeDifferenceHash = sha256Hex(difference == null ? "" : difference);
+        boolean notice = ComplianceDocumentGenerator.TYPE_DISPATCH_NOTICE.equals(request.getDocumentType());
+        if (notice) {
+            snapshot.setNotificationDifferenceDetail(snapshotWriter.resolvePrintedValues(contract, profile)
+                    .notificationDifferenceDetail());
         }
-        String configHash = sha256Hex(companyConfigHash(snapshot) + ":" + treatmentHash
-                + (ledger ? ":" + ledgerHash : "")
-                + (noticeDifferenceHash.isEmpty() ? "" : ":" + noticeDifferenceHash));
+        String noticeDifferenceHash = notice
+                ? sha256Hex(nullToEmpty(snapshot.getNotificationDifferenceDetail())) : "";
+        // 通知書の hash の形は変えない（前の交付記録と比べられるように。#1860）
+        String configHash = notice ? noticeConfigHash(snapshot, snapshot.getNotificationDifferenceDetail())
+                : sha256Hex(companyConfigHash(snapshot) + ":" + treatmentHash
+                        + (ledger ? ":" + ledgerHash : ""));
         String fieldMaskHash = sha256Hex(maskLevel());
 
         String gateSnapshotHashStr = computeGateSnapshotHash(

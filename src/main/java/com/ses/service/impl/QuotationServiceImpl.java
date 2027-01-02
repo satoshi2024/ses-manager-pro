@@ -86,16 +86,21 @@ public class QuotationServiceImpl extends ServiceImpl<QuotationMapper, Quotation
     @Lazy
     private ContractService contractService;
 
+    /** 番号の採番（#1854）。テストslice等で無い場合は登録済みの最大値の次を使う。 */
+    @Autowired(required = false)
+    private DocumentNumberSequence documentNumberSequence;
+
     @Override
+    @Transactional(rollbackFor = Exception.class)
     public String generateQuotationNo(LocalDate baseDate) {
         String monthStr = baseDate.format(DateTimeFormatter.ofPattern("yyyyMM"));
         String prefix = "Q-" + monthStr + "-";
         String maxNo = baseMapper.selectMaxQuotationNoIncludingDeleted(prefix);
-        if (maxNo == null) {
-            return prefix + "0001";
-        }
-        int seq = Integer.parseInt(maxNo.substring(prefix.length()));
-        return String.format("%s%04d", prefix, seq + 1);
+        long max = maxNo == null ? 0 : Long.parseLong(maxNo.substring(prefix.length()));
+        // #1854: 同時の登録でも番号が重ならないよう、月ごとの採番の行から受け取る
+        long next = documentNumberSequence == null ? max + 1
+                : documentNumberSequence.next(DocumentNumberSequence.QUOTATION, monthStr, max);
+        return String.format("%s%04d", prefix, next);
     }
 
     private void validate(Quotation q) {

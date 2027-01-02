@@ -27,7 +27,12 @@ class ExternalMappingDeleteScopedTest {
                 mock(IntegrationConnectionService.class), mock(ApplicationContext.class));
         ReflectionTestUtils.setField(service, "baseMapper", mapper);
 
+        mapping.setConnectionId(5L);
+        mapping.setObjectType("ACCOUNT_ITEM");
+        mapping.setInternalCode("SALES");
+
         assertThat(service.deleteMappingScoped(11L, "default")).isTrue();
+        verify(mapper).purgeDeletedTwins(5L, "ACCOUNT_ITEM", "SALES");
         verify(mapper).deleteById(11L);
 
         // 他tenant・不存在は削除せず false

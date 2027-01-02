@@ -51,6 +51,10 @@
         return !c.amountMatch && c.type !== 'ACCOUNT';
     }
 
+    function isSplitTarget(c) {
+        return c.type === 'INVOICE' || c.type === 'INVOICE_PAYMENT';
+    }
+
     function candidateLineHtml(c) {
         var label = GL.esc(c.label || GL.label('sourceType', c.type)) + ' ' + GL.yen(c.amount);
         var detail = candidateDetail(c);
@@ -191,6 +195,8 @@
             var orderedCandidates = (line.candidates || []).filter(function (c) { return !isAmountMismatch(c); })
                 .concat((line.candidates || []).filter(isAmountMismatch));
             var mismatchHeadingShown = false;
+            // 1 つの入金を分けられるのは、請求書か登録済みの入金の候補が 2 つ以上ある時だけ（#1858）
+            var canSplit = line.direction === 'DEPOSIT' && orderedCandidates.filter(isSplitTarget).length >= 2;
             orderedCandidates.forEach(function (c) {
                 if (isAmountMismatch(c) && !mismatchHeadingShown) {
                     mismatchHeadingShown = true;
@@ -199,6 +205,12 @@
                 }
                 var detail = candidateDetail(c);
                 var detailText = detail ? '（' + GL.esc(detail) + '）' : '';
+                if (canSplit && isSplitTarget(c)) {
+                    actions += '<input type="checkbox" data-gl-write class="form-check-input me-1 bank-split-check" data-line="' + line.lineId
+                        + '" data-type="' + c.type + '" data-id="' + c.targetId + '" data-amount="' + GL.esc(c.amount || 0)
+                        + '" data-label="' + GL.esc(c.label || '') + '" aria-label="'
+                        + GL.esc(t('gl.bank.splitSelect', '分ける相手に選ぶ') + ' ' + (c.label || '')) + '">';
+                }
                 if (c.type === 'INVOICE') {
                     actions += '<button type="button" data-gl-write class="btn btn-sm btn-outline-primary me-1 mb-1 btn-match-invoice" data-line="'
                         + line.lineId + '" data-invoice="' + c.targetId + '" data-balance="' + GL.esc(c.amount || 0)
@@ -229,6 +241,11 @@
                         + GL.esc(t('gl.bank.matchTransfer', '口座間振替にする')) + ' ' + GL.yen(c.amount) + detailText + '</button>';
                 }
             });
+            if (canSplit) {
+                actions += '<button type="button" data-gl-write class="btn btn-sm btn-primary me-1 mb-1 btn-match-split" data-line="'
+                    + line.lineId + '" data-amount="' + GL.esc(line.amount || 0) + '">'
+                    + GL.esc(t('gl.bank.matchSplit', '選んだ請求書へ分けて対応づける')) + '</button>';
+            }
             if (line.direction === 'WITHDRAWAL') {
                 actions += '<button type="button" data-gl-write class="btn btn-sm btn-primary me-1 mb-1 btn-match-payments" data-line="'
                     + line.lineId + '" data-amount="' + GL.esc(line.amount || 0) + '">'
@@ -399,6 +416,90 @@
         });
     }
 
+    /** 請求の残高と入金の差を、手数料の上限（システム設定）までなら手数料の初期値にする。 */
+    function defaultDepositFee(balance, paid) {
+        var diff = balance - paid;
+        var a = currentAccount();
+        var limit = a && a.feeLimit != null ? Number(a.feeLimit) : 0;
+        return diff > 0 && diff <= limit ? diff : 0;
+    }
+
+    /** 1 つの入金を複数の請求書・登録済みの入金へ分ける画面（#1858）。 */
+    function openSplitDialog(lineId, lineAmount, targets) {
+        var rest = lineAmount - targets.reduce(function (sum, x) {
+            return sum + (x.type === 'INVOICE_PAYMENT' ? x.amount : 0);
+        }, 0);
+        var rows = targets.map(function (x, i) {
+            if (x.type === 'INVOICE_PAYMENT') {
+                return '<tr><td class="text-start small">' + GL.esc(t('gl.bank.splitRegistered', '登録済みの入金')) + ' ' + GL.esc(x.label) + '</td>'
+                    + '<td class="text-end">' + GL.yen(x.amount) + '</td><td class="text-end text-muted">-</td></tr>';
+            }
+            var part = Math.max(0, Math.min(x.amount, rest));
+            rest -= part;
+            var fee = part > 0 ? defaultDepositFee(x.amount, part) : 0;
+            return '<tr><td class="text-start small">' + GL.esc(x.label) + '<div class="text-muted">'
+                + GL.esc(t('gl.bank.splitBalance', '請求の残高')) + ' ' + GL.yen(x.amount) + '</div></td>'
+                + '<td><input type="number" min="0" step="1" class="form-control form-control-sm text-end bank-split-amount" data-i="' + i
+                + '" value="' + part + '" aria-label="' + GL.esc(t('gl.bank.splitAmount', '充てる金額') + ' ' + x.label) + '"></td>'
+                + '<td><input type="number" min="0" step="1" class="form-control form-control-sm text-end bank-split-fee" data-i="' + i
+                + '" value="' + fee + '" aria-label="' + GL.esc(t('gl.bank.fee', '差し引かれた振込手数料') + ' ' + x.label) + '"></td></tr>';
+        }).join('');
+        function collect() {
+            var total = 0;
+            var invoices = [];
+            var paymentIds = [];
+            targets.forEach(function (x, i) {
+                if (x.type === 'INVOICE_PAYMENT') {
+                    paymentIds.push(x.id);
+                    total += x.amount;
+                    return;
+                }
+                var amount = Number($('.bank-split-amount[data-i="' + i + '"]').val() || 0);
+                total += amount;
+                invoices.push({ invoiceId: x.id, amount: amount, fee: Number($('.bank-split-fee[data-i="' + i + '"]').val() || 0) });
+            });
+            return { total: total, body: { invoices: invoices, paymentIds: paymentIds } };
+        }
+        function showTotal() {
+            var total = collect().total;
+            $('#glBankSplitTotal').text(t('gl.bank.splitTotal', '充てた合計') + ' ' + GL.yen(total)
+                + ' / ' + t('gl.bank.splitLineAmount', '入金額') + ' ' + GL.yen(lineAmount))
+                .toggleClass('text-danger', total !== lineAmount);
+        }
+        Swal.fire({
+            title: t('gl.bank.matchSplit', '選んだ請求書へ分けて対応づける'),
+            width: 640,
+            html: '<table class="table table-sm align-middle mb-2"><thead><tr><th class="text-start">'
+                + GL.esc(t('gl.bank.splitTarget', '対応づける相手')) + '</th><th>' + GL.esc(t('gl.bank.splitAmount', '充てる金額'))
+                + '</th><th>' + GL.esc(t('gl.bank.fee', '差し引かれた振込手数料')) + '</th></tr></thead><tbody>' + rows
+                + '</tbody></table><div id="glBankSplitTotal" class="small" role="status"></div>',
+            showCancelButton: true,
+            confirmButtonText: t('common.confirm', '確認'),
+            cancelButtonText: t('common.cancel', 'キャンセル'),
+            didOpen: function () {
+                $('.bank-split-amount').on('input', showTotal);
+                showTotal();
+            },
+            preConfirm: function () {
+                var data = collect();
+                if (data.body.invoices.some(function (x) { return !(x.amount > 0); })) {
+                    Swal.showValidationMessage(GL.esc(t('error.gl.bank.splitAmountInvalid', '充てる金額は1円以上の整数で入力してください')));
+                    return false;
+                }
+                if (data.total !== lineAmount) {
+                    Swal.showValidationMessage(GL.esc(t('gl.bank.splitTotalHint', '充てる金額の合計を入金額と同じにしてください')));
+                    return false;
+                }
+                return data.body;
+            }
+        }).then(function (r) {
+            if (!r.isConfirmed) return;
+            GL.api('/api/general-ledger/bank-statements/lines/' + lineId + '/match-invoices', {
+                method: 'POST', json: r.value
+            }).then(afterMatch).catch(GL.notifyError);
+        });
+    }
+
     function afterMatch() {
         GL.notifyOk(t('gl.bank.done', '対応づけました'));
         loadAccounts(GL.currentEntityId());
@@ -486,14 +587,31 @@
         $(document).on('click', '.btn-match-invoice', function () {
             var lineId = $(this).data('line');
             var invoiceId = $(this).data('invoice');
-            // 手数料欄の初期値は残高との差（#1709）。人が確かめてから対応づける
-            var defaultFee = Math.max(0, Number($(this).data('balance') || 0) - Number($(this).data('line-amount') || 0));
+            // 手数料欄の初期値は残高との差（#1709）。上限を超える差は手数料ではなく一部の入金なので 0 にする（#1856）
+            var defaultFee = defaultDepositFee(Number($(this).data('balance') || 0), Number($(this).data('line-amount') || 0));
             askAmount(t('gl.bank.fee', '差し引かれた振込手数料'), defaultFee).then(function (fee) {
                 if (fee === null) return;
                 GL.api('/api/general-ledger/bank-statements/lines/' + lineId + '/match-invoice', {
                     method: 'POST', json: { invoiceId: invoiceId, fee: fee }
                 }).then(afterMatch).catch(GL.notifyError);
             });
+        });
+
+        $(document).on('click', '.btn-match-split', function () {
+            var lineId = $(this).data('line');
+            var targets = [];
+            $('.bank-split-check[data-line="' + lineId + '"]:checked').each(function () {
+                targets.push({
+                    type: String($(this).data('type')), id: Number($(this).data('id')),
+                    amount: Number($(this).data('amount') || 0), label: String($(this).data('label') || '')
+                });
+            });
+            if (targets.length < 2) {
+                GL.notifyWarn(t('error.gl.bank.splitNeedsTwo', '分ける相手を2つ以上選んでください'));
+                return;
+            }
+            if (!window.Swal) return;
+            openSplitDialog(lineId, Number($(this).data('amount') || 0), targets);
         });
 
         $(document).on('click', '.btn-match-payments', function () {

@@ -317,11 +317,10 @@ public class GlEntryServiceImpl implements GlEntryService {
                 ? null : request.getRequestKey().trim();
         if (requestKey != null) {
             // GL-R16: 番号を先に取る。同じ番号の 2 回目は、先の計上の commit を待ってからその仕訳を返す
-            try {
-                directPostRequestMapper.claim(tenantId, entityId, requestKey);
-            } catch (DuplicateKeyException dup) {
-                Long postedId = directPostRequestMapper.selectEntryIdForUpdate(tenantId, entityId, requestKey);
-                GlEntry posted = postedId == null ? null : entryMapper.selectById(postedId);
+            directPostRequestMapper.claim(tenantId, entityId, requestKey);
+            Long postedId = directPostRequestMapper.selectEntryIdForUpdate(tenantId, entityId, requestKey);
+            if (postedId != null) {
+                GlEntry posted = entryMapper.selectById(postedId);
                 if (posted == null) {
                     throw BusinessException.of(409, "error.common.optimisticLock");
                 }

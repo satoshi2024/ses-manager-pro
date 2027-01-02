@@ -8,6 +8,7 @@ import com.ses.dto.gl.GlBankStatementDtos.LineView;
 import com.ses.dto.gl.GlBankStatementDtos.MatchAccountRequest;
 import com.ses.dto.gl.GlBankStatementDtos.MatchExistingRequest;
 import com.ses.dto.gl.GlBankStatementDtos.MatchInvoiceRequest;
+import com.ses.dto.gl.GlBankStatementDtos.MatchInvoicesRequest;
 import com.ses.dto.gl.GlBankStatementDtos.MatchPaymentsRequest;
 import com.ses.dto.gl.GlBankStatementDtos.MatchTransferRequest;
 import com.ses.dto.gl.GlBankStatementDtos.PreviewView;
@@ -57,6 +58,9 @@ public interface GlBankStatementService {
 
     /** 入金を請求書へ対応づける（既存 addPayment 経由。もう一度押しても増えない）。 */
     LineView matchInvoice(Long lineId, MatchInvoiceRequest request);
+
+    /** 1 つの入金を複数の請求書・登録済みの入金へ分けて対応づける（#1858）。 */
+    LineView matchInvoices(Long lineId, MatchInvoicesRequest request);
 
     /** 出金をBP支払・経費（複数可）へ対応づける。既に仕訳がある分はつなぐだけ。 */
     LineView matchPayments(Long lineId, MatchPaymentsRequest request);

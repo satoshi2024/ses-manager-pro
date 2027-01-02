@@ -1226,6 +1226,11 @@ public class InvoiceServiceImpl extends ServiceImpl<InvoiceMapper, Invoice> impl
         if ("返還済".equals(invoice.getStatus())) {
             throw BusinessException.of(409, "error.invoice.returnedInvoiceLocked");
         }
+        // #1862: 入金の画面を開いたまま「未送付」へ戻された請求書には入金させない
+        // （売上の仕訳が取り消されたまま入金だけが残り、売掛金がマイナスになる）。
+        if ("未送付".equals(invoice.getStatus())) {
+            throw BusinessException.of(409, "error.invoice.paymentNotSent");
+        }
         // 返還請求書（負の請求）への入金は概念が無いため拒否する（#824）。
         if ("RETURN".equals(invoice.getInvoiceType())
                 || (invoice.getTotal() != null && invoice.getTotal().signum() < 0)) {

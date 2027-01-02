@@ -1044,6 +1044,45 @@ class GlAutoPostingH2IntegrationTest {
         assertThat(savedTaxable.getTaxInclusiveAmount()).isEqualByComparingTo("550000");
     }
 
+    /** #1857: 取引先の登録番号が変わった後に手数料だけを保存しても、前の控えと仕訳は変わらない。 */
+    @Test
+    void 振込手数料だけの保存では登録番号の控えと仕訳を変えない() {
+        jdbcTemplate.update("INSERT INTO m_bp_company (id, tenant_id, legal_name, entity_type, status, "
+                + "invoice_registration_number, invoice_reg_date, deleted_flag) "
+                + "VALUES (9303, 1, '架空BP3株式会社', 'CORPORATE', 'ACTIVE', 'T9999999999999', '2026-12-01', 0)");
+        jdbcTemplate.update("INSERT INTO t_bp_payment (id, work_record_id, bp_company_id, bp_company_name_snapshot, payee_company_name, "
+                + "layer_order, amount, tax_rate, tax_amount, tax_inclusive_amount, tax_confirmed_flag, tax_amount_from_invoice, "
+                + "service_end_date, invoice_reg_no_snapshot, invoice_registered_flag, deductible_ratio, company_bears_payment_flag, status, deleted_flag) "
+                + "VALUES (9303, 9301, 9303, '架空BP3株式会社', '架空BP3株式会社', 1, 500000, 0.1000, 50000, 550000, 1, 0, "
+                + "'2026-10-31', 'T1234567890123', 1, 1.0000, 1, '未払', 0)");
+        BpPaymentTaxUpdateRequest req = new BpPaymentTaxUpdateRequest();
+        req.setServiceEndDate(LocalDate.of(2026, 10, 31));
+        req.setTaxRate(new BigDecimal("0.1"));
+        req.setTaxAmount(new BigDecimal("50000"));
+        req.setTaxAmountFromInvoice(false);
+        req.setCompanyBearsPayment(true);
+        req.setBankTransferFee(new BigDecimal("145"));
+        var saved = autoPostingService.updateBpPaymentTax(9303L, req);
+        assertThat(saved.getBankTransferFee()).isEqualByComparingTo("145");
+        assertThat(saved.getInvoiceRegisteredFlag()).isEqualTo(1);
+        assertThat(saved.getInvoiceRegNoSnapshot()).isEqualTo("T1234567890123");
+        assertThat(saved.getDeductibleRatio()).isEqualByComparingTo("1");
+        assertThat(jdbcTemplate.queryForObject("SELECT COUNT(*) FROM t_gl_posting_request WHERE source_type = 'BP_PAYMENT' "
+                + "AND source_id = 9303", Integer.class)).isZero();
+
+        // 税額を直しても、役務提供終了日が同じなら登録の判定は引き継ぐ
+        req.setTaxAmount(new BigDecimal("49999"));
+        saved = autoPostingService.updateBpPaymentTax(9303L, req);
+        assertThat(saved.getTaxInclusiveAmount()).isEqualByComparingTo("549999");
+        assertThat(saved.getInvoiceRegisteredFlag()).isEqualTo(1);
+
+        // 判定し直すのは、人が明示した時だけ
+        req.setRecheckRegistration(true);
+        saved = autoPostingService.updateBpPaymentTax(9303L, req);
+        assertThat(saved.getInvoiceRegisteredFlag()).isZero();
+        assertThat(saved.getInvoiceRegNoSnapshot()).isEqualTo("T9999999999999");
+    }
+
     @Test
     void 中3中4中5中7_BPと経費の会計更新は支払済を拒否し未払時は原子的に差し替える() {
         jdbcTemplate.update("INSERT INTO t_issuer_bank_account (id, legal_entity_id, bank_name, branch_name, account_type, account_number, account_holder_kana, default_flag, sort_order) "
