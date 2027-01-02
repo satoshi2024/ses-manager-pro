@@ -38,6 +38,10 @@ No CDN, no web fonts, no external host of any kind. Libraries live in `static/li
 
 All list screens share the same markup (`.card > .card-body > form#searchForm`), so `SES.filterPanel` in `common.js` finds it and injects the toggle bar. Don't hand-roll one per template, and keep that structure when adding a list screen. Visibility is decided entirely by the `max-width: 768px` block in `common.css`; the JS only writes `data-filter-collapsed` on the card. Above the breakpoint the attribute is ignored, so the panel is always open on desktop and rotating a phone needs no resize listener. The badge showing how many filters are active is load-bearing: collapsed filters are otherwise invisible, and a user who forgot a filter will report the list as missing records.
 
+## Values in HTML attributes built by JS
+
+Free text never goes into an attribute unescaped: pass it through `SES.escapeHtml`, or better, put only the row id in the attribute and look the value up in the loaded list. Guard: `JsAttributeEscapeTest` (add a field to its allow-list only when the server type or validation fixes its shape). Inside inline `onclick` JS strings HTML escaping does not protect, and the guard does not check that; pass an id instead.
+
 ## Input suggestions never use `<datalist>`
 
 Type-ahead inputs declare `data-suggest="<key>"` and are wired by `SES.autocomplete` in `common.js`: `bind()` for the shared `/api/autocomplete/*` sources, `attach(input, {items})` for a page-local source such as the station list in `engineer.js`.
