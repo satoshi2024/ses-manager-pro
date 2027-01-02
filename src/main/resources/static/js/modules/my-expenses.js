@@ -14,6 +14,7 @@ document.addEventListener('DOMContentLoaded', () => {
     document.getElementById('receiptModal').addEventListener('hidden.bs.modal', () => {
         document.getElementById('receipt-file').value = '';
         setReceiptPhoto(null);
+        receiptUpload = null;
         setReceiptUploading(false);
     });
     initReceiptCamera();
@@ -417,6 +418,9 @@ function receiptFileError(file, tooLargeMessage) {
     return null;
 }
 
+// 今開いている添付の窓から始めた送信。窓を閉じると null に戻る。
+let receiptUpload = null;
+
 function uploadReceipt() {
     const id = document.getElementById('receiptModal').dataset.expenseId;
     const fileInput = document.getElementById('receipt-file');
@@ -430,7 +434,15 @@ function uploadReceipt() {
         SES.toast.error(error);
         return;
     }
+    const upload = receiptUpload = {};
     setReceiptUploading(true);
+    // 送信中に窓を閉じて別の添付を始めていたら、その窓の表示・選んだ写真・送信には触れない。
+    const finish = () => {
+        if (receiptUpload !== upload) return false;
+        receiptUpload = null;
+        setReceiptUploading(false);
+        return true;
+    };
     const formData = new FormData();
     formData.append('file', file);
     fetch('/api/my/expenses/' + encodeURIComponent(id) + '/receipt', {
@@ -445,9 +457,9 @@ function uploadReceipt() {
         try { data = JSON.parse(text); } catch (e) { /* 非JSON応答は下で状態から判定 */ }
         return { res, data };
     }).then(({ res, data }) => {
-        setReceiptUploading(false);
+        const stillOpen = finish();
         if (data && data.code === 200) {
-            bootstrap.Modal.getInstance(document.getElementById('receiptModal')).hide();
+            if (stillOpen) bootstrap.Modal.getInstance(document.getElementById('receiptModal')).hide();
             SES.toast.success(SES.i18n.t('my.expense.receipt.attached', '領収書を添付しました'));
             // #1137: 同じ領収書が他の経費でも使われていれば添付時点で注意する（止めはしない）。
             const duplicateCount = data.data && data.data.receiptDuplicateCount;
@@ -462,7 +474,7 @@ function uploadReceipt() {
             SES.toast.error((data && data.message) || SES.i18n.t('common.error', '処理に失敗しました'));
         }
     }).catch(() => {
-        setReceiptUploading(false);
+        finish();
         SES.toast.error(SES.i18n.t('common.error', '処理に失敗しました'));
     });
 }

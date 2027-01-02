@@ -12,7 +12,7 @@ const MB = 1024 * 1024;
 const source = fs.readFileSync('src/main/resources/static/js/modules/my-expenses.js', 'utf8');
 const html = fs.readFileSync('src/main/resources/templates/my-expenses/index.html', 'utf8');
 
-function screen({ capture }) {
+function screen({ capture, hold = false }) {
   const elements = {};
   const el = id => elements[id] || (elements[id] = {
     id, files: [], dataset: {}, listeners: {}, clicks: 0, text: '',
@@ -33,6 +33,8 @@ function screen({ capture }) {
   });
   const errors = [];
   const sent = [];
+  const replies = [];
+  let hides = 0;
   let ready = null;
   class HTMLInputElement {}
   if (capture) HTMLInputElement.prototype.capture = '';
@@ -41,13 +43,16 @@ function screen({ capture }) {
     FormData: class { append(name, file) { this[name] = file; } },
     fetch: (url, options) => {
       sent.push({ url, file: options.body.file });
-      return Promise.resolve({ status: 200, text: () => Promise.resolve('{"code":200,"data":{}}') });
+      const ok = { status: 200, text: () => Promise.resolve('{"code":200,"data":{}}') };
+      if (!hold) return Promise.resolve(ok);
+      // 応答の順番をテストから決める
+      return new Promise((resolve, reject) => replies.push({ ok: () => resolve(ok), fail: () => reject(new Error('offline')) }));
     },
     document: {
       addEventListener: (type, listener) => { ready = listener; },
       getElementById: el, querySelector: () => null, createElement: () => ({})
     },
-    bootstrap: { Modal: Object.assign(function () { this.show = () => {}; }, { getInstance: () => ({ hide() {} }) }) },
+    bootstrap: { Modal: Object.assign(function () { this.show = () => {}; }, { getInstance: () => ({ hide() { hides++; el('receiptModal').listeners['hidden.bs.modal'](); } }) }) },
     SES: {
       toast: { error: message => errors.push(message), success() {}, warning() {}, info() {} },
       i18n: { t: (key, args) => (Array.isArray(args) ? key + ':' + args[0] : key) },
@@ -71,7 +76,7 @@ function screen({ capture }) {
     el('receipt-file').value = 'C:\\fakepath\\' + file.name;
     el('receipt-file').listeners.change();
   };
-  return { sandbox, el, errors, sent, shoot, pick };
+  return { sandbox, el, errors, sent, replies, shoot, pick, hides: () => hides };
 }
 
 const photo = (name, size = 3 * MB, type = 'image/jpeg') => ({ name, size, type });
@@ -113,6 +118,7 @@ async function main() {
   assert(controls.every(id => phone.el(id).disabled) && !phone.el('receipt-progress').classes.has('d-none'));
   await flush();
   assert(controls.every(id => !phone.el(id).disabled) && phone.el('receipt-progress').classes.has('d-none'));
+  assert.strictEqual(phone.hides(), 1);
   assert.strictEqual(phone.sent.length, 1);
   assert.strictEqual(phone.sent[0].url, '/api/my/expenses/7/receipt');
   assert.strictEqual(phone.sent[0].file.name, 'second.jpg');
@@ -153,6 +159,37 @@ async function main() {
     'my.expense.receipt.invalidType', 'my.expense.receipt.selectFile', 'my.expense.receipt.tooLarge'
   ]);
   assert.strictEqual(limit.sent.length, 0);
+
+  // 送信中に窓を閉じて別の添付を始めた時、先の送信が成功しても失敗しても、今の窓と写真と送信中の表示は変わらない。
+  for (const reply of ['ok', 'fail']) {
+    const again = screen({ capture: true, hold: true });
+    again.sandbox.openReceiptModal('1');
+    again.shoot(photo('one.jpg'));
+    again.sandbox.uploadReceipt();
+    again.el('receiptModal').listeners['hidden.bs.modal']();
+    again.sandbox.openReceiptModal('2');
+    again.shoot(photo('two.jpg'));
+    again.sandbox.uploadReceipt();
+    again.replies[0][reply]();
+    await flush();
+    assert.strictEqual(again.hides(), 0, '先の送信で今の窓を閉じない');
+    assert(!name(again).classes.has('d-none'));
+    assert(controls.every(id => again.el(id).disabled), '今の送信は続いている');
+    assert.deepStrictEqual(again.errors, reply === 'fail' ? ['common.error'] : []);
+    again.replies[1].fail();
+    await flush();
+    assert(controls.every(id => !again.el(id).disabled));
+    // 失敗した写真は残るので、もう一度送れる。
+    again.sandbox.uploadReceipt();
+    again.replies[2].ok();
+    await flush();
+    assert.strictEqual(again.hides(), 1);
+    assert.deepStrictEqual(again.sent.map(s => [s.url, s.file.name]), [
+      ['/api/my/expenses/1/receipt', 'one.jpg'],
+      ['/api/my/expenses/2/receipt', 'two.jpg'],
+      ['/api/my/expenses/2/receipt', 'two.jpg']
+    ]);
+  }
 }
 
 main().then(() => console.log('OK'), error => { console.error(error); process.exit(1); });
