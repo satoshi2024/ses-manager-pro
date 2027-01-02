@@ -23,7 +23,7 @@ public interface EngineerMapper extends BaseMapper<Engineer> {
     @Select("""
         <script>
         SELECT e.* FROM t_engineer e
-        WHERE e.tenant_id = #{tenantId} AND e.deleted_flag = 0
+        WHERE e.tenant_id = #{tenantId} AND e.deleted_flag = 0 AND (e.status IS NULL OR e.status != '社内')
           <choose>
             <when test="allowedIds != null and allowedIds.size() > 0">
               AND e.id IN <foreach collection="allowedIds" item="id" open="(" separator="," close=")">#{id}</foreach>
@@ -70,7 +70,8 @@ public interface EngineerMapper extends BaseMapper<Engineer> {
      * 絞らないと他tenantの要員が分母だけに入る）。論理削除行は過去月の在籍判定のため
      * deleted_flag 付きで返し、絞り込みは呼び出し側が行う。
      */
-    @Select("SELECT id, created_at, updated_at, deleted_flag, resigned_at FROM t_engineer WHERE tenant_id = #{tenantId}")
+    @Select("SELECT id, created_at, updated_at, deleted_flag, resigned_at FROM t_engineer "
+            + "WHERE tenant_id = #{tenantId} AND (status IS NULL OR status != '社内')")
     List<EngineerCreatedAtDto> selectCreatedAtOnly(@Param("tenantId") String tenantId);
 
     /** 孤児ファイル清掃用: 参照中の顔写真保存名を軽量取得する。 */
@@ -89,7 +90,7 @@ public interface EngineerMapper extends BaseMapper<Engineer> {
         <script>
         SELECT e.*
         FROM t_engineer e
-        WHERE e.deleted_flag = 0
+        WHERE e.deleted_flag = 0 AND (e.status IS NULL OR e.status != '社内')
           AND e.tenant_id = #{tenantId}
           <if test="allowedIds != null">
             <choose>
@@ -117,6 +118,11 @@ public interface EngineerMapper extends BaseMapper<Engineer> {
                                              @Param("engineerName") String engineerName,
                                              @Param("engineerStatus") String engineerStatus,
                                              @Param("includeResigned") Boolean includeResigned);
+
+    /** 社内の利用者本人の行（#1757）。休暇の付与・代行申請の対象にだけ使い、要員の選択肢には混ぜない。 */
+    @Select("SELECT e.* FROM t_engineer e WHERE e.tenant_id = #{tenantId} AND e.deleted_flag = 0 "
+            + "AND e.status = '社内' AND e.resigned_at IS NULL ORDER BY e.id DESC")
+    List<Engineer> selectInternalStaffForTenant(@Param("tenantId") String tenantId);
 
     /** 経費・会計プレビューの要員も明示的tenant ownershipで解決する。 */
     @Select("SELECT e.* FROM t_engineer e "
@@ -194,7 +200,7 @@ public interface EngineerMapper extends BaseMapper<Engineer> {
         LEFT JOIN t_user_organization uo ON uo.user_id = l.sys_user_id AND uo.tenant_id = #{tenantId}
              AND uo.primary_flag = 1 AND uo.deleted_flag = 0
              AND uo.valid_from &lt;= #{monthStart} AND (uo.valid_to IS NULL OR uo.valid_to &gt;= #{monthStart})
-        WHERE e.deleted_flag = 0 AND e.tenant_id = #{tenantId}
+        WHERE e.deleted_flag = 0 AND e.tenant_id = #{tenantId} AND (e.status IS NULL OR e.status != '社内')
           AND (e.resigned_at IS NULL OR e.resigned_at &gt; #{monthEnd})
           AND NOT EXISTS (
             SELECT 1 FROM t_contract c

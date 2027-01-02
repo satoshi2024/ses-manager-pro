@@ -280,7 +280,8 @@ public class AnalyticsServiceImpl implements AnalyticsService {
         LocalDate toDate = toYearMonth.atEndOfMonth();
 
         LambdaQueryWrapper<Engineer> eqw = new LambdaQueryWrapper<>();
-        eqw.eq(Engineer::getDeletedFlag, 0).isNull(Engineer::getResignedAt);
+        eqw.eq(Engineer::getDeletedFlag, 0).isNull(Engineer::getResignedAt)
+                .apply(com.ses.common.constant.StatusConstants.ENGINEER_NOT_INTERNAL_SQL);
         // Bench一覧と同じ実効母集団（#625）。空集合はSQL側で0件にする。
         java.util.Set<Long> allowedEngineerIds = effectiveEngineerIds(LocalDate.now());
         if (allowedEngineerIds != null) {

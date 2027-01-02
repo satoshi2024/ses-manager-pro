@@ -473,9 +473,12 @@ $(function () {
     });
 
     $('#btnFinalizeYe').on('click', function () {
+        const period = periods.find(function (p) { return String(p.id) === String(periodId); });
         Swal.fire({
             title: t('gl.ye.js.finalizeTitle'),
-            text: t('gl.ye.js.finalizeText'),
+            // どの法人のどの期を確定するかを、確定の前に見てもらう（#1844）
+            html: '<div class="fw-bold mb-2">' + GL.esc($('#glLegalEntitySelect option:selected').text()) + '<br>'
+                + GL.esc(period ? GL.periodLabel(period) : '') + '</div>' + GL.esc(t('gl.ye.js.finalizeText')),
             icon: 'warning',
             showCancelButton: true,
             confirmButtonText: t('gl.ye.js.finalizeConfirm'),

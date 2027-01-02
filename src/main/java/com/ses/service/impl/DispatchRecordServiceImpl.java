@@ -316,6 +316,7 @@ public class DispatchRecordServiceImpl implements DispatchRecordService {
         DispatchRecordOptionsDto dto = new DispatchRecordOptionsDto();
         List<Engineer> workers = engineerMapper.selectList(new LambdaQueryWrapper<Engineer>()
                 .eq(Engineer::getTenantId, tenantId)
+                .apply(com.ses.common.constant.StatusConstants.ENGINEER_NOT_INTERNAL_SQL)
                 .orderByAsc(Engineer::getFullName).orderByAsc(Engineer::getId)
                 .last("LIMIT 1000"));
         if (dataScopeService.isScoped()) {

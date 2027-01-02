@@ -310,7 +310,7 @@ function initExpenseProxy() {
             .forEach(btn => { if (btn) btn.disabled = busy; });
     }
     // 中2: 休職中の要員も代行対象に選べるよう含める。
-    SES.api.get('/api/engineers/options?includeOnLeave=true').then(rows => {
+    SES.api.get('/api/engineers/options?includeOnLeave=true&includeInternal=true').then(rows => {
         (rows || []).forEach(e => {
             const opt = document.createElement('option');
             opt.value = e.id;

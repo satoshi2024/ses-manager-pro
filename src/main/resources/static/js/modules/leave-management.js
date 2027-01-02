@@ -175,7 +175,7 @@
             .map(id => document.getElementById(id)).filter(Boolean);
         if (!selects.length) return;
         // 中2: 休職中の要員も代行対象に選べるよう含める（残数・付与の候補も同じ一覧）。
-        fetch('/api/engineers/options?includeOnLeave=true').then(read).then(data => {
+        fetch('/api/engineers/options?includeOnLeave=true&includeInternal=true').then(read).then(data => {
             if (data.code !== 200) return;
             selects.forEach(sel => {
                 const placeholder = sel.querySelector('option[value=""]');

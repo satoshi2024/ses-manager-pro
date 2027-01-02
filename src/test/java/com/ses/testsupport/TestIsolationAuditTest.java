@@ -84,6 +84,7 @@ class TestIsolationAuditTest {
             entry("com.ses.service.gl.GlAutoPostingH2IntegrationTest", "REQUIRES_NEWによる自動仕訳のcommit可視性と再試行検証", true, "テスト固有のGL・請求・BP・経費・マスタ行を@AfterEachでDELETE", "gl-auto-posting-h2"),
             entry("com.ses.service.gl.GlBankStatementH2IntegrationTest", "入金・支払対応づけの自動仕訳はcommit後のafterCommitで作られるため実commitで検証", true, "テスト固有の銀行明細・GL・請求・BP・経費・マスタ行を@AfterEachでDELETE", "gl-bank-statement-h2"),
             entry("com.ses.concurrent.PrivateNoteFirstSave1695Test", "機密メモ初回保存の同時実行（別threadのcommit可視性。クラスTXでは行lockによる直列化を検証できない）", true, "専用H2 DB（private-note-1695-test）とテスト固有の文書版・文書・1on1・要員・HR利用者を@AfterEachでDELETE FROM", "private-note-1695"),
+            entry("com.ses.service.selfservice.StaffSelfRequestIntegrationTest", "本人の行の用意が別transaction（REQUIRES_NEW）でcommitされ、テストTXの利用者行を読めない", true, "テスト固有の利用者・組織・要員・休暇・経費・承認・通知の行を@AfterEachでDELETE FROM", "staff-self-request-1757"),
             entry("com.ses.attendance.AttendanceDiscrepancyFirstSave1689Test", "差異確認の同時初回保存（別threadのcommit可視性）", true, "専用H2 DBとテスト固有の要員・勤怠月・確認行を@AfterEachでDELETE FROM", "attendance-discrepancy-1689")
     );
 

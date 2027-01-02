@@ -238,6 +238,11 @@ class AccountActivationBrowserTest {
             browser.evaluateStrict("(function(){document.getElementById('user-username').value='activation_browser_new';"
                     + "document.getElementById('user-realName').value='新しい管理者';document.getElementById('user-role').value='管理者';"
                     + "saveUser();return true;})()");
+            // #1844: 確認コード・理由を求める前に、登録する内容を表で見せる。パスワードの値は出さない
+            assertTrue(browser.waitForStrict("(function(){var t=document.querySelector('.swal2-html-container table');"
+                    + "return t!==null && t.textContent.indexOf('activation_browser_new')>=0 && t.textContent.indexOf('新しい管理者')>=0;})()",
+                    Duration.ofSeconds(15)), "内容の確認");
+            browser.evaluateStrict("document.querySelector('.swal2-confirm').click(); true");
             assertTrue(browser.waitForStrict("(function(){var t=document.querySelector('.swal2-textarea');"
                     + "return t!==null && getComputedStyle(t).display!=='none' && document.activeElement===t;})()",
                     Duration.ofSeconds(15)), "理由の入力欄に focus がある");

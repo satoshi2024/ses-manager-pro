@@ -20,6 +20,12 @@ public interface StatusConstants {
     /** エンジニアステータス: 提案中 */
     String ENGINEER_PROPOSING = "提案中";
 
+    /** エンジニアステータス: 社内（社内の利用者本人の休暇・経費申請用の行。要員の一覧・稼働率・提案には出さない。#1757） */
+    String ENGINEER_INTERNAL = "社内";
+
+    /** 「社内」の行を除くSQL条件（別名なし）。statusがNULLの行は残す。 */
+    String ENGINEER_NOT_INTERNAL_SQL = "(status IS NULL OR status <> '社内')";
+
     // ========== 案件ステータス ==========
 
     /** 案件ステータス: 募集中 */

@@ -277,7 +277,7 @@ public class DashboardServiceImpl implements DashboardService {
         // KPIの要員母集団は現在tenantに閉じる（#1407同型）。tenant_id IS NULL の見本要員や
         // 他tenantの要員が人数KPI・稼働率の母数へ混入しないよう、契約側と同じ tenantId で絞る。
         QueryWrapper<Engineer> engineerQuery = new QueryWrapper<>();
-        engineerQuery.eq("tenant_id", tenantId);
+        engineerQuery.eq("tenant_id", tenantId).apply(com.ses.common.constant.StatusConstants.ENGINEER_NOT_INTERNAL_SQL);
         if (legalEntityId != null) {
             engineerQuery.eq("legal_entity_id", legalEntityId);
         }

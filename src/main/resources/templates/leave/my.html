@@ -8,7 +8,9 @@
 </head>
 <body>
 <div layout:fragment="content">
-    <div class="card">
+    <div th:if="${staffSelf}" class="d-none" data-staff-self></div>
+    <div th:if="${staffRecordMissing}" class="alert alert-warning" role="alert" th:text="#{my.staff.recordMissing}">所属組織が設定されていません</div>
+    <div class="card" th:unless="${staffRecordMissing}">
         <div class="card-body">
             <div id="leaveState" class="mb-2" aria-live="polite"></div>
             <div id="leaveBalance" class="mb-3" aria-live="polite"></div>
@@ -43,6 +45,6 @@
         </div>
     </div>
 </div>
-<th:block layout:fragment="page-js"><script src="/js/modules/leave-my.js"></script></th:block>
+<th:block layout:fragment="page-js"><script th:unless="${staffRecordMissing}" src="/js/modules/leave-my.js"></script></th:block>
 </body>
 </html>

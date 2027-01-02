@@ -144,7 +144,8 @@
                 </ul>
             </div>
 
-            <div class="nav-section" sec:authorize="hasRole('要員')" th:if="${allowedMenus != null and (allowedMenus.contains('my-timesheet') or allowedMenus.contains('myLeave') or allowedMenus.contains('myExpenses'))}">
+            <!--/* 休暇・経費は営業・HR・マネージャー本人の申請にも使う（#1757） */-->
+            <div class="nav-section" sec:authorize="hasAnyRole('要員', '営業', 'HR', 'マネージャー')" th:if="${allowedMenus != null and (allowedMenus.contains('my-timesheet') or allowedMenus.contains('myLeave') or allowedMenus.contains('myExpenses'))}">
                 <button type="button" class="sidebar-section-toggle mt-3 mb-1 px-3" data-bs-toggle="collapse" data-bs-target="#nav-section-my-daily" aria-controls="nav-section-my-daily" aria-expanded="false" th:attr="aria-expanded=${currentNavKey == '/my/timesheet' or currentNavKey == '/my/attendance' or currentNavKey == '/my/leave' or currentNavKey == '/my/expenses'}">
                     <span class="sidebar-section-label text-muted small fw-bold text-uppercase" th:text="#{menu.section.myDaily}">毎日・毎月の入力</span>
                     <i class="bi bi-chevron-down sidebar-section-chevron" aria-hidden="true"></i>
@@ -163,13 +164,13 @@
                                 <span th:text="#{menu.myAttendance}">雇用勤怠入力</span>
                             </a>
                         </li>
-                        <li class="nav-item" sec:authorize="hasRole('要員')" th:if="${allowedMenus != null and allowedMenus.contains('myLeave')}">
+                        <li class="nav-item" sec:authorize="hasAnyRole('要員', '営業', 'HR', 'マネージャー')" th:if="${allowedMenus != null and allowedMenus.contains('myLeave')}">
                             <a th:href="@{/my/leave}" class="nav-link sidebar-submenu-link ps-4 pe-3 py-1 small rounded-md" th:classappend="${currentNavKey == '/my/leave' ? 'active bg-tertiary text-white' : 'text-secondary'}">
                                 <i class="bi bi-calendar2-minus me-2"></i>
                                 <span th:text="#{menu.myLeave}">休暇申請</span>
                             </a>
                         </li>
-                        <li class="nav-item" sec:authorize="hasRole('要員')" th:if="${allowedMenus != null and allowedMenus.contains('myExpenses')}">
+                        <li class="nav-item" sec:authorize="hasAnyRole('要員', '営業', 'HR', 'マネージャー')" th:if="${allowedMenus != null and allowedMenus.contains('myExpenses')}">
                             <a th:href="@{/my/expenses}" class="nav-link px-3 py-2 rounded-md" th:classappend="${currentNavKey == '/my/expenses' ? 'active bg-tertiary text-white' : 'text-secondary'}">
                                 <i class="bi bi-receipt me-2"></i><span th:text="#{menu.myExpenses}">経費申請</span>
                             </a>

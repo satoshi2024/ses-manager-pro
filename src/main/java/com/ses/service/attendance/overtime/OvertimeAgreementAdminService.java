@@ -138,6 +138,7 @@ public class OvertimeAgreementAdminService {
                                 Engineer::getOvertimeExemptFlag)
                         .eq(Engineer::getTenantId, tenantId)
                         .isNull(Engineer::getResignedAt)
+                        .apply(com.ses.common.constant.StatusConstants.ENGINEER_NOT_INTERNAL_SQL)
                         .orderByAsc(Engineer::getId))
                 .stream()
                 .map(engineer -> new OvertimeApplicabilityDto(engineer.getId(), engineer.getFullName(),

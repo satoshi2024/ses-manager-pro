@@ -114,7 +114,7 @@ public class UtilizationForecastServiceImpl implements UtilizationForecastServic
                 ? scopeSnapshot.tenantId()
                 : com.ses.service.accounting.AccountingTenantContextHolder.requireTenantContext();
         QueryWrapper<Engineer> engineerQuery = new QueryWrapper<>();
-        engineerQuery.eq("tenant_id", tenantId);
+        engineerQuery.eq("tenant_id", tenantId).apply(com.ses.common.constant.StatusConstants.ENGINEER_NOT_INTERNAL_SQL);
         engineerQuery.eq(legalEntityId != null, "legal_entity_id", legalEntityId);
         applyIdFilter(engineerQuery, "id", scopeSnapshot == null ? null : scopeSnapshot.engineerIds());
         List<Engineer> allEngineers = engineerMapper.selectList(engineerQuery);

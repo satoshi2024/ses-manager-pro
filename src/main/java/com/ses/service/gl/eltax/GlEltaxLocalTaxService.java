@@ -201,7 +201,8 @@ public class GlEltaxLocalTaxService {
                                List<String> notes) {
         List<Engineer> engineers = engineerMapper.selectList(new LambdaQueryWrapper<Engineer>()
                 .eq(Engineer::getTenantId, tenantId)
-                .eq(Engineer::getLegalEntityId, entityId));
+                .eq(Engineer::getLegalEntityId, entityId)
+                .apply(com.ses.common.constant.StatusConstants.ENGINEER_NOT_INTERNAL_SQL));
         if (engineers == null) {
             return 0;
         }

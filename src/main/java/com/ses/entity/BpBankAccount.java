@@ -29,6 +29,8 @@ public class BpBankAccount extends BaseEntity {
     private LocalDate validFrom;
     private LocalDate validTo;
     private String approvalStatus; // PENDING / APPROVED / REJECTED
+    /** 登録した利用者（#1630）。ポータルからの申請と、記録を始める前の行は null。 */
+    private Long registeredBy;
     private Long approvedBy;
     private LocalDateTime approvedAt;
 }

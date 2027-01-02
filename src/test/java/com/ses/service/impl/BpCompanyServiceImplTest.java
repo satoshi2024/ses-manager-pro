@@ -152,6 +152,58 @@ class BpCompanyServiceImplTest {
     }
 
     @Test
+    @DisplayName("支払口座は登録した本人が承認できない。ほかの管理者は承認でき、登録者の記録が無い口座は従来どおり（#1630）")
+    void bankAccountNeedsAnotherApprover() {
+        BpCompany company = BpCompany.builder().legalName("承認分離BP").entityType("CORPORATE").build();
+        bpCompanyService.createBpCompany(company);
+        try {
+            authenticate(10L);
+            BpBankAccountDto account = bpCompanyService.addBankAccount(company.getId(), "架空銀行", "本店",
+                    "ORDINARY", "1111231", "名義", LocalDate.of(2026, 12, 24), null);
+            assertEquals(10L, bpBankAccountMapper.selectById(account.getId()).getRegisteredBy());
+            assertTrue(bankAccount(company.getId(), account.getId()).isSelfRegistered());
+
+            com.ses.common.exception.BusinessException denied = assertThrows(
+                    com.ses.common.exception.BusinessException.class,
+                    () -> bpCompanyService.updateBankAccountApproval(account.getId(), "APPROVED", 10L));
+            assertEquals(403, denied.getCode());
+            assertEquals("error.bpCompany.bankAccount.selfApproval", denied.getMessageKey());
+            assertEquals("PENDING", bpBankAccountMapper.selectById(account.getId()).getApprovalStatus());
+
+            authenticate(11L);
+            assertFalse(bankAccount(company.getId(), account.getId()).isSelfRegistered());
+            bpCompanyService.updateBankAccountApproval(account.getId(), "APPROVED", 11L);
+            assertEquals("APPROVED", bpBankAccountMapper.selectById(account.getId()).getApprovalStatus());
+
+            // 間違えて登録した口座は、本人が却下して取り消せる
+            BpBankAccountDto mistaken = bpCompanyService.addBankAccount(company.getId(), "架空銀行", "誤り支店",
+                    "ORDINARY", "2221231", "名義", LocalDate.of(2026, 12, 25), null);
+            bpCompanyService.updateBankAccountApproval(mistaken.getId(), "REJECTED", 11L);
+            assertEquals("REJECTED", bpBankAccountMapper.selectById(mistaken.getId()).getApprovalStatus());
+        } finally {
+            org.springframework.security.core.context.SecurityContextHolder.clearContext();
+        }
+        // 登録者の記録が無い口座（この変更より前の登録・外注先ポータルからの提出）は承認できる
+        BpBankAccountDto legacy = bpCompanyService.addBankAccount(company.getId(), "架空銀行", "旧支店",
+                "ORDINARY", "3331231", "名義", LocalDate.of(2026, 12, 26), null);
+        assertNull(bpBankAccountMapper.selectById(legacy.getId()).getRegisteredBy());
+        bpCompanyService.updateBankAccountApproval(legacy.getId(), "APPROVED", 10L);
+        assertEquals("APPROVED", bpBankAccountMapper.selectById(legacy.getId()).getApprovalStatus());
+    }
+
+    private BpBankAccountDto bankAccount(Long companyId, Long accountId) {
+        return bpCompanyService.getBankAccounts(companyId).stream()
+                .filter(a -> accountId.equals(a.getId())).findFirst().orElseThrow();
+    }
+
+    private static void authenticate(long userId) {
+        org.springframework.security.core.context.SecurityContextHolder.getContext().setAuthentication(
+                new org.springframework.security.authentication.UsernamePasswordAuthenticationToken(
+                        String.valueOf(userId), "n/a", List.of(
+                        new org.springframework.security.core.authority.SimpleGrantedAuthority("ROLE_管理者"))));
+    }
+
+    @Test
     @DisplayName("新しい口座の承認で前の承認済み口座に終了日が入る（#1201）。却下では残る")
     void approvingNewBankAccountClosesPrevious() {
         BpCompany company = BpCompany.builder()

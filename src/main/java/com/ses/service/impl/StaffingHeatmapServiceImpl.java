@@ -387,7 +387,7 @@ public class StaffingHeatmapServiceImpl implements StaffingHeatmapService {
     private List<Engineer> loadEngineers() {
         Set<Long> allowed = dataScopeService.isScoped() ? dataScopeService.allowedEngineerIds() : null;
         LambdaQueryWrapper<Engineer> query = new LambdaQueryWrapper<>();
-        query.isNull(Engineer::getResignedAt);
+        query.isNull(Engineer::getResignedAt).apply(com.ses.common.constant.StatusConstants.ENGINEER_NOT_INTERNAL_SQL);
         if (allowed != null) {
             if (allowed.isEmpty()) {
                 query.apply("1 = 0");

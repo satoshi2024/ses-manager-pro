@@ -1208,6 +1208,7 @@ CREATE TABLE t_bp_bank_account (
     valid_from DATE NOT NULL,
     valid_to DATE,
     approval_status VARCHAR(50) NOT NULL DEFAULT 'PENDING',
+    registered_by BIGINT,
     approved_by BIGINT,
     approved_at DATETIME,
     deleted_flag INT NOT NULL DEFAULT 0,

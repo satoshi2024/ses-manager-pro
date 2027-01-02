@@ -104,6 +104,7 @@ public class CsvApiController {
                 return;
             }
             LambdaQueryWrapper<Engineer> qw = new LambdaQueryWrapper<>();
+            qw.apply(com.ses.common.constant.StatusConstants.ENGINEER_NOT_INTERNAL_SQL);
             // tenant境界はfullAccess・scope無効でも常に効かせる（一覧のeffectiveEngineerIdsと同じ母集団。
             // tenant未設定・他tenantの行を出力に混ぜない。#1011）。
             String tenantId = com.ses.service.accounting.AccountingTenantContextHolder

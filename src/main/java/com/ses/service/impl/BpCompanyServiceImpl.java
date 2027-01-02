@@ -585,6 +585,7 @@ public class BpCompanyServiceImpl extends ServiceImpl<BpCompanyMapper, BpCompany
                 .validFrom(validFrom != null ? validFrom : LocalDate.now())
                 .validTo(validTo)
                 .approvalStatus("PENDING")
+                .registeredBy(internalUserId())
                 .build();
 
         bankAccountMapper.insert(bankAccount);
@@ -592,6 +593,14 @@ public class BpCompanyServiceImpl extends ServiceImpl<BpCompanyMapper, BpCompany
             masterHistoryRecorder.bpBankAccount(null, bankAccount);
         }
         return convertToBankDto(bankAccount);
+    }
+
+    /** 社内の利用者ID。外注先ポータルの利用者は社内の利用者ではないため null（#1630）。 */
+    private static Long internalUserId() {
+        var authentication = org.springframework.security.core.context.SecurityContextHolder.getContext().getAuthentication();
+        return authentication == null
+                || authentication.getPrincipal() instanceof com.ses.portal.PortalLoginUser
+                ? null : com.ses.common.util.SecurityUtils.currentUserId();
     }
 
     private static void requireBankAccountLength(String value, int max, String messageKey) {
@@ -616,6 +625,12 @@ public class BpCompanyServiceImpl extends ServiceImpl<BpCompanyMapper, BpCompany
     public void updateBankAccountApproval(Long bankAccountId, String approvalStatus, Long operatorUserId) {
         String nextStatus = "APPROVED".equalsIgnoreCase(approvalStatus) ? "APPROVED" : "REJECTED";
         BpBankAccount target = bankAccountMapper.selectById(bankAccountId);
+        // 振込先の誤りと不正を防ぐため、登録した本人の承認は断る（#1630）。却下（取りやめ）は本人でもできる。
+        if ("APPROVED".equals(nextStatus) && target != null && target.getRegisteredBy() != null
+                && "PENDING".equals(target.getApprovalStatus())
+                && target.getRegisteredBy().equals(operatorUserId)) {
+            throw BusinessException.of(403, "error.bpCompany.bankAccount.selfApproval");
+        }
         int updated = bankAccountMapper.update(null,
                 new com.baomidou.mybatisplus.core.conditions.update.LambdaUpdateWrapper<BpBankAccount>()
                         .eq(BpBankAccount::getId, bankAccountId)
@@ -1067,6 +1082,8 @@ public class BpCompanyServiceImpl extends ServiceImpl<BpCompanyMapper, BpCompany
                 .validFrom(b.getValidFrom())
                 .validTo(b.getValidTo())
                 .approvalStatus(b.getApprovalStatus())
+                .selfRegistered("PENDING".equals(b.getApprovalStatus()) && b.getRegisteredBy() != null
+                        && b.getRegisteredBy().equals(com.ses.common.util.SecurityUtils.currentUserId()))
                 .approvedBy(b.getApprovedBy())
                 .approvedAt(b.getApprovedAt())
                 .build();
