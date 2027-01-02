@@ -100,6 +100,18 @@ const tick = () => new Promise(resolve => setImmediate(resolve));
     assert.strictEqual(key({ min: '1000', max: '200' }), 'error.document.amountRange');
     assert.strictEqual(key({ from: '2027-01-01', to: '2027-01-01', min: '200', max: '1000', enteredFrom: false }), null);
 
+    // --- 送付済の請求書を未送付へ戻す申請（#1825） ---
+    for (const confirmed of [true, false]) {
+        const sent = [];
+        const SES = { i18n: { t }, once: (k, run) => run(), toast: { success: () => sent.push('done') },
+            api: { put: (url, body) => { sent.push(url + ' ' + body.status); return Promise.resolve(); } } };
+        new Function('SES', 'Swal', 'loadInvoices', fn('invoice.js', 'unsendInvoice') + "unsendInvoice(5, 'INV-5');")(
+            SES, { fire: () => Promise.resolve({ isConfirmed: confirmed }) }, () => sent.push('reload'));
+        await tick();
+        assert.deepStrictEqual(sent, confirmed ? ['/api/invoices/5/status 未送付', 'done', 'reload'] : []);
+    }
+    assert.ok(read('modules/invoice.js').includes("inv.status === '送付済' ? `<button type=\"button\" class=\"btn btn-sm btn-outline-secondary text-nowrap\" onclick=\"unsendInvoice("));
+
     // --- 確定する実績が無い月（#1821） ---
     for (const empty of [true, false]) {
         const calls = [];
