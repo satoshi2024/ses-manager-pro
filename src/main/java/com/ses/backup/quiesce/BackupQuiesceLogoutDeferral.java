@@ -1,5 +1,8 @@
 package com.ses.backup.quiesce;
 
+import com.ses.common.audit.ActorAttribution;
+import com.ses.common.audit.ExecutionActorContext;
+import com.ses.common.util.CorrelationContext;
 import com.ses.config.LoginUser;
 import com.ses.service.AuditLogService;
 import com.ses.service.security.PersistentSessionService;
@@ -60,14 +63,24 @@ public final class BackupQuiesceLogoutDeferral {
 
     /** logout の success handler（HTTP session を無効にした後）: {@code LOGOUT} の監査を書く。静止中は後へ回す。 */
     public void recordLogoutAudit(Authentication authentication) {
+        Long userId = authentication != null && authentication.getPrincipal() instanceof LoginUser loginUser
+                && loginUser.getSysUser() != null ? loginUser.getSysUser().getId() : null;
+        // この時点で SecurityContext は空のため、ログアウトした本人を主体として渡す（#1909）
+        if (userId == null) {
+            recordLogoutAudit(authentication, null);
+            return;
+        }
+        ExecutionActorContext.runAs(ActorAttribution.human(userId, CorrelationContext.current(), null),
+                () -> recordLogoutAudit(authentication, userId));
+    }
+
+    private void recordLogoutAudit(Authentication authentication, Long userId) {
         String username = authentication == null ? null : authentication.getName();
         BackupWriteGate current = blockingGate();
         if (current == null) {
             audit.record(username, LOGOUT_AUDIT_METHOD, LOGOUT_AUDIT_URI, LOGOUT_AUDIT_STATUS, LOGOUT_AUDIT_CODE, true);
             return;
         }
-        Long userId = authentication != null && authentication.getPrincipal() instanceof LoginUser loginUser
-                && loginUser.getSysUser() != null ? loginUser.getSysUser().getId() : null;
         current.deferredWrites().add(BackupQuiesceDeferredWrites.logoutAudit(audit, userId, username,
                 LOGOUT_AUDIT_METHOD, LOGOUT_AUDIT_URI, LOGOUT_AUDIT_STATUS, LOGOUT_AUDIT_CODE, true,
                 AuditLogService.CapturedContext.capture()));

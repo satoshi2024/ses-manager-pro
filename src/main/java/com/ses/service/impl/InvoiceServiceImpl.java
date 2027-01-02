@@ -238,6 +238,21 @@ public class InvoiceServiceImpl extends ServiceImpl<InvoiceMapper, Invoice> impl
         monthlyClosingService.assertOpenForUpdate(month);
     }
 
+    /** 振り替える入金の月が締め済みなら、どの入金のどの月が原因かを付けて断る（#1905）。 */
+    private void checkTransferPaymentMonth(Invoice original, InvoicePayment payment) {
+        String paidMonth = java.time.YearMonth.from(payment.getPaidDate()).toString();
+        try {
+            checkClosing(paidMonth);
+        } catch (BusinessException e) {
+            if (!"error.closing.hardLocked".equals(e.getMessageKey())) {
+                throw e;
+            }
+            throw BusinessException.of(400, "error.invoice.transferPaymentMonthClosed",
+                    original.getInvoiceNo() == null ? String.valueOf(original.getId()) : original.getInvoiceNo(),
+                    payment.getPaidDate().toString(), paidMonth);
+        }
+    }
+
     /**
      * 対象月の翌月以降で最初に開いている月（#858-11 振替先）。
      * 未来月へは振り替えない（まだ来ていない月は請求できない #621 と同じ考え方。
@@ -518,7 +533,7 @@ public class InvoiceServiceImpl extends ServiceImpl<InvoiceMapper, Invoice> impl
                 // 締め済み月の入金行は書き換えない。入金日の月の締め行をロックして
                 // 確認し、締め済みなら再請求全体を止める（transactionで巻き戻る）。
                 if (payment.getPaidDate() != null) {
-                    checkClosing(java.time.YearMonth.from(payment.getPaidDate()).toString());
+                    checkTransferPaymentMonth(original, payment);
                 }
                 BigDecimal moveValue = value.min(capacity);
                 String note = "全額返還に伴う入金振替（振替元: "

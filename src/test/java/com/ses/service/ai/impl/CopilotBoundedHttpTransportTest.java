@@ -776,6 +776,9 @@ class CopilotBoundedHttpTransportTest {
             }
         } catch (InterruptedException ex) {
             Thread.currentThread().interrupt();
+            if (latch.getCount() == 0) {
+                return; // 解放の直後に後片付けの shutdownNow が重なっただけで、失敗ではない
+            }
             IOException failure = new IOException("テスト用barrierが中断されました", ex);
             serverFailure.compareAndSet(null, failure);
             throw failure;

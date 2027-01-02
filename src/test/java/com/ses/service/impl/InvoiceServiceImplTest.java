@@ -2596,7 +2596,9 @@ public class InvoiceServiceImplTest {
         BusinessException e = assertThrows(BusinessException.class,
                 () -> invoiceService.generate(1L, "2026-10"));
 
-        assertEquals("error.closing.hardLocked", e.getMessageKey());
+        // 入金が原因と、どの月の締めを解けばよいかが分かる（#1905）
+        assertEquals("error.invoice.transferPaymentMonthClosed", e.getMessageKey());
+        assertEquals(List.of("INV-202610-0003", "2026-11-30", "2026-11"), List.of(e.getArgs()));
         verify(invoicePaymentMapper, never()).update(isNull(), any());
         verify(bankDepositMapper, never()).update(isNull(), any());
     }

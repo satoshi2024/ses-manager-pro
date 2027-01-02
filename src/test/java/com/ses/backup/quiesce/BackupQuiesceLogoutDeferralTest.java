@@ -80,6 +80,26 @@ class BackupQuiesceLogoutDeferralTest {
         assertThat(gate.deferredWrites().pending()).isZero();
     }
 
+    /** #1909: success handler の時点で SecurityContext は空。定時の処理ではなく、本人の操作として残す。 */
+    @Test
+    void ログアウトの監査は本人を主体にしてcorrelationIDも保つ() {
+        CorrelationContext.put(CorrelationContext.CORRELATION_ID, "corr-at-logout-0002");
+        java.util.List<AuditLogService.CapturedContext> written = new java.util.ArrayList<>();
+        doAnswer(invocation -> written.add(AuditLogService.CapturedContext.capture()))
+                .when(audit).record(any(), any(), any(), anyInt(), any(), anyBoolean());
+
+        deferral.recordLogoutAudit(authentication);
+
+        assertThat(written).singleElement().satisfies(context -> {
+            assertThat(context.actorType()).isEqualTo("HUMAN");
+            assertThat(context.confirmationSource()).isEqualTo("MANUAL_API");
+            assertThat(context.humanUserId()).isEqualTo(7L);
+            assertThat(context.correlationId()).isEqualTo("corr-at-logout-0002");
+        });
+        assertThat(com.ses.common.audit.ExecutionActorContext.current()).isNull();
+        assertThat(CorrelationContext.current()).isEqualTo("corr-at-logout-0002");
+    }
+
     @Test
     void 閉じる前にpermitを取ったlogoutは静止中も直ちに書く() {
         BackupWritePermit permit = gate.tryAcquire(BackupWritePermit.Kind.HTTP, "POST /logout");
@@ -123,6 +143,9 @@ class BackupQuiesceLogoutDeferralTest {
         verify(audit).recordCaptured(eq("admin"), eq("AUTH"), eq("/logout"), eq(302), eq("LOGOUT"), eq(true),
                 context.capture());
         assertThat(context.getValue().correlationId()).isEqualTo("corr-at-logout-0001");
+        assertThat(context.getValue().actorType()).as("本人の操作として残す（#1909）").isEqualTo("HUMAN");
+        assertThat(context.getValue().confirmationSource()).isEqualTo("MANUAL_API");
+        assertThat(context.getValue().humanUserId()).isEqualTo(7L);
         assertThat(context.getValue().createdAt()).isBetween(logoutAt, LocalDateTime.now());
         assertThat(gate.deferredWrites().pending()).isZero();
     }

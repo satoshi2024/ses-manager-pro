@@ -73,6 +73,50 @@ class GlLayoutBrowserTest {
         }
     }
 
+    @Test
+    void 試算表の案内の行はPCの幅で開いた後に印刷しても表を広げない() throws Exception {
+        String template = read("templates/general-ledger/books.html");
+        int tab = template.indexOf("id=\"tab-tb\"");
+        int from = template.indexOf("<div class=\"card\">", tab);
+        int to = template.indexOf("</table>", from);
+        // common.js が PC の幅で入れた値（--ses-table-view）が残ったまま印刷される（#1908）
+        String notice = "<tr class=\"table-warning\"><td colspan=\"8\" class=\"small\">"
+                + "<div class=\"ses-table-message\">期首残高は「仮」表示です</div></td></tr>";
+        String row = "<tr><td><code>1120</code></td><td>売掛金</td>"
+                + "<td class=\"text-end\">1,110,000</td>".repeat(6) + "</tr>";
+        String card = localize(template.substring(from, to), "messages.properties")
+                .replace("</tbody>", notice + row + "</tbody>")
+                .replaceFirst("class=\"card\"", "class=\"card\" style=\"--ses-table-view:1130px\"") + "</table></div></div>";
+        String overflow = "(function(){var c=document.querySelector('.card').getBoundingClientRect().right,m=0;"
+                + "document.querySelectorAll('tr > *').forEach(function(x){m=Math.max(m,x.getBoundingClientRect().right-c);});return Math.ceil(m);})()";
+        try (CdpBrowser browser = open(page(card), 718, 1000)) {
+            browser.send("Emulation.setEmulatedMedia", Map.of("media", "print"));
+            assertThat(browser.evaluateStrict(overflow).asInt()).isLessThanOrEqualTo(0);
+            browser.evaluateStrict("(function(){document.querySelector('.ses-table-message').style.width="
+                    + "'calc(var(--ses-table-view, 100%) - 1rem)';return true;})()");
+            assertThat(browser.evaluateStrict(overflow).asInt()).as("直す前の形").isGreaterThan(0);
+        }
+    }
+
+    @Test
+    void 総勘定元帳の摘要は幅360で文とリンクが別の列に分かれない() throws Exception {
+        // 画面の JS が作る形（文とリンクを1つの span に入れる。#1907）
+        assertThat(read("static/js/modules/gl-books.js"))
+                .contains("<td><span>' + GL.esc(r.summary) + srcLink + '</span></td>");
+        String body = "<div class=\"card\"><table class=\"table table-sm gl-stack\"><tbody><tr><td data-label=\"摘要\"><span>"
+                + "請求書 INV-202604-0001 架空商事株式会社 4月分のシステム開発支援"
+                + " <a href=\"/invoice?highlight=1\" class=\"small\">[請求書]</a></span></td></tr></tbody></table></div>";
+        // リンクの左端 - 文の右端。リンクが文の横の別の列に分かれると正、文の続きなら負になる
+        String gap = "(function(){var a=document.querySelector('td a'),r=document.createRange();r.selectNode(a.previousSibling);"
+                + "return a.getBoundingClientRect().left-r.getBoundingClientRect().right;})()";
+        try (CdpBrowser browser = open(page(body), 360, 740)) {
+            assertThat(browser.evaluateStrict(gap).asDouble()).isLessThan(0);
+            browser.evaluateStrict("(function(){var s=document.querySelector('td > span');"
+                    + "s.replaceWith.apply(s,Array.from(s.childNodes));return true;})()");
+            assertThat(browser.evaluateStrict(gap).asDouble()).as("直す前の形は別の列に分かれる").isGreaterThan(0);
+        }
+    }
+
     private CdpBrowser open(String html, int width, int height) throws Exception {
         Path file = Files.writeString(Files.createTempFile(work, "page", ".html"), html, StandardCharsets.UTF_8);
         CdpBrowser browser = CdpBrowser.launch(CdpBrowser.chromeExecutable(), Files.createTempDirectory(work, "profile"),

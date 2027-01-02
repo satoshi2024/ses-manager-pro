@@ -622,13 +622,15 @@ class GlBankStatementH2IntegrationTest {
                 && "架空 太郎".equals(c.getPersonName()) && c.getDate() != null);
 
         // #1900: 候補の区分は画面の表示言語で出す
-        for (String[] expected : new String[][] {{"ja", "BP支払 架空BP株式会社", "経費 EX-941"}, {"en", "BP payment 架空BP株式会社", "Expense EX-941"},
-                {"ko", "BP 지급 架空BP株式会社", "경비 EX-941"}, {"zh-CN", "BP付款 架空BP株式会社", "经费 EX-941"}}) {
+        for (String[] expected : new String[][] {{"ja", "BP支払 架空BP株式会社", "経費 EX-941", "立替経費"}, {"en", "BP payment 架空BP株式会社", "Expense EX-941", "Reimbursement"},
+                {"ko", "BP 지급 架空BP株式会社", "경비 EX-941", "대납 경비"}, {"zh-CN", "BP付款 架空BP株式会社", "经费 EX-941", "代垫费用"}}) {
             org.springframework.context.i18n.LocaleContextHolder.setLocale(java.util.Locale.forLanguageTag(expected[0]));
             try {
                 var labels = bankService.listLines(MAIN_ACCOUNT, "UNPROCESSED", null, null, 50).stream()
                         .flatMap(l -> l.getCandidates().stream()).map(c -> c.getLabel()).toList();
-                assertThat(labels).contains(expected[1]).anyMatch(label -> label.startsWith(expected[2]));
+                assertThat(labels).contains(expected[1]).anyMatch(label -> label.startsWith(expected[2]))
+                        // 経費の種別も同じ言語で出す（#1910）
+                        .anyMatch(label -> label.startsWith(expected[2]) && label.contains(" " + expected[3] + " "));
             } finally {
                 org.springframework.context.i18n.LocaleContextHolder.resetLocaleContext();
             }

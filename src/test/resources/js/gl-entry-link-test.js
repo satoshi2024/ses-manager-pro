@@ -5,9 +5,29 @@ const vm = require('vm');
 const assert = require('assert');
 
 const MODULES = 'src/main/resources/static/js/modules/';
+// 縦積みの見出し（#1907）: 合計の行は先頭が4列にまたがるので、後ろの金額は借方・貸方・残高になる
+function cell(span) {
+    const attrs = span ? { colspan: String(span) } : {};
+    return {
+        attrs: attrs,
+        hasAttribute: function (k) { return k in attrs; },
+        getAttribute: function (k) { return k in attrs ? attrs[k] : null; },
+        setAttribute: function (k, v) { attrs[k] = v; }
+    };
+}
+const detailRow = { children: [1, 2, 3, 4, 5, 6, 7].map(function () { return cell(); }) };
+const totalRow = { children: [cell(4), cell(), cell(), cell()] };
+const HEADS = ['取引日', '番号', '相手科目', '摘要', '借方', '貸方', '残高'];
+const stackTable = {
+    tBodies: [{}],
+    querySelectorAll: function (q) {
+        return q === 'thead th' ? HEADS.map(function (h) { return { textContent: h }; }) : [detailRow, totalRow];
+    }
+};
 const sandbox = {
     console: console,
-    document: { addEventListener: function () {} },
+    document: { addEventListener: function () {}, querySelectorAll: function () { return [stackTable]; } },
+    MutationObserver: function () { this.observe = function () {}; },
     SES: {
         menu: { can: function (k) { return k === 'invoice' || k === 'general-ledger'; } },
         i18n: { t: function (key, fallback) { return fallback || key; } }
@@ -18,6 +38,9 @@ vm.createContext(sandbox);
 vm.runInContext(fs.readFileSync(MODULES + 'gl-common.js', 'utf8'), sandbox);
 const GL = sandbox.GL;
 assert.ok(GL, 'GL helper が読み込めること');
+const labels = function (row) { return row.children.map(function (c) { return c.attrs['data-label']; }); };
+assert.deepStrictEqual(labels(detailRow), HEADS);
+assert.deepStrictEqual(labels(totalRow), [undefined, '借方', '貸方', '残高']);
 
 // 仕訳番号リンクは法人つきで詳細を開く。IDが無い・不正ならリンクにしない
 assert.strictEqual(GL.entryLink(42, 7, 3),

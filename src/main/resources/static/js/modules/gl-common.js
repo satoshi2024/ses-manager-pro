@@ -229,10 +229,12 @@ window.GL = (function () {
     function labelStackCells(table) {
         const heads = Array.prototype.map.call(table.querySelectorAll('thead th'), function (th) { return th.textContent.trim(); });
         table.querySelectorAll('tbody > tr').forEach(function (tr) {
-            Array.prototype.forEach.call(tr.children, function (td, i) {
-                if (heads[i] && !td.hasAttribute('colspan') && td.getAttribute('data-label') !== heads[i]) {
-                    td.setAttribute('data-label', heads[i]);
+            let column = 0; // 合計の行は先頭が複数の列にまたがるため、セルの順番ではなく列の位置で見出しを当てる（#1907）
+            Array.prototype.forEach.call(tr.children, function (td) {
+                if (heads[column] && !td.hasAttribute('colspan') && td.getAttribute('data-label') !== heads[column]) {
+                    td.setAttribute('data-label', heads[column]);
                 }
+                column += Number(td.getAttribute('colspan')) || 1;
             });
         });
     }

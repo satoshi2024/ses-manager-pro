@@ -54,7 +54,8 @@ public class MissingWorkerEmploymentRule extends AbstractComplianceRule {
         String labels = assessment.missing().stream()
                 .map(item -> messageSource.getMessage("compliance.finding.missingWorkerItem." + item.code(),
                         null, item.labelJa(), LocaleContextHolder.getLocale()))
-                .collect(Collectors.joining("、"));
+                .collect(Collectors.joining(messageSource.getMessage(
+                        "compliance.finding.itemSeparator", null, "、", LocaleContextHolder.getLocale())));
         return List.of(finding(context, CODE, contract.getId(),
                 assessment.missingFingerprint(), null, labels));
     }
