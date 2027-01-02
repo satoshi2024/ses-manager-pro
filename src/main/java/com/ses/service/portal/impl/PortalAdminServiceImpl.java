@@ -68,6 +68,7 @@ public class PortalAdminServiceImpl implements PortalAdminService {
     private final com.ses.mapper.BpCompanyMapper bpCompanyMapper;
     private final Clock clock;
     private final PortalAccessLogTargetResolver accessLogTargetResolver;
+    private final PortalMfaAttemptGuard mfaAttemptGuard;
     private final SecureRandom secureRandom = new SecureRandom();
 
     /**
@@ -300,6 +301,8 @@ public class PortalAdminServiceImpl implements PortalAdminService {
                 .set("recovery_code_hash", null)
                 .set("recovery_code_used_at", null)
                 .set("last_used_step", null));
+        // コードの誤りで止まっている利用者も、再設定をすぐ始められるようにする
+        mfaAttemptGuard.release(userId);
         sessionService.revokeAllForUser(userId, "MFA_RESET");
         log.info("portal MFA reset: userId={}（操作者: 管理者）", userId);
     }

@@ -27,7 +27,7 @@ class PortalAcceptPasswordPolicyTest {
             mock(com.ses.service.portal.PortalMfaService.class),
             mock(com.ses.service.portal.PortalSessionService.class),
             mock(com.ses.service.SystemConfigService.class),
-            mock(com.ses.service.portal.PortalRateLimiter.class),
+            mock(com.ses.service.portal.impl.PortalMfaAttemptGuard.class),
             mock(com.ses.config.PortalSecurityProperties.class),
             mock(com.ses.common.util.ClientIpResolver.class),
             mock(com.ses.mapper.PortalPasswordResetMapper.class),

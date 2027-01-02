@@ -21,7 +21,7 @@ import java.util.regex.Pattern;
 
 /**
  * portal APIのrate limit適用フィルタ（R4.5）。
- * login/招待はIP単位、download/upload/検収はuser単位（未認証は対象APIに到達できない）。
+ * login/MFA有効化/招待はIP単位、download/upload/検収はuser単位（未認証は対象APIに到達できない）。
  * IPは {@link ClientIpResolver}（信頼プロキシが追記したXFF右端1 hopのみ）で解決する（S13-XFF-01 / FWD-SANITIZE）。
  * 対象pathの判定はX-Forwarded-Prefix・context pathを含まないアプリ内pathで行う（FWD-SANITIZE PRE-P1-1）。
  */
@@ -63,6 +63,10 @@ public class PortalRateLimitFilter extends OncePerRequestFilter {
         if ("POST".equals(method) && "/api/portal/auth/login".equals(uri)) {
             key = "login:" + clientIp(request);
             perMinute = properties.getRateLimit().getLoginPerMinute();
+        } else if ("POST".equals(method) && "/api/portal/auth/mfa/complete".equals(uri)) {
+            // メールアドレスをkeyに含めない（アドレスを替えるだけで制限が新しくなるため）
+            key = "mfa-complete:" + clientIp(request);
+            perMinute = properties.getRateLimit().getMfaCompletePerMinute();
         } else if ("POST".equals(method) && "/api/portal/auth/accept-invitation".equals(uri)) {
             key = "invite:" + clientIp(request);
             perMinute = properties.getRateLimit().getInvitePerMinute();

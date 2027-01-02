@@ -142,7 +142,7 @@ class Issue1705PortalBaseDomainTest {
                 mail, mock(PortalTermsService.class), mock(PortalPasswordResetService.class),
                 mock(SystemConfigService.class), mock(DataScopeService.class),
                 mock(com.ses.mapper.CustomerMapper.class), mock(com.ses.mapper.BpCompanyMapper.class),
-                clock, mock(PortalAccessLogTargetResolver.class));
+                clock, mock(PortalAccessLogTargetResolver.class), mock(PortalMfaAttemptGuard.class));
     }
 
     private void assertBaseDomainNotConfigured(Throwable e) {

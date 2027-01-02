@@ -96,7 +96,7 @@ class PortalAuthFlowTest extends PortalTestSupport {
         MockCookie setupTicket = new MockCookie("PORTAL_MFA_SETUP",
                 setupResult.getResponse().getCookie("PORTAL_MFA_SETUP").getValue());
 
-        // setup ticketもpasswordも無し → 401（S13-P1-02）
+        // setup ticket無し → 401（S13-P1-02）
         mockMvc.perform(portalPost("/api/portal/auth/mfa/complete", csrf)
                         .contentType(MediaType.APPLICATION_JSON)
                         .content("{\"email\":\"" + user.getEmail() + "\",\"code\":\"000000\"}"))
@@ -120,12 +120,12 @@ class PortalAuthFlowTest extends PortalTestSupport {
         MockCookie session = new MockCookie("PORTAL_SESSION",
                 completeResult.getResponse().getCookie("PORTAL_SESSION").getValue());
 
-        // 有効化済みに対する再完了は409（passwordで再認証。alreadyEnabled）
+        // setup ticketが無ければ、正しいパスワードを送っても受け付けない（ticketは上の成功で消費済み）
         mockMvc.perform(portalPost("/api/portal/auth/mfa/complete", csrf)
                         .contentType(MediaType.APPLICATION_JSON)
                         .content("{\"email\":\"" + user.getEmail() + "\",\"code\":\"" + code
                                 + "\",\"password\":\"" + PASSWORD + "\"}"))
-                .andExpect(status().isConflict());
+                .andExpect(status().isUnauthorized());
 
         // session有効・規約未同意（termsPending=true）の間はindexへ行けない
         mockMvc.perform(get("/api/portal/auth/me").cookie(session))

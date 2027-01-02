@@ -17,7 +17,6 @@ import com.ses.mapper.PortalUserPermissionMapper;
 import com.ses.service.SystemConfigService;
 import com.ses.service.portal.PortalMailService;
 import com.ses.service.portal.PortalMfaService;
-import com.ses.service.portal.PortalRateLimiter;
 import com.ses.service.portal.PortalSessionService;
 import com.ses.service.security.DataScopeService;
 import com.ses.config.PortalSecurityProperties;
@@ -94,7 +93,7 @@ class PortalInviteLogRedactionTest {
                 mock(com.ses.service.portal.PortalPasswordResetService.class),
                 mock(SystemConfigService.class), mock(DataScopeService.class),
                 mock(com.ses.mapper.CustomerMapper.class), mock(com.ses.mapper.BpCompanyMapper.class), clock,
-                mock(PortalAccessLogTargetResolver.class));
+                mock(PortalAccessLogTargetResolver.class), mock(PortalMfaAttemptGuard.class));
 
         admin.createInvitation(42L, EMAIL, "MEMBER", mock(HttpServletRequest.class));
 
@@ -137,7 +136,7 @@ class PortalInviteLogRedactionTest {
         PortalAuthServiceImpl auth = new PortalAuthServiceImpl(
                 userMapper, orgMapper, invitationMapper, mock(PortalTermsConsentMapper.class),
                 mock(PortalMfaService.class), mock(PortalSessionService.class),
-                mock(SystemConfigService.class), mock(PortalRateLimiter.class),
+                mock(SystemConfigService.class), mock(PortalMfaAttemptGuard.class),
                 mock(PortalSecurityProperties.class), mock(ClientIpResolver.class), clock);
 
         PortalAcceptInvitationRequest req = new PortalAcceptInvitationRequest();

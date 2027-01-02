@@ -46,7 +46,7 @@ public class PortalAuthApiController {
                                                        HttpServletRequest httpRequest,
                                                        HttpServletResponse httpResponse) {
         return ApiResult.success(authService.completeMfa(body.get("email"), body.get("code"),
-                body.get("password"), httpRequest, httpResponse));
+                httpRequest, httpResponse));
     }
 
     @PostMapping("/accept-invitation")
