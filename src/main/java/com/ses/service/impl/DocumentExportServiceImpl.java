@@ -191,6 +191,10 @@ public class DocumentExportServiceImpl implements DocumentExportService {
         } catch (BusinessException e) {
             throw e;
         } catch (Exception e) {
+            // 受け取る側が切断しただけなら失敗として記録しない（GlobalExceptionHandler が応答も書かない。#1889）。
+            if (com.ses.common.util.ClientDisconnects.isClientDisconnect(e)) {
+                throw new java.io.UncheckedIOException(new java.io.IOException("client disconnected", e));
+            }
             log.error("[税務Export] ZIP作成中にエラーが発生しました: {}", e.getMessage(), e);
             throw BusinessException.of(500, "error.export.zipFailed");
         }

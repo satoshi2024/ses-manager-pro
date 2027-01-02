@@ -205,6 +205,11 @@ async function fixedAssets() {
     accountId: 13, accumDeprAccountId: 19, expenseAccountId: 15,
     location: '', mAssetId: null, note: '', status: 'ACTIVE', hasPostedDepreciation: false
   };
+  // #1888: 以前に保存された繰延資産には、画面の既定の耐用年数4が残っている
+  const deferredAsset = Object.assign({}, asset, {
+    id: 5, assetCode: 'FA-005', name: '創立費', assetKind: 'DEFERRED', assetCategory: 'FOUNDING_COST',
+    depreciationTreatment: 'DEFERRED_ARBITRARY', depreciationMethod: 'ARBITRARY', usefulLifeYears: 4, deferredAmortYears: 5
+  });
   const deferral = {
     id: 2, version: 1, name: '保険', prepaidAccountId: 17, expenseAccountId: 20,
     totalAmount: 120000, remainingBalance: 120000, paymentDate: '2026-04-01',
@@ -218,7 +223,7 @@ async function fixedAssets() {
     if (url.includes('/accounts?')) return accountsFor(all, url);
     if (url.includes('/m-assets')) return [];
     if (url.includes('/deferrals?')) return [deferral];
-    if (url.includes('/fixed-assets?')) return [asset];
+    if (url.includes('/fixed-assets?')) return [asset, deferredAsset];
     if (url.includes('/depreciation/history')) return [];
     if (url.includes('/reconcile')) return { allMatched: true, totalLedgerBookValue: 0, totalGlBalance: 0, rows: [] };
     if (url.includes('/beppyo16-summary')) {
@@ -265,6 +270,19 @@ async function fixedAssets() {
   assert.strictEqual(element('#faAccountId').val(), '11');
   assert.strictEqual(element('#faAccumAccountId').val(), '', '既定の累計額科目が無効なら自動選択しない');
   assert.strictEqual(element('#faExpenseAccountId').val(), '14');
+
+  // #1888: 繰延を選ぶと耐用年数は空になり、有形へ戻すと既定値に戻る
+  element('#faKind').val('DEFERRED');
+  element('#faKind').handlers.change.call(element('#faKind'));
+  assert.strictEqual(element('#faUsefulLife').val(), '');
+  element('#faKind').val('TANGIBLE');
+  element('#faKind').handlers.change.call(element('#faKind'));
+  assert.strictEqual(element('#faUsefulLife').val(), '4');
+  const source = fs.readFileSync('src/main/resources/static/js/modules/gl-fixed-assets.js', 'utf8');
+  const body = source.slice(source.indexOf('function displayYears'), source.indexOf('function applyDefaultAccountsForKind'));
+  const displayYears = new Function(body.replace(/\/\*\*[\s\S]*$/, '') + '; return displayYears;')();
+  assert.strictEqual(displayYears(deferredAsset), 5, '繰延資産は繰延の償却年数を出す');
+  assert.strictEqual(displayYears(asset), 4);
 
   // 前払費用の編集: 現在値を保持して保存できる
   delegated['click .btn-edit-def'].call({ data: () => '2' });

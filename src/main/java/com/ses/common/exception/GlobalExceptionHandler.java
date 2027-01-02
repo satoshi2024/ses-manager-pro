@@ -385,6 +385,11 @@ public class GlobalExceptionHandler {
      */
     @ExceptionHandler(Exception.class)
     public ResponseEntity<ApiResult<Void>> handleException(Exception e) {
+        // ZIP・Excel などの出力は切断の例外を別の例外で包むため、原因まで見て #1846 と同じ扱いにする（#1889）。
+        if (com.ses.common.util.ClientDisconnects.isClientDisconnect(e)) {
+            log.debug("クライアント切断: exceptionClass={} {}", LogRedaction.exceptionType(e), contextFields());
+            return null;
+        }
         ResponseEntity<ApiResult<Void>> quiesced = quiescedResponseIfApplicable(e);
         if (quiesced != null) {
             return quiesced;

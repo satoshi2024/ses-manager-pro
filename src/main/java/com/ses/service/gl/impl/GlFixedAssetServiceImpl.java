@@ -431,7 +431,9 @@ public class GlFixedAssetServiceImpl implements GlFixedAssetService, GlDraftLife
         e.setDepreciationMethod(req.getDepreciationMethod());
         // 耐用年数は償却の扱いによらず残す。少額特例・一括償却でも、償却資産申告に
         // 出す（上書き含む）ときは種類別明細書の耐用年数（列27）が要るため。
-        e.setUsefulLifeYears(req.getUsefulLifeYears());
+        // 繰延資産には耐用年数が無い（償却の年数は繰延の償却年数）。画面の既定値などが来ても残さない（#1888）。
+        e.setUsefulLifeYears("DEFERRED".equals(req.getAssetKind()) && !"NORMAL".equals(req.getDepreciationTreatment())
+                ? null : req.getUsefulLifeYears());
         e.setDeferredAmortYears(req.getDeferredAmortYears() == null ? 5 : req.getDeferredAmortYears());
         e.setResidualValue(GlDepreciationCalculator.defaultResidualValue(
                 req.getAssetKind(), req.getDepreciationTreatment(), req.getResidualValue()));
@@ -1502,6 +1504,15 @@ public class GlFixedAssetServiceImpl implements GlFixedAssetService, GlDraftLife
                 java.util.Locale.JAPANESE);
     }
 
+    /** 帳票に出す年数。任意償却の繰延資産は、償却額の計算に使う繰延の償却年数（画面の一覧と同じ。#1888）。 */
+    private static Integer displayYears(FixedAssetView a) {
+        if ("DEFERRED_ARBITRARY".equals(a.getDepreciationTreatment())) {
+            return a.getDeferredAmortYears();
+        }
+        return "DEFERRED".equals(a.getAssetKind()) && !"NORMAL".equals(a.getDepreciationTreatment())
+                ? null : a.getUsefulLifeYears();
+    }
+
     private static String categoryLabel(String code) {
         return switch (code == null ? "" : code) {
             case "TOOLS_EQUIPMENT" -> "工具器具備品";
@@ -1530,7 +1541,7 @@ public class GlFixedAssetServiceImpl implements GlFixedAssetService, GlDraftLife
                     nz(a.getAccumulatedDepreciation()).toPlainString(),
                     nz(a.getCurrentBookValue()).toPlainString(),
                     label("treatment", a.getDepreciationTreatment()), label("method", a.getDepreciationMethod()),
-                    a.getUsefulLifeYears() == null ? "" : String.valueOf(a.getUsefulLifeYears()),
+                    displayYears(a) == null ? "" : String.valueOf(displayYears(a)),
                     label("status", a.getStatus()), a.getLocation() == null ? "" : a.getLocation());
         }
         w.flush();
@@ -1575,7 +1586,7 @@ public class GlFixedAssetServiceImpl implements GlFixedAssetService, GlDraftLife
                 addCell(t, cellFont, yen(a.getAccumulatedDepreciation()), Element.ALIGN_RIGHT);
                 addCell(t, cellFont, yen(a.getCurrentBookValue()), Element.ALIGN_RIGHT);
                 addCell(t, cellFont, label("method", a.getDepreciationMethod()), Element.ALIGN_CENTER);
-                addCell(t, cellFont, a.getUsefulLifeYears() == null ? "—" : a.getUsefulLifeYears() + "年", Element.ALIGN_CENTER);
+                addCell(t, cellFont, displayYears(a) == null ? "—" : displayYears(a) + "年", Element.ALIGN_CENTER);
                 addCell(t, cellFont, label("status", a.getStatus()), Element.ALIGN_CENTER);
             }
             doc.add(t);
