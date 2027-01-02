@@ -144,6 +144,7 @@ public class ExportApiController {
             return;
         }
         LambdaQueryWrapper<Engineer> queryWrapper = new LambdaQueryWrapper<>();
+        queryWrapper.apply(com.ses.common.constant.StatusConstants.ENGINEER_NOT_INTERNAL_SQL);
         // tenant境界はfullAccess・scope無効でも常に効かせる（一覧と同じ母集団。
         // tenant未設定・他tenantの行を出力に混ぜない。#1011）。
         String tenantId = AccountingTenantContextHolder.requireTenantContext();

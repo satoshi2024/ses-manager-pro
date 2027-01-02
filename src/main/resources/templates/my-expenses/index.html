@@ -76,6 +76,9 @@
 </head>
 <body>
 <div layout:fragment="content">
+    <div th:if="${staffSelf}" class="d-none" data-staff-self></div>
+    <div th:if="${staffRecordMissing}" class="alert alert-warning" role="alert" th:text="#{my.staff.recordMissing}">所属組織が設定されていません</div>
+    <th:block th:unless="${staffRecordMissing}">
     <div id="myExpensePageFlags" class="d-none" th:data-gl-enabled="${glEnabled}"></div>
     <div class="d-flex justify-content-between align-items-center mb-4">
         <h2 class="h3 mb-0 text-light"><i class="bi bi-receipt me-2 text-primary"></i><th:block th:text="#{my.expense.title}">経費申請</th:block></h2>
@@ -258,10 +261,11 @@
             </div>
         </div>
     </div>
+    </th:block>
 </div>
 
 <th:block layout:fragment="page-js">
-    <script src="/js/modules/my-expenses.js"></script>
+    <script th:unless="${staffRecordMissing}" src="/js/modules/my-expenses.js"></script>
 </th:block>
 </body>
 </html>

@@ -340,8 +340,37 @@ function saveUser() {
             $('#user-username').focus();
             return;
         }
-        return submitUser(id, data, role, !!engineerId || affiliated);
+        // 新規登録は、確認コードを求める前に内容を見てもらう（#1844）
+        return (id ? Promise.resolve(true) : confirmNewUser(data)).then(function (confirmed) {
+            return confirmed ? submitUser(id, data, role, !!engineerId || affiliated) : undefined;
+        });
     }).finally(function () { userSaving = false; });
+}
+
+/** 登録する内容の確認。パスワードの値は出さず、入れたかどうかだけを示す。 */
+function confirmNewUser(data) {
+    const t = SES.i18n.t;
+    const rows = [
+        ['user.label.loginId', data.username],
+        ['user.table.name', data.realName],
+        ['user.label.role', $('#user-role option:selected').text()],
+        ['user.table.email', data.email],
+        ['user.label.password', t.call(SES.i18n, data.password ? 'user.confirm.passwordSet' : 'user.confirm.passwordEmpty')]
+    ];
+    if (data.organizationId) rows.push(['user.organization.label', $('#user-organization option:selected').text()]);
+    if (data.engineerId) rows.push(['user.engineer.label', $('#user-engineer option:selected').text()]);
+    const body = rows.map(function (row) {
+        return '<tr><th class="text-start text-nowrap pe-3">' + SES.escapeHtml(SES.i18n.t(row[0])) + '</th><td class="text-start text-break">'
+            + SES.escapeHtml(row[1] || '-') + '</td></tr>';
+    }).join('');
+    return Swal.fire({
+        title: SES.i18n.t('user.confirm.createTitle'),
+        html: '<table class="table table-sm mb-0"><tbody>' + body + '</tbody></table>',
+        icon: 'question',
+        showCancelButton: true,
+        confirmButtonText: SES.i18n.t('user.confirm.createButton'),
+        cancelButtonText: SES.i18n.t('common.btn.cancel')
+    }).then(function (result) { return !!result.isConfirmed; });
 }
 
 function submitUser(id, data, role, linked) {

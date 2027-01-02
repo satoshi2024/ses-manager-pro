@@ -27,4 +27,7 @@ public interface EngineerAccountLinkService {
 
     /** 紐付け済みのログインユーザーIDを一括で返す。一覧画面のN+1を避けるための一括版。 */
     java.util.Set<Long> findLinkedUserIds(java.util.Collection<Long> sysUserIds);
+
+    /** 社内の利用者の「社内」の行を外す（利用者の削除・要員への役割変更の時。#1757）。 */
+    void releaseInternalRecord(Long sysUserId, java.time.LocalDate today);
 }

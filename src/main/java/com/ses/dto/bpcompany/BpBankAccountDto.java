@@ -27,6 +27,8 @@ public class BpBankAccountDto {
     private LocalDate validFrom;
     private LocalDate validTo;
     private String approvalStatus;
+    /** 承認待ちで、今の利用者が登録した口座（#1630。本人は承認できず、却下だけできる）。 */
+    private boolean selfRegistered;
     private Long approvedBy;
     private LocalDateTime approvedAt;
     private LocalDateTime createdAt;

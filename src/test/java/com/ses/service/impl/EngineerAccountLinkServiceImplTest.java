@@ -106,10 +106,27 @@ class EngineerAccountLinkServiceImplTest {
 
     @Test
     void link_roleNotEngineerRejected() {
-        when(actorShareLock.lockActive(3L, "default")).thenReturn(user("営業"));
+        when(actorShareLock.lockActive(3L, "default")).thenReturn(user("管理者"));
         BusinessException ex = assertThrows(BusinessException.class, () -> service.link(1L, 3L, 9L));
         assertTrue(ex.getMessage().contains("error.engineerAccount.roleNotEngineer"));
         verify(engineerMapper, never()).selectByIdForUpdateForTenant(any(), any());
+    }
+
+    @Test
+    void link_社内の利用者は社内の行だけ_要員は要員の行だけに紐付ける() {
+        // 営業を要員の行へ
+        when(actorShareLock.lockActive(3L, "default")).thenReturn(user("営業"));
+        when(engineerMapper.selectByIdForUpdateForTenant(1L, "default")).thenReturn(engineer(1L));
+        assertEquals("error.engineerAccount.roleNotEngineer",
+                assertThrows(BusinessException.class, () -> service.link(1L, 3L, 9L)).getMessageKey());
+        // 要員を社内の行へ
+        com.ses.entity.Engineer internal = engineer(1L);
+        internal.setStatus("社内");
+        when(actorShareLock.lockActive(3L, "default")).thenReturn(user("要員"));
+        when(engineerMapper.selectByIdForUpdateForTenant(1L, "default")).thenReturn(internal);
+        assertEquals("error.engineerAccount.roleNotEngineer",
+                assertThrows(BusinessException.class, () -> service.link(1L, 3L, 9L)).getMessageKey());
+        verify(linkMapper, never()).insert(any(EngineerAccountLink.class));
     }
 
     @Test

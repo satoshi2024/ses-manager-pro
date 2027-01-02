@@ -314,7 +314,10 @@ function saveExpense() {
     }
     const row = id ? findRow(id) : null;
     const payload = Object.assign({}, body, id ? { id: Number(id) } : {});
-    const request = SES.pwaQueue.request({
+    // 圏外下書き（pwaQueue）は要員だけが使う。社内の利用者はそのまま保存する（#1757）
+    const request = !SES.pwaQueue ? (id
+        ? SES.api.put('/api/my/expenses/' + encodeURIComponent(id), body)
+        : SES.api.post('/api/my/expenses', body)) : SES.pwaQueue.request({
         screen: 'expense', method: id ? 'PUT' : 'POST',
         path: id ? '/api/my/pwa/expenses/drafts/' + encodeURIComponent(id) : '/api/my/pwa/expenses/drafts',
         month: body.expenseDate ? body.expenseDate.slice(0, 7) : null,
@@ -342,6 +345,7 @@ function saveExpense() {
             loadExpenses(expensePage.current);
         }
     }).catch(error => {
+        if (!SES.pwaQueue) return; // SES.api が共通の表示をしている
         // pwaQueue経由はSES.apiの共通トーストを通らないため、入力エラーをここで表示する（#475）。
         // モーダルは閉じず入力を残し、修正して再保存できるようにする。
         SES.toast.error(SES.errorText(error, SES.i18n.t('common.error', '処理に失敗しました')));

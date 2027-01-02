@@ -1,5 +1,6 @@
 package com.ses.service.impl;
 
+import com.ses.common.constant.StatusConstants;
 import com.ses.common.exception.BusinessException;
 import com.ses.entity.Engineer;
 import com.ses.entity.EngineerAccountLink;
@@ -12,6 +13,7 @@ import com.ses.service.security.ScopeChangeInvalidator;
 import com.ses.service.security.epoch.ActorShareLock;
 import com.ses.service.security.epoch.AuthorizationEpochFence;
 import com.ses.service.security.epoch.EngineerEpochAnchors;
+import com.ses.service.selfservice.StaffEmployeeRecordService;
 import lombok.RequiredArgsConstructor;
 import org.springframework.dao.DuplicateKeyException;
 import org.springframework.stereotype.Service;
@@ -51,7 +53,8 @@ public class EngineerAccountLinkServiceImpl implements EngineerAccountLinkServic
         if (user == null) {
             throw BusinessException.of("error.engineerAccount.userNotFound");
         }
-        if (!"要員".equals(user.getRole())) {
+        boolean staff = StaffEmployeeRecordService.isStaff(user.getRole());
+        if (!"要員".equals(user.getRole()) && !staff) {
             throw BusinessException.of("error.engineerAccount.roleNotEngineer");
         }
         if (!Integer.valueOf(1).equals(user.getStatus())) {
@@ -60,6 +63,10 @@ public class EngineerAccountLinkServiceImpl implements EngineerAccountLinkServic
         Engineer engineer = engineerId == null ? null : engineerMapper.selectByIdForUpdateForTenant(engineerId, tenantId);
         if (engineer == null) {
             throw BusinessException.of("error.engineerAccount.engineerNotFound");
+        }
+        // 社内の利用者は「社内」の行だけ、要員は要員の行だけに紐付ける（#1757）。
+        if (staff != StatusConstants.ENGINEER_INTERNAL.equals(engineer.getStatus())) {
+            throw BusinessException.of("error.engineerAccount.roleNotEngineer");
         }
         // 退社済み要員へは紐付けない（#767）。退社完了で紐付けは履歴へ移っており、
         // 再び紐付けると退社者のアカウントが有効化されてしまう。復職（resigned_at解除）後にだけ許可する。
@@ -131,6 +138,27 @@ public class EngineerAccountLinkServiceImpl implements EngineerAccountLinkServic
             authorizationEpochFence.advance(EngineerEpochAnchors.of(engineer));
         }
         invalidateScope();
+    }
+
+    /**
+     * 社内の利用者の「社内」の行を外す（#1757。利用者の削除・要員への役割変更の時）。
+     * 行と申請の記録は残し、選択肢に出ないよう退社済みにする。要員の行への紐付けには何もしない。
+     */
+    @Override
+    @Transactional(rollbackFor = Exception.class, isolation = Isolation.READ_COMMITTED)
+    public void releaseInternalRecord(Long sysUserId, java.time.LocalDate today) {
+        String tenantId = AccountingTenantContextHolder.requireTenantContext();
+        EngineerAccountLink link = sysUserId == null ? null : linkMapper.selectByUserIdAndTenant(sysUserId, tenantId);
+        Engineer engineer = link == null ? null : engineerMapper.selectByIdForTenant(link.getEngineerId(), tenantId);
+        if (engineer == null || !StatusConstants.ENGINEER_INTERNAL.equals(engineer.getStatus())) {
+            return;
+        }
+        unlinkByEngineerId(engineer.getId());
+        Engineer locked = engineerMapper.selectByIdForUpdateForTenant(engineer.getId(), tenantId);
+        if (locked == null || engineerMapper.updateResignedAtForTenant(locked.getId(), tenantId, today,
+                locked.getVersion()) != 1) {
+            throw BusinessException.of(409, "error.common.optimisticLock");
+        }
     }
 
     private void invalidateScope() {

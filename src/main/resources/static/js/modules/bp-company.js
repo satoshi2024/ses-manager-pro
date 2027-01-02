@@ -562,7 +562,9 @@ function loadBankAccounts() {
                             <td>${escapeHtml(bpBankPeriodLabel(b))}</td>
                             <td><span class="badge ${bpBankApprovalBadgeClass(b.approvalStatus)}">${escapeHtml(bpBankApprovalLabel(b.approvalStatus))}</span></td>
                             <td class="text-end text-nowrap">${b.approvalStatus === 'PENDING' ? `
-                                <button type="button" class="btn btn-sm btn-outline-success me-1" onclick="decideBankAccount(${b.id}, true)">${escapeHtml(bpMessage('bpCompany.bank.approve', '承認'))}</button>
+                                ${b.selfRegistered
+                                    ? `<span class="small text-muted me-1">${escapeHtml(bpMessage('bpCompany.bank.waitingOther', '別の管理者の承認待ち'))}</span>`
+                                    : `<button type="button" class="btn btn-sm btn-outline-success me-1" onclick="decideBankAccount(${b.id}, true)">${escapeHtml(bpMessage('bpCompany.bank.approve', '承認'))}</button>`}
                                 <button type="button" class="btn btn-sm btn-outline-danger" onclick="decideBankAccount(${b.id}, false)">${escapeHtml(bpMessage('bpCompany.bank.reject', '却下'))}</button>` : ''}</td>
                         </tr>
                     `);
@@ -619,7 +621,7 @@ function openAddBankModal() {
             `<input id="swalAccountHolder" maxlength="100" class="swal2-input" placeholder="${escapeHtml(bpMessage('bpCompany.bank.col.holder', '口座名義'))}">` +
             `<label class="d-block text-start small mt-2">${escapeHtml(bpMessage('bpCompany.bank.validFrom', '有効期間（開始）'))}<input id="swalValidFrom" type="date" class="swal2-input mt-1"></label>` +
             `<label class="d-block text-start small">${escapeHtml(bpMessage('bpCompany.bank.validTo', '有効期間（終了・空欄は無期限）'))}<input id="swalValidTo" type="date" class="swal2-input mt-1"></label>` +
-            `<p class="small text-muted text-start mt-2">${escapeHtml(bpMessage('bpCompany.bank.pendingNote', '登録直後は「承認待ち」になります。一覧の「承認」を押すまで支払には使えません。'))}</p>`,
+            `<p class="small text-muted text-start mt-2">${escapeHtml(bpMessage('bpCompany.bank.pendingNote', '登録直後は「承認待ち」になります。登録した人とは別の管理者が一覧で承認するまで、支払には使えません。'))}</p>`,
         focusConfirm: false,
         showCancelButton: true,
         confirmButtonText: bpMessage('common.register', '登録'),
@@ -652,7 +654,7 @@ function openAddBankModal() {
                 headers: { 'X-XSRF-TOKEN': getCsrfToken() },
                 success: function(res) {
                     if (res.code === 200) {
-                        if (window.Toast) Toast.success(bpMessage('bpCompany.msg.bankRegisteredPending', '口座を登録しました（承認待ち）。一覧で承認してください'));
+                        if (window.Toast) Toast.success(bpMessage('bpCompany.msg.bankRegisteredPending', '口座を登録しました（承認待ち）。別の管理者に承認を依頼してください'));
                         loadBankAccounts();
                     } else if (window.Toast) {
                         Toast.error(res.message || bpMessage('common.msg.saveFail', '保存に失敗しました'));

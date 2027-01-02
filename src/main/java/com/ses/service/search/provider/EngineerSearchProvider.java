@@ -49,7 +49,7 @@ public class EngineerSearchProvider implements GlobalSearchProvider {
         }
 
         LambdaQueryWrapper<Engineer> wrapper = new LambdaQueryWrapper<>();
-        wrapper.isNull(Engineer::getResignedAt);
+        wrapper.isNull(Engineer::getResignedAt).apply(com.ses.common.constant.StatusConstants.ENGINEER_NOT_INTERNAL_SQL);
         wrapper.and(w -> w.like(Engineer::getFullName, LikeEscape.escape(query))
                 .or().like(Engineer::getFullNameKana, LikeEscape.escape(query)));
 

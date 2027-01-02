@@ -953,6 +953,11 @@ public class ApprovalEngineServiceImpl implements ApprovalEngineService {
     }
 
     private void notifyApplicant(ApprovalRequest request, String type, String title, String dedupeKey) {
+        // 社内の利用者が自分で出した休暇・経費（#1757）。却下・差戻しは理由つきの本人向け通知だけにする。
+        boolean staffSelfRequest = isStaffSelfRequest(request);
+        if (staffSelfRequest && ("APPROVAL_REJECTED".equals(type) || "APPROVAL_RETURNED".equals(type))) {
+            return;
+        }
         String messageKey = switch (type) {
             case "APPROVAL_RETURNED" -> "notification.msg.APPROVAL_RETURNED.withType";
             case "APPROVAL_REJECTED" -> "notification.msg.APPROVAL_REJECTED.withType";
@@ -970,7 +975,7 @@ public class ApprovalEngineServiceImpl implements ApprovalEngineService {
         String linkUrl = NotificationLinks.approvalRequest(request.getId());
         String menuKey = "approval";
         if (("APPROVAL_APPROVED".equals(type) || "APPROVAL_STEP_APPROVED".equals(type)
-                || "APPROVAL_CONFLICT".equals(type)) && isEngineerApplicant(request)) {
+                || "APPROVAL_CONFLICT".equals(type)) && (isEngineerApplicant(request) || staffSelfRequest)) {
             switch (request.getRequestType() == null ? "" : request.getRequestType()) {
                 case "leave.request", "leave.cancel" -> {
                     linkUrl = NotificationLinks.myLeave(request.getTargetId());
@@ -997,13 +1002,28 @@ public class ApprovalEngineServiceImpl implements ApprovalEngineService {
 
     /** 申請者が要員ロールか。解決できない時は従来どおり承認画面宛にする。 */
     private boolean isEngineerApplicant(ApprovalRequest request) {
-        if (request.getApplicantId() == null || sysUserMapper == null) {
+        SysUser applicant = applicantOf(request);
+        return applicant != null && "要員".equals(applicant.getRole());
+    }
+
+    /** 営業・HR・マネージャーが自分で出した休暇・経費の申請か（代行は従来どおり承認画面宛）。 */
+    private boolean isStaffSelfRequest(ApprovalRequest request) {
+        if (request.getProxyApplicantId() != null || request.getRequestType() == null
+                || !java.util.Set.of("leave.request", "leave.cancel", "expense.request").contains(request.getRequestType())) {
             return false;
         }
-        SysUser applicant = request.getTenantId() == null
+        SysUser applicant = applicantOf(request);
+        return applicant != null
+                && com.ses.service.selfservice.StaffEmployeeRecordService.isStaff(applicant.getRole());
+    }
+
+    private SysUser applicantOf(ApprovalRequest request) {
+        if (request.getApplicantId() == null || sysUserMapper == null) {
+            return null;
+        }
+        return request.getTenantId() == null
                 ? sysUserMapper.selectById(request.getApplicantId())
                 : sysUserMapper.selectByIdAndTenant(request.getApplicantId(), request.getTenantId());
-        return applicant != null && "要員".equals(applicant.getRole());
     }
 
     /**

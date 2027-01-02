@@ -187,6 +187,8 @@ const SES = {
         checkPage: function() {
             const path = window.location.pathname || '';
             if (path !== '/my' && path.indexOf('/my/') !== 0) return;
+            // 社内の利用者（営業・HR・マネージャー）は画面側で用意する（#1757）
+            if (document.querySelector && document.querySelector('[data-staff-self]')) return;
             SES.api.get('/api/my/session-context', {}, { suppressForbiddenToast: true })
                 .catch(function(err) {
                     if (err && SES.myNotLinked.isMessage(err.serverMessage)) {

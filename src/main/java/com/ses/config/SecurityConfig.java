@@ -356,6 +356,10 @@ public class SecurityConfig {
                         "/api/work-calendars", "/api/work-calendars/**")
                 .hasRole("管理者")
                 // 要員本人のマイ勤怠は要員ロールのみ（本人の画面。管理側は勤怠グリッドで到達する）
+                // 休暇・経費だけは営業・HR・マネージャー本人の申請にも開く（#1757）。どのAPIも紐付いた本人の分に限る
+                .requestMatchers("/my/leave", "/my/expenses", "/api/my/leave", "/api/my/leave/**",
+                        "/api/my/expenses", "/api/my/expenses/**")
+                .hasAnyRole("要員", "営業", "HR", "マネージャー")
                 .requestMatchers("/my/**", "/api/my/**").hasRole("要員")
                 // ===== HFP-01: freee給与連携の静的境界（menu権限は第三層。UI非表示だけを境界にしない） =====
                 // OAuth認可・callback・解除は管理者のみ（callbackも有効な管理者sessionを要求）

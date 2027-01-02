@@ -15,8 +15,12 @@ public class MyExpensePageController {
     @Autowired(required = false)
     private GeneralLedgerProperties generalLedgerProperties;
 
+    @Autowired
+    private StaffSelfPageSupport staffSelfPageSupport;
+
     @GetMapping("/expenses")
     public String expenses(Model model) {
+        staffSelfPageSupport.prepare(model);
         model.addAttribute("glEnabled", generalLedgerProperties != null && generalLedgerProperties.isEnabled());
         return "my-expenses/index";
     }

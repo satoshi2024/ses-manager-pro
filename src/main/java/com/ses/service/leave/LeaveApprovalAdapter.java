@@ -278,6 +278,11 @@ public class LeaveApprovalAdapter implements ApprovalTargetAdapter {
      * 締め済み月は上書き不可（R1.4）。月行が無い場合は入力中で作成する。
      */
     private void applyMonths(LeaveRequest leave, Map<LocalDate, Integer> byMonth, boolean add) {
+        // 社内の利用者（#1757）は勤怠を本システムで付けないため、勤怠の月を作らない（入力中の月が残り続けない）。
+        Engineer engineer = engineerMapper.selectById(leave.getEngineerId());
+        if (engineer != null && com.ses.common.constant.StatusConstants.ENGINEER_INTERNAL.equals(engineer.getStatus())) {
+            return;
+        }
         for (Map.Entry<LocalDate, Integer> entry : byMonth.entrySet()) {
             if (entry.getValue() == 0) {
                 continue;

@@ -154,12 +154,19 @@ public class EngineerApiController {
      */
     @GetMapping("/options")
     public ApiResult<java.util.List<com.ses.dto.common.OptionDto>> getOptions(
-            @RequestParam(defaultValue = "false") boolean includeOnLeave) {
+            @RequestParam(defaultValue = "false") boolean includeOnLeave,
+            @RequestParam(defaultValue = "false") boolean includeInternal) {
         String tenantId = currentTenant();
         java.util.Set<Long> allowed = effectiveEngineerIds();
         if (allowed.isEmpty()) return ApiResult.success(java.util.Collections.emptyList());
         java.util.List<Engineer> engineers = tenantOwnershipResolver.selectEngineers(
                 tenantId, allowed, null, null, null);
+        if (includeInternal) {
+            // 休暇の付与・休暇/経費の代行申請では、社内の利用者本人の行も対象にする（#1757）。
+            engineers = new java.util.ArrayList<>(engineers);
+            engineerMapper.selectInternalStaffForTenant(tenantId).stream()
+                    .filter(e -> allowed.contains(e.getId())).forEach(engineers::add);
+        }
         // 休職中は提案・契約等の候補に出さない（#1160。復職完了で戻る）。
         // 資産貸与・アカウント紐付け等、休職中でも対象になり得る画面は includeOnLeave で含める。
         java.util.Set<Long> onLeaveIds = includeOnLeave ? java.util.Set.of() : onLeaveIds(

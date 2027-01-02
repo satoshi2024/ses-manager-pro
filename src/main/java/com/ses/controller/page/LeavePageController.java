@@ -7,8 +7,15 @@ import org.springframework.web.bind.annotation.GetMapping;
 @Controller
 public class LeavePageController {
 
+    private final StaffSelfPageSupport staffSelfPageSupport;
+
+    public LeavePageController(StaffSelfPageSupport staffSelfPageSupport) {
+        this.staffSelfPageSupport = staffSelfPageSupport;
+    }
+
     @GetMapping("/my/leave")
-    public String myLeave() {
+    public String myLeave(org.springframework.ui.Model model) {
+        staffSelfPageSupport.prepare(model);
         return "leave/my";
     }
 

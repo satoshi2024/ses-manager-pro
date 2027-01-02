@@ -127,6 +127,7 @@ public class EngineerServiceImpl extends ServiceImpl<EngineerMapper, Engineer> i
         if (locked == null) {
             return false; // discoveryからlockまでの間に並行して削除された
         }
+        assertNotInternalRecord(locked, null);
         AuthorizationEpochAnchor.Engineer anchor = EngineerEpochAnchors.of(locked);
         // 紐付けは要員行のX lock下で安定する（紐付けのwriterは要員行をX lockする）。discoveryと違えば依存集合が
         // 変わったため、lockしていない利用者を無効化しないよう409で止める。
@@ -197,6 +198,14 @@ public class EngineerServiceImpl extends ServiceImpl<EngineerMapper, Engineer> i
         }
     }
 
+    /** 社内の利用者本人の行（#1757）は要員の画面から作成・変更・削除しない。要員を「社内」へ変えることもしない。 */
+    private static void assertNotInternalRecord(Engineer current, String requestedStatus) {
+        if (StatusConstants.ENGINEER_INTERNAL.equals(requestedStatus)
+                || current != null && StatusConstants.ENGINEER_INTERNAL.equals(current.getStatus())) {
+            throw BusinessException.of(400, "error.engineer.internalRecord");
+        }
+    }
+
     private static Long linkedUserIdOf(EngineerAccountLink link) {
         return link == null ? null : link.getSysUserId();
     }
@@ -217,6 +226,7 @@ public class EngineerServiceImpl extends ServiceImpl<EngineerMapper, Engineer> i
         if (old == null) {
             throw BusinessException.of(404, "error.scope.notFound");
         }
+        assertNotInternalRecord(old, engineer.getStatus());
         if (legalEntityContextService == null || old.getLegalEntityId() == null) {
             throw BusinessException.of(403, "LEGAL_ENTITY_CONTEXT_REQUIRED");
         }
@@ -265,6 +275,7 @@ public class EngineerServiceImpl extends ServiceImpl<EngineerMapper, Engineer> i
             throw BusinessException.of(403, "LEGAL_ENTITY_CONTEXT_REQUIRED");
         }
         String tenantId = AccountingTenantContextHolder.requireTenantContext();
+        assertNotInternalRecord(null, entity.getStatus());
         entity.setTenantId(tenantId);
         entity.setLegalEntityId(legalEntityContextService.requireCurrentLegalEntityId());
         boolean saved = super.save(entity);
@@ -291,6 +302,7 @@ public class EngineerServiceImpl extends ServiceImpl<EngineerMapper, Engineer> i
         if (current == null || current.getLegalEntityId() == null) {
             throw BusinessException.of(404, "error.scope.notFound");
         }
+        assertNotInternalRecord(current, entity.getStatus());
         legalEntityContextService.assertCurrent(current.getLegalEntityId());
         if (entity.getLegalEntityId() != null) {
             legalEntityContextService.assertSame(entity.getLegalEntityId(), current.getLegalEntityId());

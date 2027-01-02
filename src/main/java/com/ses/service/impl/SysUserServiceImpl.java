@@ -233,6 +233,10 @@ public class SysUserServiceImpl extends ServiceImpl<SysUserMapper, SysUser> impl
             // 入口のこのメソッドでactor epochを進める。入れ子の割当置換も同じ利用者を進めるが、
             // 同一transactionの重複はfenceが除くため増分は1回になる（計画 §2.4 E-4）。
             authorizationEpochFence.advance(ActorEpochAnchors.of(old));
+            if ("要員".equals(sysUser.getRole())) {
+                // 社内の行のままでは要員の行へ紐付けられないため外す（#1757）。
+                engineerAccountLinkService.releaseInternalRecord(id, java.time.LocalDate.now(clock));
+            }
             // V63で既存roleをdefault groupへ移行済みのため、role変更時も旧role groupを残さない。
             // 空集合は対象ユーザーの新roleに対応するdefault groupへのresetを表す。
             permissionGroupManagementService.replaceAssignments(id, java.util.Set.of(), authentication);
@@ -309,6 +313,8 @@ public class SysUserServiceImpl extends ServiceImpl<SysUserMapper, SysUser> impl
         guardNoActiveSalesAssignments(id);
         // 紐付け中の要員アカウントは削除拒否（先に要員詳細から解除させる）。
         // engineer epochの増分契機に連携ユーザーの削除を加えない前提（計画 §2.2）なので、この拒否を外さないこと。
+        // 社内の利用者本人の行（#1757）は、利用者と一緒に外す。
+        engineerAccountLinkService.releaseInternalRecord(id, java.time.LocalDate.now(clock));
         if (engineerAccountLinkService.isUserLinked(id)) {
             throw BusinessException.of("error.engineerAccount.linkedUserDelete");
         }
