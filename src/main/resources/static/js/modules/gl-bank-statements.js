@@ -91,6 +91,7 @@
     function loadRuleAccountOptions(entityId) {
         return GL.api('/api/general-ledger/accounts?legalEntityId=' + entityId).then(function (list) {
             SES.autocomplete.attach(document.getElementById('glBankRuleAccount'), {
+                minChars: 0, matchLabel: true,
                 items: (list || []).map(function (a) { return { value: a.code, label: a.name }; })
             });
         }, function () { /* 候補が無くても手で入力できる */ });

@@ -18,6 +18,7 @@ import org.springframework.security.authentication.UsernamePasswordAuthenticatio
 import org.springframework.security.core.authority.SimpleGrantedAuthority;
 import org.springframework.security.core.context.SecurityContextHolder;
 import org.springframework.test.context.jdbc.Sql;
+import org.springframework.test.context.jdbc.SqlConfig;
 
 import java.util.List;
 import java.util.Map;
@@ -27,6 +28,8 @@ import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
 /** #1834・#1835・#1844・#1848: 実機テストの不具合の、DBと認可を通す部分。 */
 @Sql(scripts = "/sql/schema-document-archive-h2.sql")
+@Sql(scripts = "/sql/document-type-reseed-h2.sql",
+        config = @SqlConfig(transactionMode = SqlConfig.TransactionMode.ISOLATED))
 class Issue1826To1852IntegrationTest extends BaseIntegrationTest {
 
     @Autowired private JdbcTemplate jdbc;

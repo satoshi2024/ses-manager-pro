@@ -56,6 +56,8 @@ class PermissionGroupAssignmentH2Test {
         admin = user(prefix + "-admin", "管理者", "default", 0);
         user(prefix + "-other-tenant", "管理者", "tenant-other", 0);
         user(prefix + "-deleted", "管理者", "default", 1);
+        // 共有H2では、他のテストが固定の利用者IDで残した割当と、採番されたIDが重なることがある
+        jdbc.update("DELETE FROM t_user_permission_group WHERE user_id IN (?, ?)", sales, admin);
         assign(sales, 2);
         assign(admin, 6);
         assign(admin, 1);

@@ -1114,19 +1114,21 @@ const SES = {
             return (items || [])
                 .map(function(item) {
                     const obj = (typeof item === 'string') ? { value: item } : (item || {});
-                    return { value: obj.value == null ? '' : String(obj.value), label: obj.label || '', id: obj.id, norm: self.normalize(obj.value) };
+                    return { value: obj.value == null ? '' : String(obj.value), label: obj.label || '', id: obj.id,
+                        norm: self.normalize(obj.value), labelNorm: self.normalize(obj.label) };
                 })
                 .filter(function(item) { return item.value !== ''; });
         },
 
         /**
          * 完全一致 → 前方一致 → 部分一致 の順に並べて返す。照合は value のみ（ラベルは対象外）。
+         * 値が番号・コードだけの欄（勘定科目コード・要員IDなど）は matchLabel を渡すと、名称でも部分一致で探せる。
          * 戻り値の先頭は必ず入力文字で始まる候補になる。
          *
          * 候補全件を走査するのは、完全一致（例:「東京」に対する 東京駅）が元データの後方にあっても
          * 先頭に出すため。1万件規模でも indexOf のみなので1キー入力あたりのコストは無視できる。
          */
-        match: function(items, query, limit) {
+        match: function(items, query, limit, matchLabel) {
             const max = limit || this.LIMIT;
             const q = this.normalize(query);
             if (!q) return [];
@@ -1138,7 +1140,9 @@ const SES = {
                 const norm = (item.norm !== undefined) ? item.norm : this.normalize(item.value);
                 const pos = norm.indexOf(q);
                 if (pos !== 0) {
-                    if (pos > 0 && partialHits.length < max) partialHits.push(item);
+                    const labelHit = matchLabel && (item.labelNorm !== undefined
+                        ? item.labelNorm : this.normalize(item.label)).indexOf(q) !== -1;
+                    if ((pos > 0 || labelHit) && partialHits.length < max) partialHits.push(item);
                 } else if (norm.length === q.length) {
                     exactHits.push(item);
                 } else if (prefixHits.length < max) {
@@ -1150,7 +1154,9 @@ const SES = {
 
         /**
          * 入力欄にサジェストを取り付ける。同じ入力欄に再度呼ぶと候補の差し替えになる。
-         * options: { items, limit, minChars, onSelect }
+         * options: { items, limit, minChars, onSelect, matchLabel, separator }
+         *   matchLabel: true なら名称（label）でも探せる
+         *   separator: ',' などを渡すと、最後の区切りより後ろだけを照合・置き換える（複数入力の欄向け）
          */
         attach: function(input, options) {
             if (!input) return null;
@@ -1187,6 +1193,12 @@ const SES = {
             input.setAttribute('aria-controls', menuId);
             input.setAttribute('aria-expanded', 'false');
 
+            /** 照合に使う文字列。複数入力の欄では、いま入力している最後の1件だけを見る。 */
+            function currentQuery() {
+                if (!opts.separator) return input.value.trim();
+                return input.value.slice(input.value.lastIndexOf(opts.separator) + 1).trim();
+            }
+
             function position() {
                 const rect = input.getBoundingClientRect();
                 // 入力欄が狭い画面(スマホの絞り込み欄など)でも最低幅を確保しつつ、
@@ -1206,7 +1218,7 @@ const SES = {
 
             // 入力文字そのものが値のどこに現れるかで太字にする（正規化前の素の文字列で判定）
             function highlight(value) {
-                const raw = input.value.trim();
+                const raw = currentQuery();
                 const idx = raw ? value.toLowerCase().indexOf(raw.toLowerCase()) : -1;
                 if (idx < 0) return SES.escapeHtml(value);
                 return SES.escapeHtml(value.slice(0, idx))
@@ -1240,14 +1252,14 @@ const SES = {
             }
 
             function refresh() {
-                const query = input.value.trim();
+                const query = currentQuery();
                 if (query.length < minChars) {
                     results = [];
                     close();
                     return;
                 }
                 // minChars: 0 の欄は、空のままでも候補の先頭から見せる（固定の選択肢の欄向け。#1827）
-                results = query ? api.match(items, query, limit) : items.slice(0, limit);
+                results = query ? api.match(items, query, limit, opts.matchLabel === true) : items.slice(0, limit);
                 activeIndex = -1;
                 render();
             }
@@ -1256,7 +1268,9 @@ const SES = {
                 const item = results[index];
                 if (!item) return;
                 suppress = true;
-                input.value = item.value;
+                const head = opts.separator
+                    ? input.value.slice(0, input.value.lastIndexOf(opts.separator) + 1) : '';
+                input.value = head + item.value;
                 close();
                 // 合成イベントは未保存判定（isTrusted）に見えないため、利用者の選択として明示する。
                 if (SES.unsavedGuard) SES.unsavedGuard.markTouched(input);
@@ -1289,7 +1303,7 @@ const SES = {
                 refresh();
             });
             input.addEventListener('focus', function() {
-                if (input.value.trim().length >= minChars) refresh();
+                if (currentQuery().length >= minChars) refresh();
             });
             input.addEventListener('blur', function() { close(); });
             input.addEventListener('keydown', function(e) {

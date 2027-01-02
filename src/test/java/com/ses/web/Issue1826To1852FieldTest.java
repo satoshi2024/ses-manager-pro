@@ -68,12 +68,22 @@ class Issue1826To1852FieldTest {
 
     @Test
     void 画面部品() throws Exception {
+        runNode("issue1826-1852-field-test.js");
+    }
+
+    /** #1827: 番号・コードの欄を名称でも探せること、複数入力の欄は末尾だけを置き換えること。 */
+    @Test
+    void 候補の照合() throws Exception {
+        runNode("issue1827-autocomplete-label-test.js");
+    }
+
+    private static void runNode(String script) throws Exception {
         boolean node = nodeAvailable();
         if ("true".equalsIgnoreCase(System.getenv("CI"))) {
             assertThat(node).as("CI環境では Node.js が必須").isTrue();
         }
         assumeTrue(node, "Node.js が利用できないためskipします");
-        Process p = new ProcessBuilder("node", "src/test/resources/js/issue1826-1852-field-test.js")
+        Process p = new ProcessBuilder("node", "src/test/resources/js/" + script)
                 .redirectErrorStream(true).start();
         String out = new String(p.getInputStream().readAllBytes(), StandardCharsets.UTF_8);
         assertThat(p.waitFor()).as(out).isZero();
