@@ -65,6 +65,9 @@ public class LifecycleApiController {
             @RequestParam(value = "engineerId", required = false) Long engineerId,
             @RequestParam(value = "fromDate", required = false) @DateTimeFormat(iso = DateTimeFormat.ISO.DATE) LocalDate fromDate,
             @RequestParam(value = "toDate", required = false) @DateTimeFormat(iso = DateTimeFormat.ISO.DATE) LocalDate toDate) {
+        if (fromDate != null && toDate != null && toDate.isBefore(fromDate)) {
+            throw com.ses.common.exception.BusinessException.of(400, "validation.dateRange");
+        }
         SysUser user = getCurrentUser();
         List<LifecycleCaseDto> list = caseService.listCases(lifecycleType, status, engineerId, fromDate, toDate, user);
         return ApiResult.success(list);

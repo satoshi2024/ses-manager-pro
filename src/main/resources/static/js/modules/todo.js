@@ -378,8 +378,12 @@ async function convertNotificationToTask(event, notificationId) {
     }
 }
 
+// 遅れて届いた前の応答で、新しいページの表示を戻さない（#1838）
+let todoLoadSeq = 0;
+
 // ToDo（通知）一覧を読み込む
 async function loadTodos(page) {
+    const seq = ++todoLoadSeq;
     const typeSelect = document.getElementById('searchType');
     const type = typeSelect ? typeSelect.value : '';
     const unreadCheck = document.getElementById('searchUnreadOnly') || document.getElementById('unreadOnly');
@@ -394,11 +398,13 @@ async function loadTodos(page) {
 
     try {
         const pageData = await SES.api.get('/api/notifications/page', params);
+        if (seq !== todoLoadSeq) return;
         if (pageData) {
             renderTable(pageData.records);
             renderPagination(pageData);
         }
     } catch (e) {
+        if (seq !== todoLoadSeq) return;
         console.error('Failed to load todos', e);
         SES.listLoadError.show('#todo-table-body', 4, function() { loadTodos(page); });
     }

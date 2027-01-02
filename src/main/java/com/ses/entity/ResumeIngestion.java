@@ -25,6 +25,10 @@ public class ResumeIngestion extends BaseEntity {
     /** アップロード時の元ファイル名 */
     private String originalFileName;
 
+    /** 同じ内容のファイルから作った他の取込の件数。アップロードの応答だけで返す（DB列ではない。#1834）。 */
+    @com.baomidou.mybatisplus.annotation.TableField(exist = false)
+    private Integer duplicateCount;
+
     /** 保存名（UUID.ext）。/api/files で参照 */
     private String storedFileName;
 

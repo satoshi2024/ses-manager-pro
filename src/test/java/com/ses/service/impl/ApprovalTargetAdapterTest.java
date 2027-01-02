@@ -232,6 +232,10 @@ class ApprovalTargetAdapterTest {
 
     @Test
     void monthlyClosingAdapterは申請時に締めと締め解除の業務検査へ委譲する() {
+        // #1848: 申請は適用できる役割だけが出せる
+        org.springframework.security.core.context.SecurityContextHolder.getContext().setAuthentication(
+                new org.springframework.security.authentication.UsernamePasswordAuthenticationToken("manager", null,
+                        org.springframework.security.core.authority.AuthorityUtils.createAuthorityList("ROLE_マネージャー")));
         MonthlyClosingService service = mock(MonthlyClosingService.class);
         MonthlyClosingApprovalAdapter adapter = new MonthlyClosingApprovalAdapter(service, objectMapper,
                 mock(ApprovalActionMapper.class), mock(SysUserMapper.class));
@@ -252,5 +256,10 @@ class ApprovalTargetAdapterTest {
         request.setTargetId(targetId);
         request.setPayloadJson(objectMapper.writeValueAsString(payload));
         return request;
+    }
+
+    @org.junit.jupiter.api.AfterEach
+    void clearSecurityContext() {
+        org.springframework.security.core.context.SecurityContextHolder.clearContext();
     }
 }

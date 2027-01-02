@@ -111,6 +111,11 @@ public class MonthlyClosingApprovalAdapter implements ApprovalTargetAdapter {
      */
     @Override
     public void validateBeforeRequest(ApprovalSnapshot snapshot) {
+        // 適用時と同じ権限を申請時にも求める（#1848）。API以外の経路（差戻しの再提出など）もここを通る。
+        String role = com.ses.common.util.SecurityUtils.currentRole();
+        if (!"管理者".equals(role) && !"マネージャー".equals(role)) {
+            throw BusinessException.of(403, "error.closing.roleDenied");
+        }
         Map<String, Object> p = snapshot == null || snapshot.payload() == null ? Map.of() : snapshot.payload();
         String month = ApprovalPayloads.text(p, "month");
         if (month == null || month.isBlank()) {

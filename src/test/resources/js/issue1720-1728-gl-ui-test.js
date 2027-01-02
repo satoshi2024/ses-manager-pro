@@ -71,7 +71,7 @@ function load(files, lang, answers, menus, values) {
     const sandbox = { console, $, URLSearchParams, encodeURIComponent, setTimeout,
         document: { getElementById: () => ({}), addEventListener() {}, body: { dataset: {} } },
         bootstrap: { Modal: { getOrCreateInstance: () => ({ show() {}, hide() {} }) } },
-        SES: { i18n: { t }, menu: { can: k => menus.includes(k) } } };
+        SES: { i18n: { t }, autocomplete: { attach() {} }, menu: { can: k => menus.includes(k) } } };
     sandbox.window = sandbox;
     sandbox.location = { search: '' };
     sandbox.sessionStorage = { getItem: () => null, setItem() {} };

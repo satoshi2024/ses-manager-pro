@@ -49,6 +49,9 @@ public class InvoiceApprovalAdapter implements ApprovalTargetAdapter {
         boolean voiding = "void".equals(op);
         String requested = ApprovalPayloads.displayText(command, "status");
         String nextStatus = voiding ? "無効（取消）" : requested.isEmpty() ? "送付済" : requested;
+        // 適用できない申請（送付済みの取消など）を受け付けると、承認の段階で必ず失敗する申請が残る（#1847）。
+        // ApprovalSnapshot は対象IDを持たないため、validateBeforeRequest ではなくここで確かめる。
+        service.validateApprovalRequest(i.getId(), op, voiding ? null : nextStatus);
         Map<String, Object> payload = new java.util.LinkedHashMap<>();
         payload.put("operation", op); payload.put("status", voiding ? "" : nextStatus); payload.put("paidDate", command.getOrDefault("paidDate", ""));
         // 取消承認後は請求書が論理削除され引けないため、申請時の請求番号・対象月を残す（#617）。
@@ -64,6 +67,7 @@ public class InvoiceApprovalAdapter implements ApprovalTargetAdapter {
         if (i == null) throw BusinessException.of(404, "error.scope.notFound");
         return version(i.getVersion());
     }
+    /** 業務検査は対象IDが分かる snapshot で済ませている（#1847）。 */
     @Override public void validateBeforeRequest(ApprovalSnapshot snapshot) { }
     @Override public void applyApproved(ApprovalRequest request) {
         Map<String, Object> p = ApprovalPayloads.read(objectMapper, request.getPayloadJson());

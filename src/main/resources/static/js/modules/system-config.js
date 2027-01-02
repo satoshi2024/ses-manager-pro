@@ -48,10 +48,36 @@ let originalConfigValues = {};
 // 保存時に送り返して別の管理者の先行変更を409で検知させる（PR #1702 review 低2）。
 let originalConfigFingerprints = {};
 
+// 一覧APIが返す入力の規則（型・範囲・選択肢）。規則の無いキーはサーバーの検証に任せる。
+let configInputRules = {};
+
+function configFormatError(key, value) {
+    const rule = configInputRules[key];
+    const text = String(value == null ? '' : value).trim();
+    if (!rule || text === '') return null;
+    if (rule.allowed) {
+        return rule.allowed.indexOf(value) !== -1 ? null
+            : SES.i18n.t('error.config.invalidValue.choice', [key, rule.allowed.join(' / ')]);
+    }
+    const number = Number(text);
+    if (!/^[+-]?(\d+\.?\d*|\.\d+)(e[+-]?\d+)?$/i.test(text)) {
+        return SES.i18n.t(rule.type === 'INT' ? 'error.config.invalidValue.integer' : 'error.config.invalidValue.number', [key]);
+    }
+    if (rule.type === 'INT' && !Number.isInteger(number)) return SES.i18n.t('error.config.invalidValue.integer', [key]);
+    const low = rule.min != null && number < Number(rule.min);
+    const high = rule.max != null && number > Number(rule.max);
+    if (!low && !high) return null;
+    if (rule.min != null && rule.max != null) return SES.i18n.t('error.config.invalidValue.range', [key, rule.min, rule.max]);
+    return low ? SES.i18n.t('error.config.invalidValue.min', [key, rule.min])
+        : SES.i18n.t('error.config.invalidValue.max', [key, rule.max]);
+}
+
 function renderConfigs(configs) {
     originalConfigValues = {};
     originalConfigFingerprints = {};
+    configInputRules = {};
     configs.forEach(function(c) {
+        if (c.inputRule) configInputRules[c.configKey] = c.inputRule;
         originalConfigValues[c.configKey] = c.configValue != null ? String(c.configValue) : '';
         if (c.valueFingerprint != null) {
             originalConfigFingerprints[c.configKey] = String(c.valueFingerprint);
@@ -110,6 +136,16 @@ function saveConfigs() {
         }
         configs.push(row);
     });
+
+    // 形式の誤りは、確認コードを求める前に知らせる（#1844）。最終の検証はサーバーが行う
+    for (const row of configs) {
+        const invalid = configFormatError(row.configKey, row.configValue);
+        if (invalid) {
+            markInvalidConfig(invalid);
+            Toast.error(invalid);
+            return;
+        }
+    }
 
     $.ajax({
         url: '/api/system-configs',

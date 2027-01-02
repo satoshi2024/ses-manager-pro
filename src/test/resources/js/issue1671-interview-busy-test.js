@@ -26,6 +26,8 @@ function extractFunction(source, name) {
 
 let notStartedApplied = 0;
 const applyNotStarted = () => { notStartedApplied++; };
+const applyMailSendable = () => {};
+const current = null;
 // eslint-disable-next-line no-eval
 const withBusy = eval('(' + extractFunction(js, 'withBusy').replace('function withBusy', 'function') + ')');
 

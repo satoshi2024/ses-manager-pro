@@ -48,7 +48,10 @@ $(function () {
             url: '/api/analytics/staffing-scenarios',
             method: 'GET',
             success: function (res) {
-                if (res.code !== 200) { return; }
+                if (res.code !== 200) {
+                    showError(res.message || t('error.systemError', 'エラーが発生しました'));
+                    return;
+                }
                 scenarios = res.data || [];
                 const select = $('#scenario-select').empty();
                 const primarySelect = $('#scenario-primary-select').empty();
@@ -74,11 +77,15 @@ $(function () {
                 secondarySelect.val(secondId);
                 syncPairToMulti();
                 compare();
+            },
+            error: function (xhr) {
+                showError((xhr.responseJSON && (xhr.responseJSON.message || xhr.responseJSON.error)) || t('error.systemError', 'エラーが発生しました'));
             }
         });
     }
 
     function showError(message) {
+        $('#scenario-compare-result').addClass('d-none');
         $('#scenario-error').text(message).removeClass('d-none');
     }
 
@@ -106,7 +113,13 @@ $(function () {
     }
 
     function renderCompare(rows) {
-        if (rows.length === 0) { return; }
+        if (rows.length === 0) {
+            // 前の比較結果も空白も残さず、データが無いことを示す（#1830）
+            $('#scenario-compare-table').html('<tbody><tr><td class="text-muted py-3">'
+                + SES.escapeHtml(t('common.noData', 'データがありません')) + '</td></tr></tbody>');
+            $('#scenario-compare-result').removeClass('d-none');
+            return;
+        }
         const months = [];
         const byScenario = {};
         rows.forEach(function (row) {

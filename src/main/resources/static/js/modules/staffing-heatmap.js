@@ -21,6 +21,11 @@ $(function () {
     function load() {
         const from = $('#hm-from').val();
         const to = $('#hm-to').val();
+        if (!from || !to || from > to) {
+            showError(!from || !to ? t('error.date.invalidYearMonth', '日付形式が不正です')
+                : t('error.availability.invalidPeriod', '開始月は終了月以前にしてください'));
+            return;
+        }
         const params = new URLSearchParams();
         if (from) { params.set('from', from); }
         if (to) { params.set('to', to); }
@@ -42,6 +47,9 @@ $(function () {
     }
 
     function showError(message) {
+        // 前の条件の表を残すと、今の条件の結果と見誤る（#1830）
+        $('#role-table, #skill-table, #location-table').empty();
+        $('#heatmap-asof').text('');
         $('#heatmap-error').text(message).removeClass('d-none');
     }
 
@@ -55,6 +63,10 @@ $(function () {
 
     function renderDimension(dimension, rows) {
         const $table = $('#' + dimension + '-table');
+        if (rows.length === 0) {
+            $table.html('<tbody><tr><td class="text-muted py-3">' + t('common.noData', 'データがありません') + '</td></tr></tbody>');
+            return;
+        }
         const months = monthsOf(rows);
         let html = '<thead><tr><th>' + t('staffing.heatmap.group', 'グループ') + '</th>';
         months.forEach(function (m) {

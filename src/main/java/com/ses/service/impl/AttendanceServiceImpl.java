@@ -186,6 +186,10 @@ public class AttendanceServiceImpl implements AttendanceService {
         if (request.getWorkDate().isAfter(LocalDate.now(clock))) {
             throw BusinessException.of(400, "error.attendance.futureDate");
         }
+        // 出勤・退勤が両方空だと、実働0分の日が成功として保存される（#1837）。
+        if (request.getClockIn() == null && request.getClockOut() == null) {
+            throw BusinessException.of(400, "error.attendance.timeRequired");
+        }
         YearMonth target = YearMonth.from(request.getWorkDate());
         assertMonthOpenForUpdate(target);
         // 代行入力では対象者の所属を代行者の所属で代用しない（#1757）。

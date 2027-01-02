@@ -1246,7 +1246,8 @@ const SES = {
                     close();
                     return;
                 }
-                results = api.match(items, query, limit);
+                // minChars: 0 の欄は、空のままでも候補の先頭から見せる（固定の選択肢の欄向け。#1827）
+                results = query ? api.match(items, query, limit) : items.slice(0, limit);
                 activeIndex = -1;
                 render();
             }
@@ -3238,16 +3239,29 @@ SES.maxLengthNote = {
         if (!this._eligible(el)) return;
         const full = el.value.length >= el.maxLength;
         if (full && (el._sesOverflow || el.maxLength >= this.LONG_FIELD)) this.show(el);
-        else if (!full) this.hide(el);
+        else if (!full) this.count(el);
         el._sesOverflow = false;
     },
 
+    // 長い欄は、上限に近づいた時（8割）から「今の文字数 / 上限」を出す（#1832）
+    count: function(el) {
+        if (el.maxLength < this.LONG_FIELD || el.value.length < el.maxLength * 0.8) { this.hide(el); return; }
+        this.write(el, SES.i18n.t('common.maxLength.count', [el.value.length, el.maxLength]));
+    },
+
     show: function(el) {
-        if (el._sesMaxNote && el._sesMaxNote.isConnected) return;
+        this.write(el, SES.i18n.t('common.maxLength.reached', [el.maxLength]));
+    },
+
+    write: function(el, text) {
+        if (el._sesMaxNote && el._sesMaxNote.isConnected) {
+            if (el._sesMaxNote.textContent !== text) el._sesMaxNote.textContent = text;
+            return;
+        }
         const note = document.createElement('div');
         note.className = 'form-text text-warning ses-maxlength-note';
         note.setAttribute('role', 'status');
-        note.textContent = SES.i18n.t('common.maxLength.reached', [el.maxLength]);
+        note.textContent = text;
         const group = el.closest('.input-group');
         (group || el).insertAdjacentElement('afterend', note);
         el._sesMaxNote = note;

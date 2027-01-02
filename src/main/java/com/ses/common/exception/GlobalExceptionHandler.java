@@ -367,6 +367,16 @@ public class GlobalExceptionHandler {
     }
 
     /**
+     * 応答の途中で利用者側の接続が切れた（画面の移動・再読み込み・通信断）。サーバーの異常ではなく、
+     * 返す相手もいないため、ERRORにせず本文も書かない（#1846）。
+     */
+    @ExceptionHandler(org.springframework.web.context.request.async.AsyncRequestNotUsableException.class)
+    public void handleClientDisconnected(
+            org.springframework.web.context.request.async.AsyncRequestNotUsableException e) {
+        log.debug("クライアント切断: exceptionClass={} {}", LogRedaction.exceptionType(e), contextFields());
+    }
+
+    /**
      * 予期しない例外のハンドリング
      * 全てのキャッチされていない例外を処理する
      *

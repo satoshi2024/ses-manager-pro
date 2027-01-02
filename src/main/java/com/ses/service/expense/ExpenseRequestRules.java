@@ -47,6 +47,10 @@ public final class ExpenseRequestRules {
         if (amount == null || amount.compareTo(BigDecimal.ZERO) <= 0) {
             throw BusinessException.of(400, "error.expense.invalidAmount");
         }
+        // 円未満は保存時に丸められ、入力と違う金額になるため受け付けない（#1842）。
+        if (amount.stripTrailingZeros().scale() > 0) {
+            throw BusinessException.of(400, "error.expense.amountInteger");
+        }
         if (amount.compareTo(MAX_AMOUNT) > 0) {
             throw BusinessException.of(400, "error.expense.amountTooLarge");
         }

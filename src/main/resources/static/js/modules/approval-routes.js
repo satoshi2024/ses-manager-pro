@@ -59,6 +59,24 @@ function loadApprovalRouteSelectOptions() {
     });
 }
 
+function attachRequestTypeSuggest(items) {
+    const input = document.querySelector('#approvalDelegationForm [name="requestTypes"]');
+    if (!input || !SES.autocomplete) return;
+    let before = '';
+    const all = items.slice();
+    const suggest = SES.autocomplete.attach(input, {
+        items: all, minChars: 0
+    });
+    // 入力済みの種別を残したまま、末尾に書いている語で候補を絞る
+    input.addEventListener('input', function (event) {
+        if (!event.isTrusted) return;
+        const cut = input.value.lastIndexOf(',') + 1;
+        before = input.value.slice(0, cut);
+        suggest.setItems(all.map(function (i) { return { value: before + i.value, label: i.label }; }));
+        suggest.refresh();
+    });
+}
+
 async function loadApprovalRequestTypes() {
     try {
         const types = await SES.api.get('/api/approval/routes/request-types');
@@ -69,7 +87,10 @@ async function loadApprovalRequestTypes() {
             const placeholder = $(this).find('option[value=""]').first().prop('outerHTML') || '';
             $(this).html(placeholder + options);
         });
-        $('#approvalRequestTypeList').html(options);
+        // 複数を「,」で並べる欄のため、選ぶたびに末尾の1件だけを置き換える（#1827）
+        attachRequestTypeSuggest((types || []).map(function (type) {
+            return { value: type, label: approvalRequestTypeLabel(type) };
+        }));
     } catch (e) { showApprovalRoutesApiError(e, SES.i18n.t('common.msg.fetchFail', '申請種別の取得に失敗しました')); }
 }
 

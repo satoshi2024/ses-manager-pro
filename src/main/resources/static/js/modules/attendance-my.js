@@ -4,15 +4,32 @@
     const form = document.getElementById('attendanceDayForm');
     if (!month || !form) return;
     let currentRow = null;
+    let loadSeq = 0;
     // サーバーの今日は Asia/Tokyo 基準。ブラウザの現地日付で当月・max を決めると
     // 時差のある環境で当日の実績が選べない／未来日が選べてしまう（#643）。
     const tokyo = Object.fromEntries(new Intl.DateTimeFormat('en-US', {
         timeZone: 'Asia/Tokyo', year: 'numeric', month: '2-digit', day: '2-digit'
     }).formatToParts(new Date()).map(part => [part.type, part.value]));
-    month.value = `${tokyo.year}-${tokyo.month}`;
+    const currentMonth = `${tokyo.year}-${tokyo.month}`;
+    const today = `${currentMonth}-${tokyo.day}`;
+    // 再読み込みしても見ていた月を保つ（#1840）。未来の月は実績を入れられないため選べない。
+    const requested = new URLSearchParams(window.location?.search || '').get('month') || '';
+    month.max = currentMonth;
+    month.value = /^\d{4}-(0[1-9]|1[0-2])$/.test(requested) && requested <= currentMonth ? requested : currentMonth;
     // #643: 実績の日付は当日まで（サーバーでも同じ検証を行う）。
-    document.getElementById('attendanceDate').max = `${tokyo.year}-${tokyo.month}-${tokyo.day}`;
-    month.addEventListener('change', load);
+    limitDateToMonth();
+    month.addEventListener('change', () => {
+        if (!month.value || month.value > currentMonth) month.value = currentMonth;
+        // 前の月の版数・状態のまま保存・提出しないよう、読み込みが終わるまで持ち越さない
+        currentRow = null;
+        limitDateToMonth();
+        if (window.history?.replaceState && window.location?.href) {
+            const url = new URL(window.location.href);
+            url.searchParams.set('month', month.value);
+            window.history.replaceState(window.history.state, '', url);
+        }
+        load(true);
+    });
     document.getElementById('attendanceSubmit').addEventListener('click', submit);
     document.getElementById('attendanceWithdraw').addEventListener('click', withdraw);
     form.addEventListener('submit', save);
@@ -31,7 +48,7 @@
             pwaRequest('DELETE', {
                 month: month.value,
                 workDate: button.dataset.date
-            }).then(handleMutation).catch(showError);
+            }).then(result => handleMutation(result, true)).catch(showError);
         });
     });
     // 圏外下書きが同期送信されたら表・合計を読み直す（#1241追加指摘と同型）。
@@ -40,15 +57,54 @@
         const screens = (event.detail && event.detail.screens) || [];
         if (screens.includes('attendance')) load();
     });
-    load();
+    load(true);
 
-    function load() {
-        fetch(`/api/my/attendance?month=${encodeURIComponent(month.value)}`).then(read).then(data => {
-            if (data.code !== 200) return showError(data.message);
+    /** lock=true の間は入力・提出を止める。同期後の背景の読み直しでは入力中の欄を触らない。 */
+    function load(lock) {
+        const seq = ++loadSeq;
+        document.getElementById('attendanceSubmit').disabled = true;
+        if (lock) setFormDisabled(true);
+        fetch(`/api/my/attendance?month=${encodeURIComponent(month.value)}`, { cache: 'no-store' }).then(read).then(data => {
+            // 遅れて届いた前の月・前の状態で表示を戻さない（#1843）
+            if (seq !== loadSeq) return;
+            if (data.code !== 200) {
+                setFormDisabled(false);
+                return showError(data.message);
+            }
             const row = (data.data.months || [])[0];
             currentRow = row || null;
             render(row);
-        }).catch(showError);
+        }).catch(error => {
+            if (seq !== loadSeq) return;
+            // 圏外でも下書きは入力できるように、フォームだけ戻す
+            setFormDisabled(false);
+            showError(error);
+        });
+    }
+
+    function setFormDisabled(disabled) {
+        form.querySelectorAll('input,select,button').forEach(el => { el.disabled = disabled; });
+    }
+
+    /** 日付欄を対象月の中（当日まで）に限る。 */
+    function limitDateToMonth() {
+        const date = document.getElementById('attendanceDate');
+        const [year, monthNumber] = month.value.split('-').map(Number);
+        const last = `${month.value}-${String(new Date(year, monthNumber, 0).getDate()).padStart(2, '0')}`;
+        date.min = `${month.value}-01`;
+        date.max = last < today ? last : today;
+        if (date.value && (date.value < date.min || date.value > date.max)) date.value = '';
+    }
+
+    /** 送る前に分かる誤り（#1836・#1837）。サーバーでも検証する。 */
+    function inputError(body) {
+        if (!body.workDate) return t('error.attendance.dateRequired', '日付を入力してください');
+        if (body.workDate.slice(0, 7) !== month.value) return t('error.attendance.dateOutsideMonth', '対象月内の日付を指定してください');
+        if (!body.clockIn || !body.clockOut) return t('error.attendance.timeRequired', '出勤と退勤の時刻を両方入力してください');
+        if (body.breaks.some(b => !b.startTime || !b.endTime || b.startTime === b.endTime)) {
+            return t('error.attendance.breakInvalid', '休憩区間が不正です（開始は終了より前で、勤務の範囲内で指定してください）');
+        }
+        return null;
     }
 
     function render(row) {
@@ -59,7 +115,7 @@
         document.getElementById('attendanceSubmit').disabled = !row || locked;
         // #1779: 承認前（提出済）だけ本人が取り下げて再編集できる。承認済・締め済では出さない。
         document.getElementById('attendanceWithdraw').classList.toggle('d-none', !row || row.status !== '提出済');
-        form.querySelectorAll('input,select,button').forEach(el => { el.disabled = !!locked; });
+        setFormDisabled(!!locked);
         document.getElementById('attendanceDayBody').innerHTML = (row?.days || []).map(day => `<tr><td>${esc(day.workDate)}${day.proxyInputBy ? ' <span class="status-badge status-warning text-nowrap">' + esc(t('attendance.proxy.inputBadge', '代行入力')) + '</span>' + (day.proxyInputByName ? ' <span class="text-muted small">' + esc(day.proxyInputByName) + '</span>' : '') : ''}</td><td>${esc(day.clockIn || '')}</td><td class="text-nowrap">${esc(SES.util.clockOutLabel(day.clockIn, day.clockOut))}</td><td>${esc(day.breakMinutes || 0)}</td><td>${esc(breakText(day))}</td><td class="text-end">${esc(day.workedMinutes ?? 0)}</td><td class="text-end">${esc(day.overtimeMinutes ?? 0)}</td><td class="text-end">${esc(day.lateNightMinutes ?? 0)}</td><td class="text-end">${esc(day.holidayMinutes ?? 0)}</td><td>${esc(workTypeLabel(day.workType))}</td><td>${locked ? '' : `<button type="button" class="btn btn-sm btn-outline-danger" data-action="delete" data-date="${esc(day.workDate)}">${esc(t('attendance.delete','削除'))}</button>`}</td></tr>`).join('');
     }
 
@@ -116,7 +172,9 @@
             if (start || end) breaks.push({ startTime: start || null, endTime: end || null });
         });
         const body = { workDate: value('attendanceDate'), clockIn: value('attendanceClockIn') || null, clockOut: value('attendanceClockOut') || null, breaks, workType: value('attendanceWorkType') };
-        pwaRequest('POST', body).then(handleMutation).catch(showError);
+        const invalid = inputError(body);
+        if (invalid) return showError(invalid);
+        pwaRequest('POST', body).then(result => handleMutation(result, false)).catch(showError);
     }
 
     function submit() {
@@ -126,7 +184,7 @@
             .then(confirmed => {
                 if (!confirmed) return;
                 fetch(`/api/my/attendance/submit?month=${encodeURIComponent(month.value)}`, { method: 'POST', headers: SES.csrf.header() })
-                    .then(read).then(handle).catch(showError);
+                    .then(read).then(data => handle(data, t('attendance.done.submitted', '勤怠を提出しました'))).catch(showError);
             });
     }
 
@@ -148,7 +206,7 @@
                 method: 'POST',
                 headers: { 'Content-Type': 'application/json', ...SES.csrf.header() },
                 body: JSON.stringify({ month: month.value, reason: result.value || null })
-            }).then(read).then(handle).catch(showError);
+            }).then(read).then(data => handle(data, t('attendance.done.withdrawn', '提出を取り下げました'))).catch(showError);
         });
     }
 
@@ -163,8 +221,19 @@
         }).then(result => result.isConfirmed);
     }
 
-    function handle(data) { if (data.code !== 200) return showError(data.message); clearError(); load(); }
-    function handleMutation(result) {
+    function handle(data, doneMessage) {
+        if (data.code !== 200) return showError(data.message);
+        clearError();
+        SES.toast.success(doneMessage);
+        load(true);
+    }
+    function handleMutation(result, deleted) {
+        if (result && (result.skipped || result.paused || result.expired)) {
+            // 送信を確かめられなかった時に「保存しました」と出さない（#1836）
+            showError(t('pwa.notConfirmed', '保存できたか確認できませんでした。一覧を確認し、無ければもう一度操作してください'));
+            load(true);
+            return;
+        }
         if (result && result.conflict) {
             showError(t('error.pwa.conflict', 'サーバー側で変更がありました。下部の競合内容を確認してください'));
             return;
@@ -175,8 +244,8 @@
             return;
         }
         // 保存できたことを知らせる（#1275）。
-        SES.toast.success(t('common.saved', '保存しました'));
-        load();
+        SES.toast.success(deleted ? t('common.deleted', '削除しました') : t('common.saved', '保存しました'));
+        load(true);
     }
     // 退勤が出勤より前の時刻なら翌日として計算されるため、入力中にも示す（#1275）。
     function updateNextDayHint() {
@@ -205,5 +274,8 @@
         if (SES.myNotLinked.isMessage(message)) { SES.myNotLinked.show(); el.classList.add('d-none'); return; }
         el.textContent = message;
         el.classList.remove('d-none');
+        // 入力欄は一覧の下にあり、上の枠だけでは気づけない（#1836）
+        SES.toast.error(message);
+        if (el.scrollIntoView) el.scrollIntoView({ block: 'nearest' });
     }
 })();

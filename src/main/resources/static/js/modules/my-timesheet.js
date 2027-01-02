@@ -328,20 +328,26 @@ function deleteMyDaily(contractId, workDate) {
             month: myMonthValue, baseVersion: Number(row.version || 0),
             resourceKey: `timesheet:${contractId}:${myMonthValue}`,
             payload: { contractId, workMonth: myMonthValue, workDate }
-         }).then(handleMyMutation).catch(err => SES.toast.error(SES.errorText(err, SES.i18n.t('error.general', 'エラーが発生しました'))));
+         }).then(mutation => handleMyMutation(mutation, true)).catch(err => SES.toast.error(SES.errorText(err, SES.i18n.t('error.general', 'エラーが発生しました'))));
     });
 }
 
-function handleMyMutation(result) {
+function handleMyMutation(result, deleted) {
     if (result && result.conflict) {
         SES.toast.error(SES.i18n.t('error.pwa.conflict', 'サーバー側で変更がありました。下部の競合内容を確認してください'));
+        return;
+    }
+    if (result && (result.skipped || result.paused || result.expired)) {
+        // 送信を確かめられなかった時に「保存しました」と出さない（#1836）
+        SES.toast.error(SES.i18n.t('pwa.notConfirmed', '保存できたか確認できませんでした。一覧を確認し、無ければもう一度操作してください'));
+        loadMyTimesheet();
         return;
     }
     if (result && result.queued) {
         SES.toast.info(SES.i18n.t('pwa.queued', '端末に保存しました。オンライン復帰後に同期します'));
         return;
     }
-    SES.toast.success(SES.i18n.t('common.saved', '保存しました'));
+    SES.toast.success(deleted ? SES.i18n.t('common.deleted', '削除しました') : SES.i18n.t('common.saved', '保存しました'));
     loadMyTimesheet();
 }
 

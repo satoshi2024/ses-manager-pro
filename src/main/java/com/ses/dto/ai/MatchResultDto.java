@@ -10,6 +10,8 @@ public class MatchResultDto {
     private Long projectId;
     private String projectName;
     private Integer score;
+    /** 総合点の内訳（#1849）。画面に配点と得点を出し、同点でも理由が分かるようにする。 */
+    private java.util.List<ScoreItem> scoreBreakdown;
     private String reason;
     private String sellingPoints;
     /**
@@ -30,4 +32,8 @@ public class MatchResultDto {
     private Long runId;
     private Long itemId;
     private String traceId;
+
+    /** 内訳の1項目。code は must / nice / price / date。 */
+    public record ScoreItem(String code, int score, int max) {
+    }
 }

@@ -135,13 +135,24 @@ $(function () {
             });
             return;
         }
-        GL.api('/api/general-ledger/closing/months/close', {
-            method: 'POST',
-            json: { legalEntityId: entityId, workMonth: ym, reason: '月次会計締め' }
-        }).then(function () {
-            GL.notifyOk(t('gl.closing.js.closedMonth', [ym]));
-            loadPeriodDetail();
-        }).fail(GL.notifyError);
+        // 締めると仕訳を直せなくなるため、他の締め操作と同じく内容を確かめてから送る（#1844）
+        Swal.fire({
+            title: t('gl.closing.js.closeMonthTitle', [ym]),
+            text: t('gl.closing.js.closeMonthText'),
+            icon: 'question',
+            showCancelButton: true,
+            confirmButtonText: t('gl.closing.js.closeMonthConfirm'),
+            cancelButtonText: t('common.cancel')
+        }).then(function (r) {
+            if (!r.isConfirmed) return;
+            GL.api('/api/general-ledger/closing/months/close', {
+                method: 'POST',
+                json: { legalEntityId: entityId, workMonth: ym, reason: '月次会計締め' }
+            }).then(function () {
+                GL.notifyOk(t('gl.closing.js.closedMonth', [ym]));
+                loadPeriodDetail();
+            }).fail(GL.notifyError);
+        });
     });
 
     $(document).on('click', '.btn-reopen-month', function () {

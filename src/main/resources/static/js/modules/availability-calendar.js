@@ -63,17 +63,27 @@ document.addEventListener('DOMContentLoaded', function() {
         fetchData(true);
     });
 
+    // トーストが消えた後も、前の期間のグラフを今の条件の結果と見誤らないようにする（#1830）
+    function showPeriodError(message) {
+        Toast.error(message);
+        document.getElementById('availabilityStatus').textContent = '';
+        document.getElementById('availabilityEmptyText').textContent = message;
+        document.getElementById('availabilityEmpty').classList.remove('d-none');
+        document.getElementById('availabilityShowAllBtn').classList.add('d-none');
+        document.getElementById('timelineContainer').classList.add('d-none');
+    }
+
     function fetchData(onlyEndingSoon) {
         const from = fromMonthInput.value;
         const to = toMonthInput.value;
         // 未入力は期間逆転とは別メッセージにする（サーバーの年月形式エラーと同じ文言。#247）
         if (!from || !to) {
-            Toast.error(SES.i18n.t('error.date.invalidYearMonth'));
+            showPeriodError(SES.i18n.t('error.date.invalidYearMonth'));
             return;
         }
         // 開始月 > 終了月は入力エラーとして検索しない（yyyy-MM の文字列比較で前後判定できる）
         if (from > to) {
-            Toast.error(SES.i18n.t('error.availability.invalidPeriod'));
+            showPeriodError(SES.i18n.t('error.availability.invalidPeriod'));
             return;
         }
         const skillId = document.getElementById('skillId').value;
@@ -115,6 +125,7 @@ document.addEventListener('DOMContentLoaded', function() {
         const statusEl = document.getElementById('availabilityStatus');
         const emptyEl = document.getElementById('availabilityEmpty');
         const containerEl = document.getElementById('timelineContainer');
+        document.getElementById('availabilityShowAllBtn').classList.remove('d-none');
         filterEndingSoonBtn.setAttribute('aria-pressed', onlyEndingSoon ? 'true' : 'false');
         filterEndingSoonBtn.classList.toggle('btn-warning', onlyEndingSoon);
         filterEndingSoonBtn.classList.toggle('btn-secondary', !onlyEndingSoon);

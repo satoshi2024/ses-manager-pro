@@ -186,6 +186,13 @@ public class ResumeIngestionServiceImpl extends com.baomidou.mybatisplus.spring.
                     : new IllegalStateException("原本の文書台帳登録に失敗しました", e);
         }
 
+        try {
+            job.setDuplicateCount(baseMapper.countSameFile(job.getId(), tenantId, job.getLegalEntityId()));
+        } catch (RuntimeException e) {
+            // 警告のための照合なので、失敗しても取込は続ける（#1834）。
+            log.warn("スキルシート取込の重複確認に失敗しました: jobId={} exceptionType={}", job.getId(),
+                    com.ses.common.util.LogRedaction.exceptionType(e));
+        }
         log.info("スキルシート取込ジョブを作成しました: jobId={}, fileName={}", job.getId(), stored.getOriginalName());
         ResumeIngestionService self = selfProvider == null ? null : selfProvider.getIfAvailable();
         if (self != null) {

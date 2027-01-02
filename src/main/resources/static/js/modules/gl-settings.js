@@ -494,6 +494,26 @@ $(function () {
         new bootstrap.Modal('#glAccountModal').show();
     });
 
+    // 科目区分に合う表示区分だけを選べるようにする（#1852）。GlFoundationServiceImpl の SECTIONS_BY_CATEGORY と同じ内容
+    const SECTIONS_BY_CATEGORY = {
+        ASSET: ['CURRENT_ASSET', 'FIXED_ASSET', 'DEFERRED_ASSET'],
+        LIABILITY: ['CURRENT_LIABILITY', 'FIXED_LIABILITY'],
+        EQUITY: ['EQUITY'],
+        REVENUE: ['REVENUE', 'NON_OPERATING_INCOME', 'EXTRAORDINARY_INCOME'],
+        EXPENSE: ['COST_OF_SALES', 'SGA', 'NON_OPERATING_EXPENSE', 'EXTRAORDINARY_EXPENSE', 'INCOME_TAX']
+    };
+    function syncSectionOptions() {
+        const allowed = SECTIONS_BY_CATEGORY[$('#acctCategory').val()] || [];
+        const select = document.getElementById('acctSection');
+        if (!select) return;
+        Array.from(select.options).forEach(function (option) {
+            option.disabled = option.hidden = allowed.indexOf(option.value) < 0;
+        });
+        if (allowed.indexOf(select.value) < 0 && allowed.length) select.value = allowed[0];
+    }
+    $('#acctCategory').on('change', syncSectionOptions);
+    $('#glAccountModal').on('show.bs.modal', syncSectionOptions);
+
     $('#btnSaveAccount').on('click', function () {
         const id = $('#acctId').val();
         const body = {
@@ -679,6 +699,10 @@ $(function () {
     $(document).on('click', '.btn-save-rule', function () {
         const $tr = $(this).closest('tr');
         const code = $(this).data('code');
+        if (!$tr.find('.rule-debit').val() || !$tr.find('.rule-credit').val()) {
+            GL.notifyWarn(tt('error.gl.postingRule.accountRequired'));
+            return;
+        }
         GL.api('/api/general-ledger/posting-rules/' + encodeURIComponent(code), {
             method: 'PUT',
             json: {

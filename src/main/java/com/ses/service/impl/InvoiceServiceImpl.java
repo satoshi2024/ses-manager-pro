@@ -1083,6 +1083,53 @@ public class InvoiceServiceImpl extends ServiceImpl<InvoiceMapper, Invoice> impl
     }
 
     @Override
+    @Transactional(readOnly = true)
+    public void validateApprovalRequest(Long id, String operation, String status) {
+        Invoice invoice = this.baseMapper.selectById(id);
+        if (invoice == null) {
+            throw BusinessException.of("error.invoice.notFound");
+        }
+        assertInvoiceLegalEntity(invoice);
+        assertSalesDataScopeCustomer(invoice.getCustomerId());
+        if ("void".equals(operation)) {
+            checkClosing(invoice.getBillingMonth());
+            assertVoidable(invoice);
+            return;
+        }
+        assertNotReturned(invoice);
+        checkClosing(invoice.getBillingMonth());
+        assertStatusTransition(invoice.getStatus(), status);
+    }
+
+    private void assertNotReturned(Invoice invoice) {
+        if ("返還済".equals(invoice.getStatus())) {
+            throw BusinessException.of(409, "error.invoice.returnedInvoiceLocked");
+        }
+    }
+
+    /**
+     * 手動の状態変更は 未送付⇔送付済 だけ。完済（入金済）からの変更も、
+     * 入金済/一部入金 への変更も拒否する（入金行の登録/削除でのみ表現する）。
+     */
+    private void assertStatusTransition(String oldStatus, String status) {
+        if (status == null || !ALLOWED.getOrDefault(oldStatus, Set.of()).contains(status)) {
+            throw BusinessException.of("error.invoice.statusTransitionInvalid", oldStatus, status);
+        }
+    }
+
+    /** 取消できるのは、入金が無い未送付の請求書だけ。 */
+    private void assertVoidable(Invoice invoice) {
+        // 入金行あり、または status=入金済（入金行0件のlegacy完済含む）のどちらでも取消を拒否する。
+        if (!listPaymentsInternal(invoice.getId()).isEmpty() || "入金済".equals(invoice.getStatus())) {
+            throw BusinessException.of("error.invoice.cancelPaidInvoice");
+        }
+        // 取消は未送付のみ（#824）。送付済以降の減額・取消は返還請求書で扱う。
+        if (!"未送付".equals(invoice.getStatus())) {
+            throw BusinessException.of(409, "error.invoice.voidNotAllowed");
+        }
+    }
+
+    @Override
     @Transactional(rollbackFor = Exception.class)
     public void changeStatus(Long id, String status, LocalDate paidDate) {
         // 同一請求書の全更新を直列化するため FOR UPDATE で行ロックする（R3R-18）。
@@ -1092,20 +1139,10 @@ public class InvoiceServiceImpl extends ServiceImpl<InvoiceMapper, Invoice> impl
         }
         assertInvoiceLegalEntity(invoice);
         assertSalesDataScopeCustomer(invoice.getCustomerId());
-        if ("返還済".equals(invoice.getStatus())) {
-            throw BusinessException.of(409, "error.invoice.returnedInvoiceLocked");
-        }
+        assertNotReturned(invoice);
         checkClosing(invoice.getBillingMonth());
-        // 完済（入金済）からの手動状態変更は拒否する（入金行由来の最終状態を保護）。
-        if ("入金済".equals(invoice.getStatus())) {
-            throw BusinessException.of("error.invoice.statusTransitionInvalid", invoice.getStatus(), status);
-        }
-
         String oldStatus = invoice.getStatus();
-        // 入金済/一部入金 への手動遷移は廃止（入金行の登録/削除でのみ表現する）。
-        if (!ALLOWED.getOrDefault(oldStatus, Set.of()).contains(status)) {
-            throw BusinessException.of("error.invoice.statusTransitionInvalid", oldStatus, status);
-        }
+        assertStatusTransition(oldStatus, status);
 
         // #1145: 全額返還から振り替えた入金を持つ再請求書は、送付前は「未送付」の
         // ままにし、送付の遷移で入金状況（一部入金／入金済）へ引き直す。
@@ -1983,15 +2020,7 @@ public class InvoiceServiceImpl extends ServiceImpl<InvoiceMapper, Invoice> impl
         assertInvoiceLegalEntity(invoice);
         assertSalesDataScopeCustomer(invoice.getCustomerId());
         checkClosing(invoice.getBillingMonth());
-        List<InvoicePaymentResponse> payments = listPaymentsInternal(id);
-        // 入金行あり、または status=入金済（入金行0件のlegacy完済含む）のどちらでも取消を拒否する。
-        if (!payments.isEmpty() || "入金済".equals(invoice.getStatus())) {
-            throw BusinessException.of("error.invoice.cancelPaidInvoice");
-        }
-        // 取消は未送付のみ（#824）。送付済以降の減額・取消は返還請求書で扱う。
-        if (!"未送付".equals(invoice.getStatus())) {
-            throw BusinessException.of(409, "error.invoice.voidNotAllowed");
-        }
+        assertVoidable(invoice);
         // 未送付の返還請求書の取消は、原請求書を返還前の状態へ戻す前に
         // 再請求済みでないことを確認する（#824）。返還で未請求へ戻った実績を
         // 訂正後の請求書へ載せた後に返還を取り消すと、原請求書と新請求書が
@@ -2989,7 +3018,15 @@ public class InvoiceServiceImpl extends ServiceImpl<InvoiceMapper, Invoice> impl
         if (legalEntityContextService == null) {
             throw BusinessException.of(403, "LEGAL_ENTITY_CONTEXT_REQUIRED");
         }
-        return legalEntityContextService.resolveLegalEntityIdForRead();
+        try {
+            return legalEntityContextService.resolveLegalEntityIdForRead();
+        } catch (BusinessException e) {
+            // 法人が2種類以上で一意に決まらない時は閉じたままにする（#1537）が、理由と直し方は伝える（#1851）。
+            if ("LEGAL_ENTITY_CONTEXT_REQUIRED".equals(e.getMessageKey())) {
+                throw BusinessException.of(403, "error.invoice.legalEntityAmbiguous");
+            }
+            throw e;
+        }
     }
 
     /** 請求書の全更新経路を、保存済み顧客法人と現在の権威法人へ再束縛する。 */

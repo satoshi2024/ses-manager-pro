@@ -603,6 +603,20 @@ public class SystemConfigServiceImpl implements SystemConfigService {
         }
     }
 
+    @Override
+    public java.util.Map<String, Object> inputRule(String key) {
+        ConfigSchema schema = SCHEMAS.get(key);
+        if (schema == null || schema.type == ConfigType.STRING) {
+            return null;
+        }
+        java.util.Map<String, Object> rule = new java.util.LinkedHashMap<>();
+        rule.put("type", schema.type.name());
+        if (schema.min != null) rule.put("min", schema.min.toPlainString());
+        if (schema.max != null) rule.put("max", schema.max.toPlainString());
+        if (schema.allowedValues != null) rule.put("allowed", new TreeSet<>(schema.allowedValues));
+        return rule;
+    }
+
     private static BusinessException invalidNumber(String key, ConfigSchema schema) {
         return BusinessException.of(400, schema.type == ConfigType.INT
                 ? "error.config.invalidValue.integer" : "error.config.invalidValue.number", key);

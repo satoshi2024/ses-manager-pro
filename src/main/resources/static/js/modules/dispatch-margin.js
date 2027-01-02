@@ -146,9 +146,9 @@ const DispatchMargin = (function () {
         engineerOptionsLoaded = true;
         $.ajax({ url: '/api/autocomplete/engineer-options', method: 'GET' }).done(function (res) {
             if (!res || res.code !== 200) { engineerOptionsLoaded = false; return; }
-            $('#dm-wage-engineer-options').html((res.data || []).map(function (e) {
-                return '<option value="' + esc(e.id) + '" label="' + esc(e.name) + '">' + esc(e.name) + '</option>';
-            }).join(''));
+            SES.autocomplete.attach(document.getElementById('dm-wage-engineer-id'), {
+                items: (res.data || []).map(function (e) { return { value: e.id, label: e.name }; })
+            });
         }).fail(function () { engineerOptionsLoaded = false; });
     }
 

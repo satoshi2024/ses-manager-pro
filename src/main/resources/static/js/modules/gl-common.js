@@ -45,10 +45,8 @@ window.GL = (function () {
     function headers() {
         const h = {};
         if (window.SES && SES.csrf && typeof SES.csrf.header === 'function') {
-            const csrf = SES.csrf.header();
-            if (csrf && csrf.headerName && csrf.token) {
-                h[csrf.headerName] = csrf.token;
-            }
+            // header() は {'X-XSRF-TOKEN': token} の形で返す（#1850）
+            Object.assign(h, SES.csrf.header());
         }
         return h;
     }

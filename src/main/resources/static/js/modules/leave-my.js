@@ -3,6 +3,7 @@
     const form = document.getElementById('leaveApplyForm');
     if (!form) return;
     let focusDone = false;
+    let loadSeq = 0;
     form.addEventListener('submit', applyLeave);
     document.getElementById('leaveBody').addEventListener('click', event => {
         const button = event.target.closest('[data-action="cancel"]');
@@ -22,7 +23,7 @@
                 fetch(`/api/my/leave/${encodeURIComponent(button.dataset.id)}/cancel`, {
                     method: 'POST', headers: Object.assign({'Content-Type': 'application/json'}, SES.csrf.header()),
                     body: JSON.stringify({ reason: result.value.trim() })
-                }).then(read).then(handle).catch(showSubmitError);
+                }).then(read).then(data => handle(data, t('leave.done.cancelRequested', '取消を申請しました'))).catch(showSubmitError);
             });
             return;
         }
@@ -40,7 +41,7 @@
                 fetch(`/api/my/leave/${encodeURIComponent(withdraw.dataset.id)}/withdraw`, {
                     method: 'POST', headers: Object.assign({'Content-Type': 'application/json'}, SES.csrf.header()),
                     body: JSON.stringify({})
-                }).then(read).then(handle).catch(showSubmitError);
+                }).then(read).then(data => handle(data, t('leave.done.withdrawn', '休暇申請を取り下げました'))).catch(showSubmitError);
             });
             return;
         }
@@ -48,7 +49,7 @@
         if (resubmit) {
             fetch(`/api/my/leave/${encodeURIComponent(resubmit.dataset.id)}/resubmit`, {
                 method: 'POST', headers: SES.csrf.header()
-            }).then(read).then(handle).catch(showSubmitError);
+            }).then(read).then(data => handle(data, t('leave.done.resubmitted', '休暇を再提出しました'))).catch(showSubmitError);
         }
     });
     load();
@@ -92,7 +93,9 @@
     }
 
     function load() {
-        fetch('/api/my/leave').then(read).then(data => {
+        const seq = ++loadSeq;
+        fetch('/api/my/leave', { cache: 'no-store' }).then(read).then(data => {
+            if (seq !== loadSeq) return;
             if (data.code !== 200) return showError(data.message);
             const rows = data.data || [];
             render(rows);
@@ -165,11 +168,30 @@
             endTime: value('leaveEndTime') || null,
             reason: value('leaveReason') || null
         };
-        fetch('/api/my/leave', { method: 'POST', headers: Object.assign({'Content-Type': 'application/json'}, SES.csrf.header()), body: JSON.stringify(body) })
-            .then(read).then(handle).catch(showSubmitError);
+        // 送る前に分かる誤りは、その場で理由を示す（#1839）
+        if (!body.startDate) return showError(t('error.leave.startDateRequired', '休暇の開始日を入力してください'));
+        if (body.endDate < body.startDate) return showError(t('error.leave.endBeforeStart', '開始日は終了日以前を指定してください'));
+        // 過ぎた日の休暇も事後の申請として出せるため、止めずに確かめる
+        SES.pastDate.confirm([{ label: t('leave.dateFrom', '開始日'), value: body.startDate }], () => sendLeave(body));
     }
 
-    function handle(data) { if (data.code !== 200) return showError(data.message); clearError(); form.reset(); load(); loadBalance(); }
+    let applying = false;
+    function sendLeave(body) {
+        if (applying) return;
+        applying = true;
+        fetch('/api/my/leave', { method: 'POST', headers: Object.assign({'Content-Type': 'application/json'}, SES.csrf.header()), body: JSON.stringify(body) })
+            .then(read).then(data => handle(data, t('leave.done.applied', '休暇を申請しました'))).catch(showSubmitError)
+            .finally(() => { applying = false; });
+    }
+
+    function handle(data, doneMessage) {
+        if (data.code !== 200) return showError(data.message);
+        clearError();
+        form.reset();
+        if (doneMessage) SES.toast.success(doneMessage);
+        load();
+        loadBalance();
+    }
     function read(response) { return response.json(); }
     function value(id) { return document.getElementById(id).value; }
     function t(key, ...args) { return SES.i18n.t(key, ...args); }
@@ -188,5 +210,8 @@
         if (SES.myNotLinked.isMessage(message)) { SES.myNotLinked.show(); el.classList.add('d-none'); return; }
         el.textContent = message;
         el.classList.remove('d-none');
+        // 入力欄は一覧の下にあり、上の枠だけでは気づけない（#1839）
+        SES.toast.error(message);
+        if (el.scrollIntoView) el.scrollIntoView({ block: 'nearest' });
     }
 })();

@@ -28,6 +28,11 @@ public interface SystemConfigService {
      */
     void updateAll(List<SystemConfig> configs);
 
+    /** 設定キーの入力の規則（type・min・max・allowed）。数値・選択以外は null（#1844）。 */
+    default java.util.Map<String, Object> inputRule(String key) {
+        return null;
+    }
+
     /**
      * 伏せ字項目の値のfingerprint（PR #1702 review 低2）。値そのものを画面へ出さず、
      * 開いた時の値と現在のDB値が同じかだけを比べる。NULLと空文字は同じ「未設定」として扱う。

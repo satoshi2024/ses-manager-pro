@@ -302,6 +302,10 @@ class Issue1141To1146Test {
     @Test
     @DisplayName("#1146 締め解除は理由必須で、理由がpayloadと差分に残る")
     void closingReopenRequiresReason() {
+        // #1848: 申請は適用できる役割だけが出せる
+        org.springframework.security.core.context.SecurityContextHolder.getContext().setAuthentication(
+                new org.springframework.security.authentication.UsernamePasswordAuthenticationToken("manager", null,
+                        org.springframework.security.core.authority.AuthorityUtils.createAuthorityList("ROLE_マネージャー")));
         MonthlyClosingService closing = mock(MonthlyClosingService.class);
         when(closing.summary("2026-10")).thenReturn(
                 new com.ses.dto.closing.MonthlyClosingSummaryDto());
@@ -322,5 +326,10 @@ class Issue1141To1146Test {
         assertEquals("error.closing.reopenReasonRequired",
                 assertThrows(BusinessException.class,
                         () -> adapter.validateBeforeRequest(noReason)).getMessageKey());
+    }
+
+    @org.junit.jupiter.api.AfterEach
+    void clearSecurityContext() {
+        org.springframework.security.core.context.SecurityContextHolder.clearContext();
     }
 }

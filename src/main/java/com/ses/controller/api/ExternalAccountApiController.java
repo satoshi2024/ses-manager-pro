@@ -63,8 +63,9 @@ public class ExternalAccountApiController {
             @RequestParam(required = false) Long systemId,
             @RequestParam(required = false) String assigneeType,
             @RequestParam(required = false) Long assigneeId,
-            @RequestParam(required = false) String status) {
-        IPage<ExternalAccountReference> result = externalAccountService.searchAccountsScoped(page, size, systemId,
+            @RequestParam(required = false) String status,
+            @RequestParam(required = false) String keyword) {
+        IPage<ExternalAccountReference> result = externalAccountService.searchAccountsByKeyword(keyword, page, size, systemId,
                 assigneeType, assigneeId, status,
                 assetScopeService.getAccessibleEngineerIds(SecurityUtils.currentRole(), SecurityUtils.currentUserId()));
         return ApiResult.success(toDtoPage(result));
@@ -123,8 +124,9 @@ public class ExternalAccountApiController {
             @RequestParam(required = false) Long systemId,
             @RequestParam(required = false) String assigneeType,
             @RequestParam(required = false) Long assigneeId,
-            @RequestParam(required = false) String status) {
-        IPage<ExternalAccountReference> result = externalAccountService.searchAccountsScoped(1, 10000, systemId,
+            @RequestParam(required = false) String status,
+            @RequestParam(required = false) String keyword) {
+        IPage<ExternalAccountReference> result = externalAccountService.searchAccountsByKeyword(keyword, 1, 10000, systemId,
                 assigneeType, assigneeId, status,
                 assetScopeService.getAccessibleEngineerIds(SecurityUtils.currentRole(), SecurityUtils.currentUserId()));
         StringBuilder csv = new StringBuilder(CsvUtils.UTF8_BOM);
