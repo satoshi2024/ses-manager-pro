@@ -59,6 +59,8 @@ class KoZhCnBundleJapaneseResidueTest {
     /** lang → (key → 日本語の表記を許す理由)。 */
     private static final Map<String, Map<String, String>> ALLOWED = Map.of(
             "ko", Map.of(
+                    "dispatchMgmt.validation.licenseNumberFormat",
+                    "許可番号の記号（派）を利用者がそのまま入力するため原文表記が必要",
                     "systemConfig.desc.commission.base-type",
                     "設定値リテラル（粗利／売上）を利用者がそのまま入力するため原文表記が必要",
                     "systemConfig.desc.renewal.escalation-days",

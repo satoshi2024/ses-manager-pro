@@ -159,6 +159,13 @@
 
     function loadPosted() {
         if (!entityId) return;
+        if ($('#epFrom').val() && $('#epTo').val() && $('#epFrom').val() > $('#epTo').val()) {
+            const text = tx('error.gl.validation.dateOrder');
+            GL.notifyWarn(text);
+            $('#glPostedBody').html('<tr><td colspan="8" class="text-center text-warning py-3">' + GL.esc(text) + '</td></tr>');
+            $('#glPostedPager').empty();
+            return;
+        }
         const params = new URLSearchParams({ legalEntityId: entityId, page: postedPage, size: POSTED_PAGE_SIZE });
         if ($('#epFrom').val()) params.set('dateFrom', $('#epFrom').val());
         if ($('#epTo').val()) params.set('dateTo', $('#epTo').val());

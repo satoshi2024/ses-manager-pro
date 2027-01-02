@@ -91,5 +91,39 @@ const tick = () => new Promise(resolve => setImmediate(resolve));
     assert.strictEqual(await found('tana', ''), false, '一部が同じだけでは重複にしない');
     assert.strictEqual(await duplicate({ ajax: o => o.error() })('tanaka', ''), false, '調べられない時は止めない');
 
+    // --- 帳簿の範囲の前後（#1820） ---
+    const books = read('modules/gl-books.js').replace(/\r\n/g, '\n');
+    const from = books.indexOf('    function rangeErrorKey(');
+    const key = new Function(books.slice(from, books.indexOf('\n    }\n', from) + 6) + 'return rangeErrorKey;')();
+    assert.strictEqual(key({ from: '2027-02-01', to: '2027-01-01' }), 'error.gl.validation.dateOrder');
+    assert.strictEqual(key({ enteredFrom: '2027-02-01', enteredTo: '2027-01-01' }), 'error.gl.validation.dateOrder');
+    assert.strictEqual(key({ min: '1000', max: '200' }), 'error.document.amountRange');
+    assert.strictEqual(key({ from: '2027-01-01', to: '2027-01-01', min: '200', max: '1000', enteredFrom: false }), null);
+
+    // --- 確定する実績が無い月（#1821） ---
+    for (const empty of [true, false]) {
+        const calls = [];
+        new Function('workRecordDisplayedMonth', 'workRecordMonthEmpty', 'SES', 'Toast', 'Swal',
+            fn('work-record.js', 'confirmMonth') + 'confirmMonth();')('2027-01', empty, { i18n: { t } },
+            { info: () => calls.push('info') }, { fire: () => { calls.push('ask'); return Promise.resolve({}); } });
+        assert.deepStrictEqual(calls, [empty ? 'info' : 'ask']);
+    }
+
+    // --- 503 の理由を出す。それ以外の5xxとJSONでない503は共通の文言（#1824） ---
+    const at = common.replace(/\r\n/g, '\n');
+    const head = at.indexOf('                if (response.status >= 500) {\n                    // 設定漏れ');
+    const block = at.slice(head, at.indexOf('\n                }\n', head) + 18);
+    const handle = new Function('response', 'SES', 'return (async () => {' + block + '})();');
+    const failure = async (status, json) => {
+        const toasts = [];
+        const error = await handle({ status, json }, { i18n: { t: k => k }, toast: { error: m => toasts.push(m) } }).catch(e => e);
+        assert.deepStrictEqual(toasts, [error.message]);
+        assert.strictEqual(error.status, status);
+        return error.message;
+    };
+    assert.strictEqual(await failure(503, async () => ({ code: 503, message: '公開ドメインが初期値' })), '公開ドメインが初期値');
+    assert.strictEqual(await failure(503, async () => { throw new SyntaxError('html'); }), 'error.server');
+    assert.strictEqual(await failure(500, async () => ({ code: 500, message: '内部' })), 'error.server');
+
     console.log('ok');
 })().catch(e => { console.error(e); process.exit(1); });

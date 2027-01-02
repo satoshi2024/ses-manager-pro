@@ -66,6 +66,35 @@ class TrainingCourseMasterServiceImplTest {
     }
 
     @Test
+    void 同じ提供元と名前のコースは二重に登録できない() {
+        when(courseMapper.selectCount(any())).thenReturn(1L);
+
+        BusinessException refused = assertThrows(BusinessException.class,
+                () -> service.create(command(List.of(), 0), 7L));
+
+        assertEquals(409, refused.getCode());
+        assertEquals("training.course.duplicate", refused.getMessageKey());
+        verify(courseMapper, org.mockito.Mockito.never()).insert(any(TrainingCourse.class));
+    }
+
+    @Test
+    void 名前を変えて他のコースと重なる更新は拒否し変えない更新は通す() {
+        TrainingCourse renamed = course(11L, 1);
+        renamed.setName("別の名前");
+        when(courseMapper.selectForUpdateByIdForTenant(11L, "default")).thenReturn(renamed);
+        when(courseMapper.selectCount(any())).thenReturn(1L);
+        assertThrows(BusinessException.class, () -> service.update(11L, command(List.of(), 1), 7L));
+
+        TrainingCourse same = course(11L, 1);
+        same.setProvider(command(List.of(), 1).provider());
+        same.setName(command(List.of(), 1).name());
+        when(courseMapper.selectForUpdateByIdForTenant(11L, "default")).thenReturn(same);
+        when(courseMapper.updateForTenant(any(), any(), any(), any(), any(), any(), any(), any(), any(), any(), any()))
+                .thenReturn(1);
+        assertEquals(11L, service.update(11L, command(List.of(), 1), 7L).id());
+    }
+
+    @Test
     void 存在しないcanonicalSkillはcourse登録を拒否する() {
         when(skillTagMapper.selectBatchIds(List.of(999L))).thenReturn(List.of());
         assertThrows(BusinessException.class, () -> service.create(command(List.of(999L), 0), 7L));

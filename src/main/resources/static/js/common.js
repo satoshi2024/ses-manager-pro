@@ -332,8 +332,18 @@ const SES = {
                     throw forbiddenError;
                 }
                 if (response.status >= 500) {
-                    SES.toast.error(SES.i18n.t('error.server'));
-                    const serverError = new Error(SES.i18n.t('error.server'));
+                    // 設定漏れなど、利用者が直せる理由をサーバーが返す 503 はその文言を出す（#1824）。
+                    // サーバー側で伏せ字にした安全な文言だけが入る。本文がJSONでない時は共通の文言。
+                    let reason = null;
+                    if (response.status === 503) {
+                        try {
+                            const errBody = await response.json();
+                            if (errBody && errBody.code === 503 && errBody.message) reason = errBody.message;
+                        } catch (_) { /* gatewayのHTMLなどは共通の文言で扱う */ }
+                    }
+                    const serverText = reason || SES.i18n.t('error.server');
+                    SES.toast.error(serverText);
+                    const serverError = new Error(serverText);
                     serverError.status = response.status;
                     throw serverError;
                 }

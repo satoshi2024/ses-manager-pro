@@ -5,8 +5,10 @@ let contractLastPage = 1;
 
 // 権限の無い操作のボタンは出さない（#1782）。サーバー側の403は変えない。
 function canWriteContract(operation) {
-    const actions = $('#contract-write-permission').attr('data-actions');
-    return actions === undefined || actions.split(',').includes(operation);
+    const permission = $('#contract-write-permission');
+    if (!permission.length) return true;
+    // 許可が1つも無い時、Thymeleaf は値が空の属性ごと出さない。属性が無いのは「全て不可」（#1822）。
+    return (permission.attr('data-actions') || '').split(',').includes(operation);
 }
 
 $(document).ready(function() {

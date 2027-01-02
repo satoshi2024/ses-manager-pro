@@ -59,6 +59,7 @@ public class TrainingCourseMasterServiceImpl implements TrainingCourseMasterServ
         List<Long> skillIds = validateSkillIds(command.requiredSkillIds());
         TrainingCourse course = new TrainingCourse();
         course.setTenantId(tenantFor(command.tenantId()));
+        assertNotDuplicate(course.getTenantId(), command, null);
         copyFields(course, command);
         course.setActiveFlag(command.activeFlag() == null ? 1 : command.activeFlag());
         course.setVersion(0);
@@ -79,6 +80,10 @@ public class TrainingCourseMasterServiceImpl implements TrainingCourseMasterServ
         TrainingCourse course = requireCourseForUpdate(id, tenantId);
         if (!Objects.equals(command.version(), course.getVersion())) {
             throw BusinessException.of(409, "training.course.optimisticLock");
+        }
+        // 以前から重複している行も、提供元と名前を変えない限り直せるようにする。
+        if (!sameText(command.provider(), course.getProvider()) || !sameText(command.name(), course.getName())) {
+            assertNotDuplicate(tenantId, command, id);
         }
         Integer activeFlag = command.activeFlag() == null ? course.getActiveFlag() : command.activeFlag();
         int updated = courseMapper.updateForTenant(id, tenantId, command.version(), command.provider(),
@@ -111,6 +116,22 @@ public class TrainingCourseMasterServiceImpl implements TrainingCourseMasterServ
         course.setUpdatedBy(actorUserId);
         course.setVersion(expectedVersion + 1);
         return toView(course);
+    }
+
+    /** 同じ提供元・同じ名前のコースを二重に作らせない（#1821。資格マスタと同じ扱い）。 */
+    private void assertNotDuplicate(String tenantId, TrainingCourseCommand command, Long selfId) {
+        Long count = courseMapper.selectCount(new LambdaQueryWrapper<TrainingCourse>()
+                .eq(TrainingCourse::getTenantId, tenantId)
+                .eq(TrainingCourse::getProvider, command.provider())
+                .eq(TrainingCourse::getName, command.name())
+                .ne(selfId != null, TrainingCourse::getId, selfId));
+        if (count != null && count > 0) {
+            throw BusinessException.of(409, "training.course.duplicate");
+        }
+    }
+
+    private static boolean sameText(String a, String b) {
+        return Objects.equals(a, b);
     }
 
     private TrainingCourse requireCourse(Long id) {
