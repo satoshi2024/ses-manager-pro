@@ -593,8 +593,20 @@
                             </select>
                         </div>
                         <div class="col-md-4">
+                            <label class="form-label" for="bpTaxExclusiveAmount" th:text="#{invoice.bpTax.exclusiveAmount}">税抜金額（円）</label>
+                            <input type="number" class="form-control" id="bpTaxExclusiveAmount" step="1" min="1" aria-describedby="bpTaxSplitHelp">
+                        </div>
+                        <div class="col-md-4">
                             <label class="form-label" for="bpTaxAmount" th:text="#{invoice.bpTax.amount}">消費税額（円）</label>
-                            <input type="number" class="form-control" id="bpTaxAmount" step="1" min="0">
+                            <input type="number" class="form-control" id="bpTaxAmount" step="1" min="0" th:placeholder="#{invoice.bpTax.autoCalc}">
+                        </div>
+                        <div class="col-md-4">
+                            <label class="form-label" for="bpTaxInclusiveAmount" th:text="#{invoice.bpTax.inclusiveAmount}">税込金額（円）</label>
+                            <output class="form-control-plaintext" id="bpTaxInclusiveAmount" for="bpTaxExclusiveAmount bpTaxAmount"></output>
+                        </div>
+                        <div class="col-12">
+                            <button type="button" class="btn btn-sm btn-outline-primary" id="btnBpTaxSplit" aria-describedby="bpTaxSplitHelp" th:text="#{invoice.bpTax.split}">税抜金額の欄の金額は税込なので、税抜と税に分ける</button>
+                            <div class="form-text" id="bpTaxSplitHelp" th:text="#{invoice.bpTax.splitHelp}">契約の原価を税込で入れた時に使います。分けないと、税込の金額にさらに消費税が足されます。</div>
                         </div>
                         <div class="col-md-4">
                             <label class="form-label" for="bpTaxBankAccount" th:text="#{invoice.bpTax.bankAccount}">支払元口座</label>

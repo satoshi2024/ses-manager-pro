@@ -152,6 +152,14 @@ public class GlAutoPostingServiceImpl implements GlAutoPostingService {
     private final MessageSource messageSource;
     private final Clock clock;
 
+    /** 税抜金額の変更は、月次締めの後は断る（#1906）。循環参照を避けるため遅延で注入する。 */
+    @org.springframework.beans.factory.annotation.Autowired
+    @org.springframework.context.annotation.Lazy
+    private com.ses.service.MonthlyClosingService monthlyClosingService;
+
+    /** t_bp_payment.amount DECIMAL(12,0) の上限（BpPaymentServiceImpl と同じ）。 */
+    private static final BigDecimal MAX_BP_AMOUNT = new BigDecimal("999999999999");
+
     /** 一時的な失敗を自動でやり直す上限。超えたら止まった一覧へ出す（GL-R06）。 */
     static final int MAX_TRANSIENT_ATTEMPTS = 5;
 
@@ -845,6 +853,17 @@ public class GlAutoPostingServiceImpl implements GlAutoPostingService {
             }
             throw BusinessException.of(409, "error.common.optimisticLock");
         }
+        // #1906: 原価を税込で入れた行は、税抜金額をここで直す。直さないと、税込の金額へさらに税を足して freee へ送る。
+        boolean amountChanged = isAmountChanged(bp, req);
+        if (amountChanged) {
+            if (req.getAmount().signum() <= 0 || req.getAmount().compareTo(MAX_BP_AMOUNT) > 0
+                    || req.getAmount().stripTrailingZeros().scale() > 0) {
+                throw BusinessException.of(400, "error.bpPayment.amountInvalid");
+            }
+            // lock は支払確定（InvoiceServiceImpl.changeBpPaymentStatus）と同じ「BP支払 → 月次締め」の順に取る。
+            // BP支払の lock より前に普通の読取りをすると、lock を待つ間に増えた仕訳が見えなくなる。
+            monthlyClosingService.assertOpenForUpdate(tenantId, wr.getWorkMonth());
+        }
         // 低4: 振込元口座が指定された場合は法人の所属を検証し、未指定時は既存値を維持する
         Long nextBankAccountId = bp.getPaidBankAccountId();
         if (req.getPaidBankAccountId() != null) {
@@ -895,7 +914,8 @@ public class GlAutoPostingServiceImpl implements GlAutoPostingService {
         }
         RoundingMode mode = GlTaxCalculator.parseRoundingMode(setting == null ? null : setting.getTaxRoundingMode());
 
-        BigDecimal base = bp.getAmount() == null ? BigDecimal.ZERO : bp.getAmount();
+        BigDecimal base = amountChanged ? req.getAmount()
+                : (bp.getAmount() == null ? BigDecimal.ZERO : bp.getAmount());
         BigDecimal rate = req.getTaxRate() != null ? req.getTaxRate() : new BigDecimal("0.1000");
         BigDecimal taxAmt = req.getTaxAmount() != null
                 ? req.getTaxAmount().setScale(0, mode)
@@ -931,6 +951,7 @@ public class GlAutoPostingServiceImpl implements GlAutoPostingService {
 
         bpPaymentMapper.update(null, new UpdateWrapper<BpPayment>()
                 .eq("id", id)
+                .set(amountChanged, "amount", base)
                 .set("tax_rate", rate)
                 .set("tax_amount", taxAmt)
                 .set("tax_inclusive_amount", gross)
@@ -966,12 +987,18 @@ public class GlAutoPostingServiceImpl implements GlAutoPostingService {
                 || req.getBankTransferFee().setScale(0, RoundingMode.DOWN).compareTo(savedFee) == 0);
     }
 
+    /** 税抜金額が送られ、今の金額と違うか（#1906）。 */
+    private static boolean isAmountChanged(BpPayment bp, BpPaymentTaxUpdateRequest req) {
+        return req.getAmount() != null
+                && (bp.getAmount() == null || req.getAmount().compareTo(bp.getAmount()) != 0);
+    }
+
     /**
-     * 税の確認が済んでいて、今回の入力（役務提供終了日・税率・税額・請求書の税額か・自社負担）が保存済みの値と同じか（#1857）。
+     * 税の確認が済んでいて、今回の入力（税抜金額・役務提供終了日・税率・税額・請求書の税額か・自社負担）が保存済みの値と同じか（#1857）。
      * 省略された項目は「変えない」とみなす。金額が変わって税込額が合わなくなった行は、もう一度計算する。
      */
     private static boolean isTaxInputUnchanged(BpPayment bp, BpPaymentTaxUpdateRequest req) {
-        if (!Integer.valueOf(1).equals(bp.getTaxConfirmedFlag())
+        if (isAmountChanged(bp, req) || !Integer.valueOf(1).equals(bp.getTaxConfirmedFlag())
                 || bp.getTaxRate() == null || bp.getTaxAmount() == null || bp.getServiceEndDate() == null) {
             return false;
         }

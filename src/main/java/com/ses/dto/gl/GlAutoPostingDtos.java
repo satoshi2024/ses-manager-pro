@@ -85,6 +85,8 @@ public final class GlAutoPostingDtos {
     public static class BpPaymentTaxUpdateRequest {
         /** 画面を開いた時の版（#1902）。今の版と違えば、ほかの人が先に直している。 */
         private Integer version;
+        /** 税抜金額（#1906）。原価を税込で入れた行を、税抜に直す時に送る。省略した時は今の金額のまま。 */
+        private BigDecimal amount;
         private BigDecimal taxRate;
         @Digits(integer = 18, fraction = 100, message = "error.gl.validation.amountTooLarge")
         private BigDecimal taxAmount;
