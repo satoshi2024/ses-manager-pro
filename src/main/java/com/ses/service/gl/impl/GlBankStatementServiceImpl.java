@@ -1113,6 +1113,13 @@ public class GlBankStatementServiceImpl implements GlBankStatementService {
         return toLineView(reloadLine(line.getId()), account, true);
     }
 
+    /** 画面では支払済だった相手が、その後に未払へ戻っていれば止める（#1868）。 */
+    private static void assertStillPaid(Long id, List<Long> shownPaidIds, String status) {
+        if (shownPaidIds != null && shownPaidIds.contains(id) && !"支払済".equals(status)) {
+            throw BusinessException.of(409, "error.gl.bank.paidReverted");
+        }
+    }
+
     /** 入金から差し引かれた振込手数料。入金消込と同じ上限を超える差は手数料ではなく残高として残す（#1856）。 */
     private BigDecimal requireDepositFee(BigDecimal requested) {
         BigDecimal fee = nz(requested);
@@ -1357,6 +1364,7 @@ public class GlBankStatementServiceImpl implements GlBankStatementService {
                     throw BusinessException.of(409, "error.gl.bank.bpPaymentPendingApproval");
                 }
             }
+            assertStillPaid(bpId, request.getShownPaidBpPaymentIds(), bp.getStatus());
             assertNotLinked(tenantId, BankStatementLineLink.BP_PAYMENT, bpId);
             if ("支払済".equals(bp.getStatus())) {
                 if (bp.getPaidBankAccountId() != null && !bp.getPaidBankAccountId().equals(account.getId())) {
@@ -1380,6 +1388,7 @@ public class GlBankStatementServiceImpl implements GlBankStatementService {
             if (!"会計連携済".equals(ex.getStatus()) && !"支払済".equals(ex.getStatus())) {
                 throw BusinessException.of(400, "error.gl.bank.expenseStatusInvalid", ex.getStatus());
             }
+            assertStillPaid(expenseId, request.getShownPaidExpenseIds(), ex.getStatus());
             assertNotLinked(tenantId, BankStatementLineLink.EXPENSE_REQUEST, expenseId);
             if ("支払済".equals(ex.getStatus())) {
                 if (ex.getPaidBankAccountId() != null && !ex.getPaidBankAccountId().equals(account.getId())) {

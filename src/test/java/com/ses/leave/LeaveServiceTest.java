@@ -407,10 +407,18 @@ class LeaveServiceTest {
             assertEquals("error.leave.notWithdrawable", assertThrows(BusinessException.class,
                     () -> leaveService.withdraw(applied.getId(), null)).getMessageKey());
 
-            // 他人（未紐付け）は取下げできない
+            // 他人（未紐付け）は取下げ・取消・再提出・修正ができず、無い番号と同じ応答になる（#1871）
             authenticate(92022L, "要員");
-            assertEquals(403, assertThrows(BusinessException.class,
-                    () -> leaveService.withdraw(applied.getId(), null)).getCode());
+            for (Long id : List.of(applied.getId(), applied.getId() + 999)) {
+                for (org.junit.jupiter.api.function.Executable action
+                        : List.<org.junit.jupiter.api.function.Executable>of(
+                                () -> leaveService.withdraw(id, null), () -> leaveService.cancel(id, "理由"),
+                                () -> leaveService.resubmit(id), () -> leaveService.updateReturned(id, null))) {
+                    BusinessException denied = assertThrows(BusinessException.class, action);
+                    assertEquals(404, denied.getCode());
+                    assertEquals("error.leave.notFound", denied.getMessageKey());
+                }
+            }
         } finally {
             com.ses.service.accounting.AccountingTenantContextHolder.setTenantId(null);
         }

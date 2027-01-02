@@ -479,13 +479,41 @@ class GlFreeeComparisonH2IntegrationTest {
         assertThat(view.getStatus()).isEqualTo("NO_DIFF");
     }
 
+    /** #1866: 2つの窓で同じ差の理由を直した時、後の保存が先の保存を黙って消さない。 */
+    @Test
+    void 画面で見ていた理由と違う時は上書きせずに知らせる() {
+        importTrial(trialCsv("90000"));
+        String accountKey = String.valueOf(accounts.get("4110").getId());
+        comparisonService.saveReason(reason("ACCOUNT", accountKey, "DATE_BASIS", "先の人のメモ"));
+
+        // 後の人は、先の人が保存する前の画面（理由なし）のまま保存する
+        ReasonSaveRequest later = reason("ACCOUNT", accountKey, "LOCAL_BUG", "後の人のメモ");
+        assertThatThrownBy(() -> comparisonService.saveReason(later))
+                .isInstanceOfSatisfying(BusinessException.class, e -> {
+                    assertThat(e.getCode()).isEqualTo(409);
+                    assertThat(e.getMessageKey()).isEqualTo("error.gl.comparison.reasonChanged");
+                });
+        assertThat(jdbcTemplate.queryForObject("SELECT memo FROM t_gl_freee_diff_reason WHERE target_key = ?",
+                String.class, accountKey)).isEqualTo("先の人のメモ");
+
+        // 同じ内容の押し直しはそのまま通り、保存済みの内容を見た後の保存は通る
+        comparisonService.saveReason(reason("ACCOUNT", accountKey, "DATE_BASIS", "先の人のメモ"));
+        later.setShownReasonCode("DATE_BASIS");
+        later.setShownMemo("先の人のメモ");
+        var sales = comparisonService.saveReason(later).getRows().stream()
+                .filter(r -> "4110".equals(r.getGlAccountCode())).findFirst().orElseThrow();
+        assertThat(sales.getMemo()).isEqualTo("後の人のメモ");
+    }
+
     @Test
     void 理由のメモを空にして保存すると消える() {
         importTrial(trialCsv("90000"));
         String accountKey = String.valueOf(accounts.get("4110").getId());
         comparisonService.saveReason(reason("ACCOUNT", accountKey, "DATE_BASIS", "メモあり"));
-        ComparisonView cleared = comparisonService.saveReason(
-                reason("ACCOUNT", accountKey, "DATE_BASIS", ""));
+        ReasonSaveRequest clear = reason("ACCOUNT", accountKey, "DATE_BASIS", "");
+        clear.setShownReasonCode("DATE_BASIS");
+        clear.setShownMemo("メモあり");
+        ComparisonView cleared = comparisonService.saveReason(clear);
         var sales = cleared.getRows().stream()
                 .filter(r -> "4110".equals(r.getGlAccountCode())).findFirst().orElseThrow();
         assertThat(sales.getMemo()).isNull();

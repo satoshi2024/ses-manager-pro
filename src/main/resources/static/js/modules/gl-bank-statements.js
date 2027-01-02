@@ -621,8 +621,13 @@
             var expenseIds = [];
             var unpaidExpenses = [];
             var selectedTotal = 0;
+            var shownPaidBpIds = [];
+            var shownPaidExpenseIds = [];
             $('.bank-pay-check[data-line="' + lineId + '"]:checked').each(function () {
                 var amt = Number($(this).data('amount') || 0);
+                if (String($(this).data('already-paid')) === '1') {
+                    ($(this).data('type') === 'BP_PAYMENT' ? shownPaidBpIds : shownPaidExpenseIds).push(Number($(this).data('id')));
+                }
                 if ($(this).data('type') === 'BP_PAYMENT') {
                     bpIds.push(Number($(this).data('id')));
                 } else {
@@ -638,8 +643,15 @@
                 askAmount(t('gl.bank.feeAmount', '振込手数料（差額）'), defaultFee).then(function (fee) {
                     if (fee === null) return;
                     GL.api('/api/general-ledger/bank-statements/lines/' + lineId + '/match-payments', {
-                        method: 'POST', json: { bpPaymentIds: bpIds, expenseIds: expenseIds, feeAmount: fee }
-                    }).then(afterMatch).catch(GL.notifyError);
+                        method: 'POST', json: {
+                            bpPaymentIds: bpIds, expenseIds: expenseIds, feeAmount: fee,
+                            shownPaidBpPaymentIds: shownPaidBpIds, shownPaidExpenseIds: shownPaidExpenseIds
+                        }
+                    }).then(afterMatch).catch(function (err) {
+                        GL.notifyError(err);
+                        // 支払の状態が変わっていた時は、今の状態で選び直せるよう読み直す（#1868）
+                        if (err && err.status === 409) loadLines();
+                    });
                 });
             };
             if (unpaidExpenses.length > 0 && window.Swal) {

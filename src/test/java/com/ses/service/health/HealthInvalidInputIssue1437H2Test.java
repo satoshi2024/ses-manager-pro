@@ -164,6 +164,38 @@ class HealthInvalidInputIssue1437H2Test {
         assertTooLong(() -> healthService.saveCheckup(longOpinion, null, null), "health.field.doctorOpinion", 10000);
     }
 
+    /** #1870: 健診の登録・更新も、予定の作成と同じ種類と年度だけを受け付ける。 */
+    @Test
+    void 健診の知らない種類と範囲外の年度は400で断る() {
+        LaborWorkplace workplace = workplace();
+        HealthWorker worker = worker(workplace);
+        HealthCheckup saved = healthService.saveCheckup(checkup(worker, workplace), null, null);
+
+        for (Long id : java.util.Arrays.asList(null, saved.getId())) {
+            HealthCheckup type = checkup(worker, workplace);
+            type.setId(id);
+            type.setCheckupType("XXX");
+            assertInvalid(type, "checkupType");
+            for (int year : new int[] {-1, 1899, 2201}) {
+                HealthCheckup fiscalYear = checkup(worker, workplace);
+                fiscalYear.setId(id);
+                fiscalYear.setFiscalYear(year);
+                assertInvalid(fiscalYear, "fiscalYear");
+            }
+        }
+        HealthCheckup missing = checkup(worker, workplace);
+        missing.setFiscalYear(null);
+        assertEquals("error.health.checkupInvalid", assertThrows(BusinessException.class,
+                () -> healthService.saveCheckup(missing, null, null)).getMessageKey());
+    }
+
+    private void assertInvalid(HealthCheckup input, String field) {
+        BusinessException e = assertThrows(BusinessException.class, () -> healthService.saveCheckup(input, null, null));
+        assertEquals(400, e.getCode(), field);
+        assertEquals("error.validation.fieldInvalid", e.getMessageKey(), field);
+        assertEquals(field, e.getArgs()[0]);
+    }
+
     private HealthCheckup checkup(HealthWorker worker, LaborWorkplace workplace) {
         HealthCheckup checkup = new HealthCheckup();
         checkup.setWorkerId(worker.getId());

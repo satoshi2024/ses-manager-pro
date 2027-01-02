@@ -191,7 +191,8 @@ CREATE TABLE m_overtime_agreement (
   created_at DATETIME DEFAULT CURRENT_TIMESTAMP,
   updated_at DATETIME DEFAULT CURRENT_TIMESTAMP,
   deleted_flag TINYINT NOT NULL DEFAULT 0,
-  CONSTRAINT uk_overtime_agreement_period UNIQUE (legal_entity_id, valid_from),
+  active_slot TINYINT GENERATED ALWAYS AS (CASE WHEN deleted_flag = 0 THEN 1 ELSE NULL END),
+  CONSTRAINT uk_overtime_agreement_period UNIQUE (legal_entity_id, valid_from, active_slot),
   CONSTRAINT chk_overtime_agreement_month_start CHECK (DAYOFMONTH(valid_from) = 1),
   CONSTRAINT chk_overtime_agreement_period CHECK (valid_to IS NULL OR valid_from <= valid_to),
   CONSTRAINT chk_overtime_agreement_limits CHECK (

@@ -64,22 +64,19 @@ public class MyTimesheetApiController {
     private void assertOwnedContract(Long engineerId, Long contractId) {
         Contract c = contractMapper.selectByIdForTenant(contractId,
                 com.ses.service.accounting.AccountingTenantContextHolder.requireTenantContext());
-        if (c == null) {
-            // 純粋な不存在は404（R3R-17）。
+        // 他人の契約も、無い契約と同じ404にする。違いがあると、他人の契約があるかが分かる（#1871）。
+        if (c == null || !engineerId.equals(c.getEngineerId())) {
             throw BusinessException.of(404, "error.workRecord.noContract2");
-        }
-        if (!engineerId.equals(c.getEngineerId())) {
-            // 所有者不一致は認可違反=403（R3R-17）。
-            throw BusinessException.of(403, "error.my.notOwner");
         }
     }
 
     private void assertOwnedWorkRecord(Long engineerId, Long workRecordId) {
         WorkRecord w = workRecordService.getById(workRecordId);
-        if (w == null) {
+        Contract c = w == null ? null : contractMapper.selectByIdForTenant(w.getContractId(),
+                com.ses.service.accounting.AccountingTenantContextHolder.requireTenantContext());
+        if (c == null || !engineerId.equals(c.getEngineerId())) {
             throw BusinessException.of(404, "error.workRecord.notFound2");
         }
-        assertOwnedContract(engineerId, w.getContractId());
     }
 
     @GetMapping

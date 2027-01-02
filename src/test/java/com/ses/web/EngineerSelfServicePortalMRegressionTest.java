@@ -569,7 +569,7 @@ class EngineerSelfServicePortalMRegressionTest {
                 .andExpect(jsonPath("$.data.rows.length()").value(1))
                 .andExpect(jsonPath("$.data.rows[0].contractId").value(contractA.getId()));
 
-        // BがAの契約に対して日次勤怠を登録しようとする -> 403
+        // BがAの契約に対して日次勤怠を登録しようとする -> 無い契約と同じ404（人の物の有無を応答で見せない。#1871）
         mockMvc.perform(post("/api/my/timesheet/daily")
                         .with(engineerUser(userIdB)).with(csrf())
                         .contentType(MediaType.APPLICATION_JSON)
@@ -584,7 +584,7 @@ class EngineerSelfServicePortalMRegressionTest {
                                   "remarks": "越権登録試行"
                                 }
                                 """.formatted(contractA.getId())))
-                .andExpect(status().isForbidden());
+                .andExpect(status().isNotFound());
     }
 
     // ============================================================

@@ -71,6 +71,9 @@ public final class GlComparisonDtos {
         private String reasonCode;
         @Size(max = 1000, message = "error.gl.validation.memoTooLong")
         private String memo;
+        /** 画面で見せていた保存済みの理由とメモ（無ければ空）。今の値と違えば 409 にする（#1866）。 */
+        private String shownReasonCode;
+        private String shownMemo;
     }
 
     /** 科目ごとの4数字（期首・借方・貸方・期末）。残高は正常残高側を正とする。 */

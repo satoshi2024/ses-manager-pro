@@ -81,14 +81,20 @@ $(function () {
         const stale = reasonCode && !reasonEffective
             ? '<div class="text-danger small">' + GL.esc(t('gl.comparison.reasonStale', '数値が変わったため、理由を付け直してください')) + '</div>'
             : '';
+        // 入力を始めた後に、ほかの人が同じ行を保存していたら、その内容を見せる（#1866）
+        const changedByOther = draft && (draft.shownCode !== (reasonCode || '') || draft.shownMemo !== (memo || ''))
+            ? '<div class="text-danger small">' + GL.esc(t('gl.comparison.reasonSavedByOther', '保存済みの内容（ほかの人が更新）')) + ': '
+                + GL.esc(reasonCode ? t(REASON_KEYS[reasonCode], reasonCode) : '-') + (memo ? ' / ' + GL.esc(memo) : '') + '</div>'
+            : '';
         return '<div class="d-flex gap-1">'
             + '<select class="form-select form-select-sm cmp-reason-code" style="min-width:150px">'
             + reasonOptions(shownCode) + '</select>'
             + '<input type="text" class="form-control form-control-sm cmp-reason-memo" maxlength="1000" value="'
             + GL.esc(shownMemo || '') + '" placeholder="' + GL.esc(t('gl.comparison.memo', 'メモ')) + '">'
             + '<button type="button" data-gl-write class="btn btn-sm btn-outline-primary text-nowrap cmp-save-reason"'
-            + ' data-target-type="' + targetType + '" data-target-key="' + GL.esc(targetKey) + '">'
-            + GL.esc(t('gl.comparison.saveReason', '理由を保存')) + '</button></div>' + stale;
+            + ' data-target-type="' + targetType + '" data-target-key="' + GL.esc(targetKey) + '"'
+            + ' data-shown-code="' + GL.esc(reasonCode || '') + '" data-shown-memo="' + GL.esc(memo || '') + '">'
+            + GL.esc(t('gl.comparison.saveReason', '理由を保存')) + '</button></div>' + stale + changedByOther;
     }
 
     /* その科目の区分（BS / PL）の freee 試算表を取り込んであるか。未取込なら差額は出さない（#1728） */
@@ -460,7 +466,11 @@ $(function () {
     $(document).on('input change', '.cmp-reason-code, .cmp-reason-memo', function () {
         const $cell = $(this).closest('td');
         const $button = $cell.find('.cmp-save-reason');
-        reasonDrafts[reasonDraftKey($button.data('target-type'), String($button.data('target-key')))] = {
+        const key = reasonDraftKey($button.data('target-type'), String($button.data('target-key')));
+        const draft = reasonDrafts[key];
+        reasonDrafts[key] = {
+            shownCode: draft ? draft.shownCode : String($button.attr('data-shown-code') || ''),
+            shownMemo: draft ? draft.shownMemo : String($button.attr('data-shown-memo') || ''),
             code: $cell.find('.cmp-reason-code').val(),
             memo: $cell.find('.cmp-reason-memo').val()
         };
@@ -491,13 +501,19 @@ $(function () {
                 targetType: targetType,
                 targetKey: targetKey,
                 reasonCode: $cell.find('.cmp-reason-code').val(),
-                memo: $cell.find('.cmp-reason-memo').val()
+                memo: $cell.find('.cmp-reason-memo').val(),
+                shownReasonCode: String($(this).attr('data-shown-code') || ''),
+                shownMemo: String($(this).attr('data-shown-memo') || '')
             }
         }).then(function (data) {
             // 保存した行はサーバーの値を表示する。他の行の未保存の入力は退避から戻る
             delete reasonDrafts[reasonDraftKey(targetType, targetKey)];
             return applyView(data);
-        }).fail(GL.notifyError);
+        }).fail(function (err) {
+            GL.notifyError(err);
+            // ほかの人の保存があった時は読み直す。入力中の値は残し、保存済みの内容を並べて見せる
+            if (err && err.status === 409) load();
+        });
     });
 
     $(document).on('click', '.cmp-map-unmapped', function () {
