@@ -1,6 +1,7 @@
 package com.ses.service.gl.impl;
 
 import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
+import com.baomidou.mybatisplus.core.conditions.update.LambdaUpdateWrapper;
 import com.ses.common.exception.BusinessException;
 import com.ses.common.util.CsvUtils;
 import com.ses.dto.accounting.canonical.CanonicalTrialBalance;
@@ -654,12 +655,29 @@ public class GlFreeeComparisonServiceImpl implements GlFreeeComparisonService {
             r.setUpdatedAt(now);
             insertOrConflict(() -> reasonMapper.insert(r));
         } else {
-            existing.setReasonCode(request.getReasonCode());
-            existing.setMemo(trimOrNull(request.getMemo()));
-            existing.setDiffFingerprint(fingerprint);
-            existing.setUpdatedBy(scopeService.currentUserId());
-            existing.setUpdatedAt(now);
-            requireOneRow(reasonMapper.updateById(existing));
+            // #1866: 画面で見せていた理由・メモと違えば、ほかの人が先に直している。上書きせず知らせる。
+            // 確かめた値を更新の条件にも付け、同時の保存でも片方だけを通す。
+            // 今の値が保存したい値と同じ（同じ保存の 2 回目）なら、そのまま通す。
+            if (!sameReason(existing, request.getShownReasonCode(), request.getShownMemo())
+                    && !sameReason(existing, request.getReasonCode(), request.getMemo())) {
+                throw BusinessException.of(409, "error.gl.comparison.reasonChanged");
+            }
+            LambdaUpdateWrapper<GlFreeeDiffReason> update = new LambdaUpdateWrapper<GlFreeeDiffReason>()
+                    .eq(GlFreeeDiffReason::getId, existing.getId())
+                    .eq(GlFreeeDiffReason::getReasonCode, existing.getReasonCode())
+                    .set(GlFreeeDiffReason::getReasonCode, request.getReasonCode())
+                    .set(GlFreeeDiffReason::getMemo, trimOrNull(request.getMemo()))
+                    .set(GlFreeeDiffReason::getDiffFingerprint, fingerprint)
+                    .set(GlFreeeDiffReason::getUpdatedBy, scopeService.currentUserId())
+                    .set(GlFreeeDiffReason::getUpdatedAt, now);
+            if (existing.getMemo() == null) {
+                update.isNull(GlFreeeDiffReason::getMemo);
+            } else {
+                update.eq(GlFreeeDiffReason::getMemo, existing.getMemo());
+            }
+            if (reasonMapper.update(null, update) != 1) {
+                throw BusinessException.of(409, "error.gl.comparison.reasonChanged");
+            }
         }
         return buildComparison(tenantId, entityId, month, null);
     }
@@ -1158,6 +1176,11 @@ public class GlFreeeComparisonServiceImpl implements GlFreeeComparisonService {
         created.setVersion(0);
         insertOrConflict(() -> comparisonMapper.insert(created));
         return created;
+    }
+
+    private static boolean sameReason(GlFreeeDiffReason saved, String reasonCode, String memo) {
+        return Objects.equals(saved.getReasonCode(), trimOrNull(reasonCode))
+                && Objects.equals(trimOrNull(saved.getMemo()), trimOrNull(memo));
     }
 
     /** 同時の初回保存で一意キーに当たった方は、500 ではなく「読み直してください」にする（GL-R18）。 */

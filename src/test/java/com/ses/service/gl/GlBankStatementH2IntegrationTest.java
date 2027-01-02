@@ -521,6 +521,21 @@ class GlBankStatementH2IntegrationTest {
         multi.setBpPaymentIds(List.of(9402L));
         multi.setExpenseIds(List.of(9401L));
         multi.setFeeAmount(new BigDecimal("345"));
+        // #1868: 画面では支払済だった相手が未払へ戻っていれば、黙って支払済にせず止める
+        multi.setShownPaidBpPaymentIds(List.of(9402L));
+        assertThatThrownBy(() -> bankService.matchPayments(multiLine, multi))
+                .isInstanceOfSatisfying(BusinessException.class, e -> {
+                    assertThat(e.getCode()).isEqualTo(409);
+                    assertThat(e.getMessageKey()).isEqualTo("error.gl.bank.paidReverted");
+                });
+        multi.setShownPaidBpPaymentIds(null);
+        multi.setShownPaidExpenseIds(List.of(9401L));
+        assertThatThrownBy(() -> bankService.matchPayments(multiLine, multi))
+                .isInstanceOfSatisfying(BusinessException.class,
+                        e -> assertThat(e.getMessageKey()).isEqualTo("error.gl.bank.paidReverted"));
+        assertThat(jdbcTemplate.queryForObject(
+                "SELECT status FROM t_bp_payment WHERE id = 9402", String.class)).isEqualTo("未払");
+        multi.setShownPaidExpenseIds(List.of());
         bankService.matchPayments(multiLine, multi);
         bankService.matchPayments(multiLine, multi);
         assertThat(jdbcTemplate.queryForObject(

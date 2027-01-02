@@ -1250,6 +1250,8 @@ CREATE TABLE t_engineer_bp_affiliation (
     created_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
     updated_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
     open_engineer_id BIGINT GENERATED ALWAYS AS (CASE WHEN deleted_flag = 0 AND valid_to IS NULL THEN engineer_id ELSE NULL END),
+    active_slot TINYINT GENERATED ALWAYS AS (CASE WHEN deleted_flag = 0 THEN 1 ELSE NULL END),
+    UNIQUE (engineer_id, valid_from, active_slot),
     UNIQUE (open_engineer_id)
 );
 
@@ -1373,7 +1375,8 @@ CREATE TABLE m_organization_unit (
   legal_entity_key BIGINT AS (COALESCE(legal_entity_id, 0)),
   -- V189: 組織部分木単位のscope世代（entityへは写像しない。NF01 epoch A）
   org_scope_epoch BIGINT NOT NULL DEFAULT 0,
-  UNIQUE (legal_entity_key, code, valid_from),
+  active_slot TINYINT GENERATED ALWAYS AS (CASE WHEN deleted_flag = 0 THEN 1 ELSE NULL END),
+  UNIQUE (legal_entity_key, code, valid_from, active_slot),
   CONSTRAINT ck_org_scope_epoch CHECK (org_scope_epoch >= 0)
 );
 
@@ -1394,7 +1397,8 @@ CREATE TABLE t_user_organization (
   active_primary_user_id BIGINT AS (CASE WHEN primary_flag = 1 AND valid_to IS NULL AND deleted_flag = 0
                                          THEN user_id ELSE NULL END),
   UNIQUE (active_primary_user_id),
-  UNIQUE (user_id, organization_id, valid_from)
+  active_slot TINYINT GENERATED ALWAYS AS (CASE WHEN deleted_flag = 0 THEN 1 ELSE NULL END),
+  UNIQUE (user_id, organization_id, valid_from, active_slot)
 );
 
 CREATE TABLE m_cost_center (
@@ -1745,7 +1749,8 @@ CREATE TABLE m_overtime_agreement (
   created_at DATETIME DEFAULT CURRENT_TIMESTAMP,
   updated_at DATETIME DEFAULT CURRENT_TIMESTAMP,
   deleted_flag TINYINT NOT NULL DEFAULT 0,
-  CONSTRAINT uk_overtime_agreement_period UNIQUE (legal_entity_id, valid_from),
+  active_slot TINYINT GENERATED ALWAYS AS (CASE WHEN deleted_flag = 0 THEN 1 ELSE NULL END),
+  CONSTRAINT uk_overtime_agreement_period UNIQUE (legal_entity_id, valid_from, active_slot),
   CONSTRAINT chk_overtime_agreement_month_start CHECK (DAYOFMONTH(valid_from) = 1),
   CONSTRAINT chk_overtime_agreement_period CHECK (valid_to IS NULL OR valid_from <= valid_to),
   CONSTRAINT chk_overtime_agreement_limits CHECK (

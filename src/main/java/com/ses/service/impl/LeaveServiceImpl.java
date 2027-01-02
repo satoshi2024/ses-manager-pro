@@ -251,7 +251,7 @@ public class LeaveServiceImpl implements LeaveService {
     public void cancel(Long leaveId, String reason) {
         LeaveRequest leave = requireLeave(leaveId);
         if (!isSelfOrProxy(leave) && !"管理者".equals(SecurityUtils.currentRole())) {
-            throw BusinessException.of(403, "error.leave.roleDenied");
+            throw leaveNotFound();
         }
         if (!APPROVED.equals(leave.getStatus())) {
             throw BusinessException.of(400, "error.leave.notApproved");
@@ -287,7 +287,7 @@ public class LeaveServiceImpl implements LeaveService {
     public void resubmit(Long leaveId) {
         LeaveRequest leave = requireLeave(leaveId);
         if (!isSelfOrProxy(leave)) {
-            throw BusinessException.of(403, "error.leave.roleDenied");
+            throw leaveNotFound();
         }
         if (leave.getApprovalRequestId() == null) {
             throw BusinessException.of(400, "error.leave.notReturned");
@@ -327,7 +327,7 @@ public class LeaveServiceImpl implements LeaveService {
     public void updateReturned(Long leaveId, LeaveApplyRequest request) {
         LeaveRequest leave = requireLeave(leaveId);
         if (!isSelfOrProxy(leave)) {
-            throw BusinessException.of(403, "error.leave.roleDenied");
+            throw leaveNotFound();
         }
         // 対象要員は申請時に固定。別の要員を指定した修正は400で拒否する
         // （経費代行の再レビュー高3と同じ誤名義防止。本人経路の未指定は従来どおり許す）。
@@ -413,7 +413,7 @@ public class LeaveServiceImpl implements LeaveService {
     public void withdraw(Long leaveId, String comment) {
         LeaveRequest leave = requireLeave(leaveId);
         if (!isSelfOrProxy(leave)) {
-            throw BusinessException.of(403, "error.leave.roleDenied");
+            throw leaveNotFound();
         }
         if (!APPLIED.equals(leave.getStatus()) && !RETURNED.equals(leave.getStatus())) {
             throw BusinessException.of(400, "error.leave.notWithdrawable");
@@ -988,9 +988,14 @@ public class LeaveServiceImpl implements LeaveService {
     private LeaveRequest requireLeave(Long leaveId) {
         LeaveRequest leave = leaveId == null ? null : leaveRequestMapper.selectById(leaveId);
         if (leave == null) {
-            throw BusinessException.of(404, "error.leave.notFound");
+            throw leaveNotFound();
         }
         return leave;
+    }
+
+    /** 他人の申請の番号も、無い番号と同じ応答にする。違いがあると、他人の申請があるかが分かる（#1871）。 */
+    private static BusinessException leaveNotFound() {
+        return BusinessException.of(404, "error.leave.notFound");
     }
 
     /** 本人（連携要員）か、この申請の代行者本人か（#1757）。未連携の管理者でも判定できる。 */

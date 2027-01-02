@@ -160,8 +160,7 @@ public final class GlBankStatementDtos {
     /** 1 つの入金を、複数の請求書・登録済みの入金へ分けて対応づける（#1858）。 */
     @Data
     public static class MatchInvoicesRequest {
-        @jakarta.validation.Valid
-        private List<InvoiceAllocation> invoices;
+        private List<@NotNull(message = "error.gl.bank.validation.invoiceRequired") @jakarta.validation.Valid InvoiceAllocation> invoices;
         /** 登録済みで、まだ銀行明細につないでいない入金。金額は入金のまま使う。 */
         private List<Long> paymentIds;
     }
@@ -183,6 +182,9 @@ public final class GlBankStatementDtos {
     public static class MatchPaymentsRequest {
         private List<Long> bpPaymentIds;
         private List<Long> expenseIds;
+        /** 画面で「支払済（つなぐだけ）」と見せた相手。未払に戻っていたら、黙って支払済にせず知らせる（#1868）。 */
+        private List<Long> shownPaidBpPaymentIds;
+        private List<Long> shownPaidExpenseIds;
         @Digits(integer = 18, fraction = 100, message = "error.gl.validation.amountTooLarge")
         private BigDecimal feeAmount;
     }

@@ -403,14 +403,14 @@ public class EngineerChangeRequestServiceImpl implements EngineerChangeRequestSe
     }
 
     @Override
-    @Transactional(readOnly = true)
+    @Transactional(rollbackFor = Exception.class) // ダウンロードは閲覧記録を書くため readOnly にしない（#1873）
     public AttachmentDownload downloadAttachment(Long engineerId, Long requestId) {
         EngineerChangeRequest request = requireOwned(engineerId, requestId);
         return resolveAttachment(request.getAttachmentDocumentId(), request.getEngineerId());
     }
 
     @Override
-    @Transactional(readOnly = true)
+    @Transactional(rollbackFor = Exception.class) // ダウンロードは閲覧記録を書くため readOnly にしない（#1873）
     public AttachmentDownload downloadAttachmentManagement(Long requestId) {
         // scope検証（HR/管理者=全件、マネージャー=組織scope配下。営業はcontrollerの@PreAuthorizeで403）
         detailManagement(requestId);

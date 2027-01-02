@@ -107,6 +107,9 @@ public class HealthServiceImpl {
     public static final String STRESS_VIEW = "stress-check.view";
     public static final String STRESS_EDIT = "stress-check.update";
 
+    private static final Set<String> CHECKUP_TYPES =
+            Set.of("HIRE", "PERIODIC", "SPECIFIC", "OVERSEAS_BEFORE", "OVERSEAS_AFTER");
+
     public static final Set<String> HEALTH_DOCUMENT_TYPES = Set.of(
             "HEALTH_POLICY", "HEALTH_CHECKUP_RECORD", "HEALTH_DOCTOR_REPORT",
             "HEALTH_STRESS_GROUP", "HEALTH_STRESS_RULE");
@@ -1127,12 +1130,7 @@ public class HealthServiceImpl {
         require(CHECKUP_EDIT);
         String type = StringUtils.hasText(checkupType) ? checkupType : "PERIODIC";
         // 知らない種類（長い文字を含む）は予定の行を作らず400で断る（#1437）。
-        if (!Set.of("HIRE", "PERIODIC", "SPECIFIC", "OVERSEAS_BEFORE", "OVERSEAS_AFTER").contains(type)) {
-            throw BusinessException.of(400, "error.validation.fieldInvalid", "checkupType");
-        }
-        if (fiscalYear != null && (fiscalYear < 1900 || fiscalYear > 2200)) {
-            throw BusinessException.of(400, "error.validation.fieldInvalid", "fiscalYear");
-        }
+        requireCheckupTypeAndYear(type, fiscalYear);
         int year = fiscalYear == null ? HealthRules.fiscalYear(today()) : fiscalYear;
         int created = 0;
         for (HealthDtos.WorkerView view : checkupPlanPreview(workplaceId, type, year).targets()) {
@@ -1226,6 +1224,10 @@ public class HealthServiceImpl {
         // 長さ検証を先に行う（#1437）。列長を超える状態は項目名つき400で断り、
         // 列長以内の決まりに無い語だけを下の状態検証で断る（整合時の順序）。
         validateCheckupLengths(input, items);
+        requireCheckupTypeAndYear(input.getCheckupType(), input.getFiscalYear());
+        if (input.getId() == null && (input.getCheckupType() == null || input.getFiscalYear() == null)) {
+            throw BusinessException.of(400, "error.health.checkupInvalid");
+        }
         // 状態は正規の語だけを受け付ける（#1438）。決まりに無い語（DONE等）を
         // そのまま保存すると、集計・期限の判定から漏れた記録になる。
         if (input.getStatus() != null && !CHECKUP_STATUSES.contains(input.getStatus())) {
@@ -1386,6 +1388,16 @@ public class HealthServiceImpl {
         }
         audit("HEALTH_CHECKUP_SAVED", "HEALTH_CHECKUP", input.getId());
         return input;
+    }
+
+    /** 健診の種類は決まった値だけ、年度は正しい範囲だけを受け付ける（#1437・#1870）。 */
+    private static void requireCheckupTypeAndYear(String checkupType, Integer fiscalYear) {
+        if (checkupType != null && !CHECKUP_TYPES.contains(checkupType)) {
+            throw BusinessException.of(400, "error.validation.fieldInvalid", "checkupType");
+        }
+        if (fiscalYear != null && (fiscalYear < 1900 || fiscalYear > 2200)) {
+            throw BusinessException.of(400, "error.validation.fieldInvalid", "fiscalYear");
+        }
     }
 
     /**

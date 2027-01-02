@@ -107,10 +107,11 @@ const savedView = () => view(row(101, 'DATE_BASIS', '保存するメモ'), row(1
 
 const apiCalls = [];
 let currentView = initialView();
+let conflictNext = false;
 const GL = {
   esc, yen: v => String(v), canOpenMenu: () => true,
   currentMonth: () => '2026-08',
-  notifyError: e => { throw e; },
+  notifyError: e => { if (!(e && e.status === 409)) throw e; },
   loadLegalEntities(selector, callback) { entityChangeCallback = callback; callback(1); return chain(Promise.resolve(1)); },
   api(path, options) {
     apiCalls.push({ path, options });
@@ -122,6 +123,12 @@ const GL = {
       return chain(Promise.resolve([]));
     }
     if (path === '/api/general-ledger/comparison/reasons') {
+      if (conflictNext) {
+        conflictNext = false;
+        // ほかの人が先に保存した後の画面
+        currentView = view(row(101, 'LOCAL_BUG', 'ほかの人のメモ'), row(102, null, null));
+        return chain(Promise.reject({ status: 409, message: 'changed' }));
+      }
       currentView = savedView();
       return chain(Promise.resolve(currentView));
     }
@@ -183,7 +190,7 @@ function fakeCell(targetKey, code, memo) {
   return {
     find(selector) {
       if (selector === '.cmp-save-reason') {
-        return { data: k => ({ 'target-type': 'ACCOUNT', 'target-key': String(targetKey) })[k] };
+        return { data: k => ({ 'target-type': 'ACCOUNT', 'target-key': String(targetKey) })[k], attr: () => '' };
       }
       if (selector === '.cmp-reason-code') return { val: () => code };
       return { val: () => memo };
@@ -224,7 +231,8 @@ function fakeCell(targetKey, code, memo) {
   const saveButton = {
     __jq: {
       closest: () => fakeCell(101, 'DATE_BASIS', '保存するメモ'),
-      data: k => ({ 'target-type': 'ACCOUNT', 'target-key': '101' })[k]
+      data: k => ({ 'target-type': 'ACCOUNT', 'target-key': '101' })[k],
+      attr: () => ''
     }
   };
   delegated['click .cmp-save-reason'].call(saveButton);
@@ -236,6 +244,27 @@ function fakeCell(targetKey, code, memo) {
     '他の行の未保存の理由が消えた: ' + bodyHtml);
   assert(element('#cmpUnmappedBody').html().includes('<option value="22" selected>'),
     '対応なし科目の選択が消えた');
+
+  // #1866: ほかの人が先に保存していたら、入力中の値を残したまま保存済みの内容を見せ、次の保存で今の値を送る
+  const viewBeforeConflict = currentView;
+  delegated['input change .cmp-reason-code, .cmp-reason-memo'].call(
+    { __jq: { closest: () => fakeCell(101, 'DATE_BASIS', '自分の新しいメモ') } });
+  conflictNext = true;
+  delegated['click .cmp-save-reason'].call(saveButton);
+  await settle();
+  const conflictHtml = element('#cmpBody').html();
+  assert(conflictHtml.includes('自分の新しいメモ'), '入力中の値が消えた: ' + conflictHtml);
+  assert(conflictHtml.includes('保存済みの内容（ほかの人が更新）') && conflictHtml.includes(' / ほかの人のメモ'),
+    '保存済みの内容が見えない: ' + conflictHtml);
+  assert(conflictHtml.includes('data-shown-code="LOCAL_BUG" data-shown-memo="ほかの人のメモ"'), conflictHtml);
+  const savedButton = { __jq: Object.assign({}, saveButton.__jq,
+    { attr: k => ({ 'data-shown-code': 'LOCAL_BUG', 'data-shown-memo': 'ほかの人のメモ' })[k] }) };
+  delegated['click .cmp-save-reason'].call(savedButton);
+  await settle();
+  const lastSave = apiCalls.filter(c => c.path === '/api/general-ledger/comparison/reasons').pop().options.json;
+  assert.strictEqual(lastSave.shownReasonCode, 'LOCAL_BUG');
+  assert.strictEqual(lastSave.shownMemo, 'ほかの人のメモ');
+  currentView = viewBeforeConflict;
 
   // 16: 月を変えたら前の月の入力を持ち越さず、戻れば残っている
   element('#cmpMonth').val('2026-09');

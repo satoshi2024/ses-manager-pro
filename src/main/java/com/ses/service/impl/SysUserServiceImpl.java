@@ -140,7 +140,13 @@ public class SysUserServiceImpl extends ServiceImpl<SysUserMapper, SysUser> impl
         // 初回パスワード変更要求は配備時の初期adminと本人の変更だけが扱う。入力値は使わず列の既定値(0)にする。
         sysUser.setPasswordChangeRequired(null);
         clearLockState(sysUser);
-        boolean saved = save(sysUser);
+        boolean saved;
+        try {
+            saved = save(sysUser);
+        } catch (org.springframework.dao.DuplicateKeyException ex) {
+            // 同時の登録・変更で一意キーに当たった方も、先に確かめた時と同じ「使用済み」で断る（#1874）。
+            throw BusinessException.of("error.user.loginIdDuplicate");
+        }
         if (!saved) {
             throw BusinessException.of("error.user.saveFailed");
         }
@@ -221,7 +227,13 @@ public class SysUserServiceImpl extends ServiceImpl<SysUserMapper, SysUser> impl
         }
         boolean roleChanged = StringUtils.hasText(sysUser.getRole())
                 && !sysUser.getRole().equals(old.getRole());
-        boolean success = updateById(sysUser);
+        boolean success;
+        try {
+            success = updateById(sysUser);
+        } catch (org.springframework.dao.DuplicateKeyException ex) {
+            // 同時の登録・変更で一意キーに当たった方も、先に確かめた時と同じ「使用済み」で断る（#1874）。
+            throw BusinessException.of("error.user.loginIdDuplicate");
+        }
         if (!success) {
             // 行はlock済みで存在するため、0件は版CASの競合（#1696）。
             throw BusinessException.of(409, "error.common.optimisticLock");
