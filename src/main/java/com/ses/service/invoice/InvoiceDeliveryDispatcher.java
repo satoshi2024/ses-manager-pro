@@ -89,8 +89,7 @@ public class InvoiceDeliveryDispatcher {
         }
         Customer customer = requireCustomer(customerId);
 
-        String pref = customer.getDeliveryPreference();
-        if ("EMAIL".equalsIgnoreCase(pref)) {
+        if (isMailDelivery(customer)) {
             String recipient = resolveRecipient(customer);
             // PDF生成が先。失敗・空なら例外で止め、中身のないメールを送らない。
             InvoiceDetailDto detail = invoiceService.detail(invoiceId);
@@ -113,9 +112,14 @@ public class InvoiceDeliveryDispatcher {
         }
     }
 
+    /** 顧客の送付方法がメールか。 */
+    public static boolean isMailDelivery(Customer customer) {
+        return "EMAIL".equalsIgnoreCase(customer.getDeliveryPreference());
+    }
+
     /** 顧客の送付方法がメールであることを確かめる。画面からの再送の前に使う（#1266）。 */
     public void assertMailDelivery(Long customerId) {
-        if (!"EMAIL".equalsIgnoreCase(requireCustomer(customerId).getDeliveryPreference())) {
+        if (!isMailDelivery(requireCustomer(customerId))) {
             throw BusinessException.of(409, "error.invoice.resendNotEmail");
         }
     }
@@ -154,7 +158,7 @@ public class InvoiceDeliveryDispatcher {
      * （主担当が無いときに先頭の担当者へ暗黙fallbackしない規則も表示側と揃える）。
      * どちらも無ければ500ではなく400の業務エラーで返す。
      */
-    private String resolveRecipient(Customer customer) {
+    public String resolveRecipient(Customer customer) {
         String recipient = null;
         if (customerContactMapper != null && customer.getId() != null) {
             String tenantId = AccountingTenantContextHolder.requireTenantContext();

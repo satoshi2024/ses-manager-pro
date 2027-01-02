@@ -245,6 +245,8 @@ function loadInvoices(page = window.invoiceCurrentPage) {
             // 1件も無い時は押せても何も起きないため、一括督促を止める（#1798）
             const bulkReminder = document.getElementById('btnBulkReminder');
             if (bulkReminder) bulkReminder.disabled = data.data.records.length === 0;
+            const bulkSend = document.getElementById('btnBulkSend');
+            if (bulkSend) bulkSend.disabled = data.data.records.length === 0;
             if (data.data.records.length === 0) {
                 tbody.innerHTML = SES.emptyRowHtml(13, SES.i18n.t('invoice.empty'));
                 return;
@@ -1270,6 +1272,11 @@ document.addEventListener('DOMContentLoaded', () => {
         });
     }
 
+    const btnBulkSend = document.getElementById('btnBulkSend');
+    if (btnBulkSend) btnBulkSend.addEventListener('click', openBulkSendModal);
+    const btnSubmitBulkSend = document.getElementById('btnSubmitBulkSend');
+    if (btnSubmitBulkSend) btnSubmitBulkSend.addEventListener('click', submitBulkSend);
+
     const btnPay = document.getElementById('btnSubmitPayment');
     if (btnPay) btnPay.addEventListener('click', submitPayment);
     const btnAging = document.getElementById('btnLoadAging');
@@ -1371,6 +1378,92 @@ function dispatchDigitalInvoice(invoiceId) {
     }).catch(error => {
         console.error(error);
         SES.toast.error(SES.errorText(error, SES.i18n.t('invoice.digital.dispatchFailed', '請求書の送付処理に失敗しました。')));
+    });
+}
+
+// ===== #1867 請求書の一括送付 =====
+// 1枚ずつの送付と同じく、ここでは承認の申請だけを行い、メールは承認の後にサーバーが請求書ごとに送る。
+let bulkSendRows = [];
+
+function bulkSendMoney(value) {
+    return '￥' + Number(value || 0).toLocaleString();
+}
+
+function openBulkSendModal() {
+    const ids = Array.from(document.querySelectorAll('.invoice-select:checked')).map(cb => Number(cb.value));
+    if (ids.length === 0) {
+        SES.toast.error(SES.i18n.t('invoice.alert.selectRequired'));
+        return;
+    }
+    SES.once('invoice.bulkSend.preview', () =>
+        SES.api.get(`/api/invoices/bulk-send/preview?invoiceIds=${ids.join(',')}`).then(rows => {
+            bulkSendRows = rows || [];
+            renderBulkSendPreview();
+            new bootstrap.Modal(document.getElementById('bulkSendModal')).show();
+        }).catch(error => {
+            console.error(error);
+            SES.toast.error(SES.errorText(error, SES.i18n.t('invoice.bulkSend.previewFailed')));
+        }));
+}
+
+function renderBulkSendPreview() {
+    const targets = bulkSendRows.filter(row => row.sendable);
+    const total = targets.reduce((sum, row) => sum + Number(row.total || 0), 0);
+    document.getElementById('bulkSendSummary').textContent = SES.i18n.t('invoice.bulkSend.summary',
+        [bulkSendRows.length, targets.length, bulkSendMoney(total), bulkSendRows.length - targets.length]);
+    renderBulkSendRows(row => {
+        const lines = [`<span class="status-badge ${row.sendable ? 'status-info' : 'status-danger'} text-nowrap">${SES.escapeHtml(SES.i18n.t(row.sendable ? 'invoice.bulkSend.ok' : 'invoice.bulkSend.ng'))}</span>`];
+        if (row.reason) lines.push(`<div class="text-danger">${SES.escapeHtml(row.reason)}</div>`);
+        (row.warnings || []).forEach(key => lines.push(`<div class="text-warning-emphasis small"><i class="bi bi-exclamation-triangle"></i> ${SES.escapeHtml(SES.i18n.t(key, key))}</div>`));
+        return lines.join('');
+    });
+    const submit = document.getElementById('btnSubmitBulkSend');
+    submit.textContent = SES.i18n.t('invoice.bulkSend.submit', [targets.length]);
+    submit.disabled = targets.length === 0;
+    submit.classList.remove('d-none');
+}
+
+function renderBulkSendRows(stateHtml) {
+    document.querySelector('#bulkSendTable tbody').innerHTML = bulkSendRows.map(row => {
+        const known = row.invoiceNo != null;
+        const method = !known ? '-' : row.email ? (row.recipient || '-') : SES.i18n.t('invoice.bulkSend.manual');
+        return `<tr>
+            <td class="text-nowrap font-monospace">${SES.escapeHtml(row.invoiceNo || '-')}</td>
+            <td>${SES.escapeHtml(row.customerName || '-')}</td>
+            <td class="text-end text-nowrap">${known ? bulkSendMoney(row.total) : '-'}</td>
+            <td class="text-break">${SES.escapeHtml(method)}</td>
+            <td>${stateHtml(row)}</td>
+        </tr>`;
+    }).join('');
+}
+
+function submitBulkSend() {
+    const targets = bulkSendRows.filter(row => row.sendable);
+    const submit = document.getElementById('btnSubmitBulkSend');
+    if (targets.length === 0 || submit.disabled) return Promise.resolve();
+    submit.disabled = true;
+    return SES.api.put('/api/invoices/bulk-send', {
+        invoices: targets.map(row => ({ invoiceId: row.invoiceId, version: row.version }))
+    }).then(results => {
+        const byId = new Map((results || []).map(result => [String(result.invoiceId), result]));
+        const count = status => (results || []).filter(result => result.status === status).length;
+        document.getElementById('bulkSendSummary').textContent = SES.i18n.t('invoice.bulkSend.result',
+            [count('REQUESTED'), count('SKIPPED'), count('FAILED')]);
+        bulkSendRows = targets;
+        renderBulkSendRows(row => {
+            const result = byId.get(String(row.invoiceId)) || { status: 'FAILED' };
+            const cls = { REQUESTED: 'status-success', SKIPPED: 'status-secondary' }[result.status] || 'status-danger';
+            return `<span class="status-badge ${cls} text-nowrap">${SES.escapeHtml(SES.i18n.t('invoice.bulkSend.status.' + result.status))}</span>`
+                + (result.reason ? `<div>${SES.escapeHtml(result.reason)}</div>` : '');
+        });
+        submit.classList.add('d-none');
+        loadInvoices();
+    }).catch(error => {
+        // 通信が切れた時は、申請が済んだか分からない。押し直しを勧めず、確かめ方を伝える。
+        console.error(error);
+        const unknown = SES.i18n.t('invoice.bulkSend.unknown');
+        document.getElementById('bulkSendSummary').textContent = SES.errorText(error, unknown, unknown);
+        loadInvoices();
     });
 }
 
